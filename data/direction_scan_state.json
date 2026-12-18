@@ -1,0 +1,22 @@
+{
+  "last_state": {
+    "PF_XAUTUSD": {
+      "1h": {
+        "direction": "bearish",
+        "stage": "transition"
+      }
+    },
+    "PF_XBTUSD": {
+      "1h": {
+        "direction": "bullish",
+        "stage": "transition"
+      }
+    },
+    "PF_UNIUSD": {
+      "1h": {
+        "direction": "bullish",
+        "stage": "early"
+      }
+    }
+  }
+}
