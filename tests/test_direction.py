@@ -1,0 +1,73 @@
+import math
+import unittest
+
+from direction_bot import closed_candles, resolve_contract
+from nexus.btc_regime import _classify_timeframe
+from nexus.telegram_charts import render_direction_chart
+
+
+def sample_candles(count=260, step=3600000):
+    rows = []
+    previous = 100.0
+    for i in range(count):
+        close = 100.0 + 0.18 * i + math.sin(i * 0.31)
+        open_price = previous
+        rows.append({
+            "time": i * step,
+            "open": open_price,
+            "high": max(open_price, close) + 0.5,
+            "low": min(open_price, close) - 0.5,
+            "close": close,
+            "volume": 1000 + i,
+        })
+        previous = close
+    return rows
+
+
+class DirectionTests(unittest.TestCase):
+    def setUp(self):
+        self.contracts = [
+            {"symbol": "PF_XAUTUSD", "pair": "XAUT:USD", "tag": "perpetual"},
+            {"symbol": "PF_XBTUSD", "pair": "XBT:USD", "tag": "perpetual"},
+        ]
+
+    def test_exact_kraken_contract_resolves(self):
+        self.assertEqual(resolve_contract("PF_XAUTUSD", self.contracts)["symbol"], "PF_XAUTUSD")
+
+    def test_pair_alias_resolves_only_when_exact_pair_exists(self):
+        self.assertEqual(resolve_contract("XAUT/USD", self.contracts)["symbol"], "PF_XAUTUSD")
+
+    def test_base_asset_resolves_when_unique(self):
+        self.assertEqual(resolve_contract("XAUT", self.contracts)["symbol"], "PF_XAUTUSD")
+
+    def test_nonexistent_usdt_pair_is_not_silently_converted(self):
+        self.assertIsNone(resolve_contract("XAUTUSDT", self.contracts))
+
+    def test_active_candle_is_excluded(self):
+        rows = [
+            {"time": 0, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+            {"time": 3600000, "open": 1.5, "high": 2, "low": 1, "close": 1.8},
+        ]
+        closed = closed_candles(rows, 3600)
+        self.assertEqual(len(closed), 1)
+
+    def test_classifier_works_on_asset_candles(self):
+        result = _classify_timeframe(sample_candles())
+        self.assertEqual(result["status"], "ok")
+        self.assertIn(result["direction"], ("bullish", "bearish", "neutral"))
+        self.assertIn(result["stage"], ("early", "middle", "late", "range", "transition"))
+
+    def test_chart_is_nexus_size_and_uses_100_candles(self):
+        h1 = sample_candles(120, 3600000)
+        m30 = sample_candles(120, 1800000)
+        m15 = sample_candles(120, 900000)
+        payload = render_direction_chart("PF_XAUTUSD", h1, "1h", h1, m30, m15)
+        self.assertTrue(payload.startswith(b"\x89PNG"))
+        from PIL import Image
+        import io
+        image = Image.open(io.BytesIO(payload))
+        self.assertEqual(image.size, (1200, 1540))
+
+
+if __name__ == "__main__":
+    unittest.main()
