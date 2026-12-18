@@ -88,7 +88,7 @@ def read_state() -> tuple[dict[str, Any], str | None]:
     if response.status_code == 404:
         return {
             "selected_symbols": [],
-            "timeframe": None,
+            "selected_timeframes": {},
             "recent_symbols": [],
             "last_state": {},
             "telegram_offset": 0,
@@ -99,6 +99,11 @@ def read_state() -> tuple[dict[str, Any], str | None]:
     decoded = base64.b64decode(item["content"]).decode("utf-8")
     state = json.loads(decoded)
     state.setdefault("selected_symbols", [])
+    state.setdefault("selected_timeframes", {})
+    legacy_timeframe = state.pop("timeframe", None)
+    if legacy_timeframe in TIMEFRAMES:
+        for symbol in state["selected_symbols"]:
+            state["selected_timeframes"].setdefault(symbol, legacy_timeframe)
     state.setdefault("recent_symbols", [])
     state.setdefault("last_state", {})
     state.setdefault("telegram_offset", 0)
@@ -215,16 +220,15 @@ def send_report_chunks(report: str) -> None:
 
 def main_menu(state: dict[str, Any]) -> dict[str, Any]:
     symbols = state.get("selected_symbols") or []
-    tf = state.get("timeframe") or "تعیین نشده"
-    summary = ", ".join(symbols) if symbols else "هنوز ارزی انتخاب نشده"
+    timeframes = state.get("selected_timeframes") or {}
+    summary = "\n".join(f"{symbol} — { {'1h':'۱ ساعته','4h':'۴ ساعته','1d':'۱ روزه'}.get(timeframes.get(symbol), 'تایم‌فریم تعیین نشده') }" for symbol in symbols) if symbols else "هنوز ارزی انتخاب نشده"
     send_message(
-        f"‏DIRECTION | پایش روند و مرحله\nارزها: {summary}\nتایم‌فریم: {tf}\n\nبرای تغییر تنظیمات یکی از دو دکمه را بزنید.",
+        f"‏DIRECTION | پایش روند و مرحله\nارزها و تایم‌فریم مستقل هرکدام:\n{summary}\n\nبرای تغییر تنظیمات یکی از دکمه‌ها را بزنید.",
         {
             "inline_keyboard": [
                 [{"text": "🪙 انتخاب ارز از Kraken Futures", "callback_data": "asset_start"}],
                 [{"text": "🗑 حذف ارز از فهرست پایش", "callback_data": "remove_start"}],
                 [{"text": "📊 گزارش وضعیت فعلی همه ارزها", "callback_data": "report_current"}],
-                [{"text": "⏱ انتخاب تایم‌فریم", "callback_data": "tf_start"}],
             ]
         },
     )
@@ -244,6 +248,7 @@ def remove_selected_symbol(state: dict[str, Any], symbol: str) -> bool:
     if target not in selected:
         return False
     state["selected_symbols"] = [item for item in selected if item != target]
+    state.setdefault("selected_timeframes", {}).pop(target, None)
     # Remove stale comparison state so re-adding the asset produces a fresh baseline.
     state.get("last_state", {}).pop(target, None)
     if (state.get("pending") or {}).get("action") in ("confirm_asset", "waiting_asset"):
@@ -312,13 +317,13 @@ def inline_confirm_asset(symbol: str) -> dict[str, Any]:
     ]]}
 
 
-def inline_timeframes(state: dict[str, Any]) -> dict[str, Any]:
-    selected = (state.get("pending") or {}).get("timeframe_draft")
+def inline_asset_timeframes(selected: str | None = None) -> dict[str, Any]:
     rows = [[
-        {"text": ("✓ " if selected == tf else "") + label, "callback_data": f"tf_pick_{tf}"}
+        {"text": ("✓ " if selected == tf else "") + label, "callback_data": f"asset_tf_pick:{tf}"}
         for tf, label in (("1h", "۱ ساعته"), ("4h", "۴ ساعته"), ("1d", "۱ روزه"))
     ]]
-    rows.append([{"text": "✅ تأیید تایم‌فریم", "callback_data": "tf_confirm"}])
+    rows.append([{"text": "✅ افزودن ارز با این تایم‌فریم", "callback_data": "asset_tf_confirm"}])
+    rows.append([{"text": "لغو", "callback_data": "asset_cancel"}])
     return {"inline_keyboard": rows}
 
 
@@ -371,10 +376,15 @@ def process_message(message: dict[str, Any], state: dict[str, Any]) -> None:
             reply_keyboard_suggestions(state.get("recent_symbols", [])),
         )
         return
-    state["pending"] = {"action": "confirm_asset", "symbol": contract["symbol"], "pair": contract.get("pair")}
+    state["pending"] = {
+        "action": "choose_asset_timeframe",
+        "symbol": str(contract["symbol"]).upper(),
+        "pair": contract.get("pair"),
+        "timeframe_draft": None,
+    }
     send_message(
-        f"قرارداد پیدا شد:\n{contract_label(contract)}\n\nبرای افزودن به فهرست پایش، OK را بزنید.",
-        inline_confirm_asset(str(contract["symbol"])),
+        f"قرارداد پیدا شد:\n{contract_label(contract)}\n\nتایم‌فریم مخصوص همین ارز را انتخاب کنید و سپس افزودن را بزنید.",
+        inline_asset_timeframes(),
     )
 
 
@@ -390,17 +400,32 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
             "نام نماد یا جفت‌ارز را دقیقاً از بازار Kraken Futures وارد کنید.\nنمونه: PF_XAUTUSD یا XAUT/USD\nپس از پیدا شدن قرارداد، OK را بزنید.",
             reply_keyboard_suggestions(recent),
         )
-    elif action == "asset_confirm" and pending.get("action") == "confirm_asset":
+    elif action.startswith("asset_tf_pick:") and pending.get("action") == "choose_asset_timeframe":
+        tf = action.split(":", 1)[1]
+        if tf in TIMEFRAMES:
+            pending["timeframe_draft"] = tf
+            state["pending"] = pending
+            send_message(
+                f"تایم‌فریم انتخاب‌شده برای {pending.get('symbol')}: { {'1h':'۱ ساعته','4h':'۴ ساعته','1d':'۱ روزه'}[tf] }\nبرای ثبت ارز و تایم‌فریم با هم، افزودن را بزنید.",
+                inline_asset_timeframes(tf),
+            )
+    elif action == "asset_tf_confirm" and pending.get("action") == "choose_asset_timeframe":
         symbol = str(pending.get("symbol", "")).upper()
-        if symbol:
-            chosen = state.setdefault("selected_symbols", [])
-            if symbol not in chosen:
-                chosen.append(symbol)
-            recent = state.setdefault("recent_symbols", [])
-            state["recent_symbols"] = [symbol] + [item for item in recent if item != symbol]
-            state["recent_symbols"] = state["recent_symbols"][:5]
+        tf = pending.get("timeframe_draft")
+        if not symbol or tf not in TIMEFRAMES:
+            send_message("ابتدا تایم‌فریم همین ارز را انتخاب کنید.", inline_asset_timeframes())
+            return
+        chosen = state.setdefault("selected_symbols", [])
+        if symbol not in chosen:
+            chosen.append(symbol)
+        state.setdefault("selected_timeframes", {})[symbol] = tf
+        recent = state.setdefault("recent_symbols", [])
+        state["recent_symbols"] = ([symbol] + [item for item in recent if item != symbol])[:5]
         state["pending"] = None
-        send_message("✅ ارز به فهرست پایش اضافه شد. برای افزودن ارز دیگر، دوباره «انتخاب ارز» را بزنید.", {"remove_keyboard": True})
+        send_message(
+            f"✅ {symbol} با تایم‌فریم { {'1h':'۱ ساعته','4h':'۴ ساعته','1d':'۱ روزه'}[tf] } به فهرست پایش اضافه شد.",
+            {"remove_keyboard": True},
+        )
         main_menu(state)
     elif action == "asset_cancel":
         state["pending"] = None
@@ -429,28 +454,6 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
     elif action == "report_current":
         state["pending"] = None
         report_current_status(state)
-    elif action == "tf_start":
-        state["pending"] = {"action": "choose_timeframe", "timeframe_draft": state.get("timeframe")}
-        send_message("یک تایم‌فریم را انتخاب کنید و سپس دکمه تأیید را بزنید.", inline_timeframes(state))
-    elif action.startswith("tf_pick_") and pending.get("action") == "choose_timeframe":
-        tf = action.removeprefix("tf_pick_")
-        if tf in TIMEFRAMES:
-            pending["timeframe_draft"] = tf
-            state["pending"] = pending
-            send_message(f"تایم‌فریم انتخاب‌شده: { {'1h':'۱ ساعته','4h':'۴ ساعته','1d':'۱ روزه'}[tf] }\nبرای ثبت نهایی، تأیید را بزنید.", inline_timeframes(state))
-    elif action == "tf_confirm" and pending.get("action") == "choose_timeframe":
-        tf = pending.get("timeframe_draft")
-        if tf not in TIMEFRAMES:
-            send_message("ابتدا یکی از سه تایم‌فریم را انتخاب کنید.", inline_timeframes(state))
-            return
-        previous_tf = state.get("timeframe")
-        state["timeframe"] = tf
-        state["pending"] = None
-        if previous_tf != tf:
-            for symbol in state.get("selected_symbols", []):
-                state.setdefault("last_state", {}).setdefault(symbol, {}).pop(tf, None)
-        send_message(f"✅ تایم‌فریم پایش روی { {'1h':'۱ ساعته','4h':'۴ ساعته','1d':'۱ روزه'}[tf] } تنظیم شد.")
-        main_menu(state)
     else:
         _ack(callback, "این گزینه دیگر فعال نیست")
         return
@@ -555,13 +558,14 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
 def report_current_status(state: dict[str, Any]) -> None:
     """Serve the most recent persisted scan snapshot; never query Kraken or start a scan."""
     symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
-    timeframe = state.get("timeframe")
+    timeframes = state.get("selected_timeframes") or {}
     if not symbols:
         send_message("هنوز ارزی برای پایش انتخاب نشده است. ابتدا از دکمه «انتخاب ارز» استفاده کنید.")
         main_menu(state)
         return
-    if timeframe not in TIMEFRAMES:
-        send_message("ابتدا تایم‌فریم پایش را از منوی انتخاب تایم‌فریم مشخص و تأیید کنید.")
+    missing_timeframes = [symbol for symbol in symbols if timeframes.get(symbol) not in TIMEFRAMES]
+    if missing_timeframes:
+        send_message("برای این ارزها تایم‌فریم ثبت نشده است؛ آن‌ها را حذف و دوباره با تایم‌فریم انتخاب کنید: " + ", ".join(missing_timeframes))
         main_menu(state)
         return
     try:
@@ -582,14 +586,9 @@ def report_current_status(state: dict[str, Any]) -> None:
         "📊 DIRECTION | آخرین وضعیت ذخیره‌شده چرخه اسکن\n"
         f"زمان ثبت چرخه: {tehran_from_iso(generated_at)}\n"
         f"سن snapshot: {age_text}\n"
-        f"تایم‌فریم snapshot: {str(snapshot_tf or 'نامشخص').upper()}\n"
         f"تعداد ارزهای انتخاب‌شده فعلی: {len(symbols)}\n"
         "منبع گزارش: آخرین خروجی ذخیره‌شده؛ بدون اسکن جدید و بدون درخواست داده از Kraken."
     )
-    if snapshot_tf != timeframe:
-        send_report_chunks(header + f"\n⚠️ تایم‌فریم آخرین snapshot با تنظیم فعلی ({timeframe.upper()}) متفاوت است؛ گزارش ارزها ارسال نشد.")
-        main_menu(state)
-        return
     if age_seconds is None or age_seconds > 15 * 60 or age_seconds < -5 * 60:
         header += "\n⚠️ هشدار: snapshot قدیمی یا زمان آن نامعتبر است؛ فقط آخرین داده ذخیره‌شده نمایش داده می‌شود."
     reports = snapshot.get("assets") if isinstance(snapshot.get("assets"), dict) else {}
@@ -597,6 +596,10 @@ def report_current_status(state: dict[str, Any]) -> None:
     sent = 0
     for symbol in symbols:
         item = reports.get(symbol) if isinstance(reports, dict) else None
+        expected_tf = timeframes.get(symbol)
+        if isinstance(item, dict) and item.get("timeframe") and item.get("timeframe") != expected_tf:
+            send_message(f"⚠️ {symbol}: تایم‌فریم گزارش ذخیره‌شده ({str(item.get('timeframe')).upper()}) با انتخاب فعلی ({expected_tf.upper()}) یکسان نیست.")
+            continue
         if not isinstance(item, dict):
             send_message(f"⚠️ {symbol}: در آخرین چرخه snapshot گزارشی ثبت نشده است.")
             continue
@@ -642,9 +645,10 @@ def tehran_from_iso(value: Any) -> str:
 
 def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | None = None) -> None:
     symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
-    timeframe = state.get("timeframe")
-    if not symbols or timeframe not in TIMEFRAMES:
-        print("DIRECTION scan skipped: no selected assets or timeframe.", flush=True)
+    timeframes = state.get("selected_timeframes") or {}
+    invalid = [symbol for symbol in symbols if timeframes.get(symbol) not in TIMEFRAMES]
+    if not symbols or invalid:
+        print(f"DIRECTION scan skipped: no selected assets or missing per-asset timeframe: {invalid}.", flush=True)
         return
     scan_state = scan_state if scan_state is not None else read_scan_state()
     last_state = scan_state.setdefault("last_state", {})
@@ -653,7 +657,7 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
     snapshot = {
         "schema_version": "direction.latest_snapshot.v1",
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "timeframe": timeframe,
+        "timeframes": {symbol: timeframes[symbol] for symbol in symbols},
         "selected_symbols": symbols,
         "assets": {},
     }
@@ -661,6 +665,7 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
         last_state.pop(stale_symbol, None)
     client = KrakenPublicClient(timeout=25, workers=3)
     for symbol in symbols:
+        timeframe = timeframes[symbol]
         try:
             result = analyze_symbol(client, symbol, timeframe)
             if result.get("status") != "ok":
@@ -668,6 +673,7 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
             extended_report = build_extended_report(client, symbol)
             report_text = format_report(symbol, timeframe, result, extended_report)
             snapshot["assets"][symbol] = {
+                "timeframe": timeframe,
                 "status": "ok",
                 "last_success_at": snapshot["generated_at"],
                 "direction": result.get("direction"),
@@ -687,6 +693,7 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
         except Exception as exc:
             previous = previous_assets.get(symbol) if isinstance(previous_assets, dict) else None
             snapshot["assets"][symbol] = {
+                "timeframe": timeframe,
                 "status": "error",
                 "error": f"{type(exc).__name__}: {str(exc)[:240]}",
                 "last_success_at": previous.get("last_success_at") if isinstance(previous, dict) else None,
