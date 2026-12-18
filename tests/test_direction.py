@@ -4,7 +4,7 @@ import unittest
 
 from unittest.mock import patch
 
-from direction_bot import closed_candles, inline_remove_symbols, main_menu, remove_selected_symbol, report_current_status, resolve_contract
+from direction_bot import closed_candles, inline_remove_symbols, main_menu, remove_selected_symbol, report_current_status, resolve_contract, scan_selected_assets
 from nexus.btc_regime import _classify_timeframe
 from nexus.telegram_charts import render_direction_chart
 
@@ -75,21 +75,58 @@ class DirectionTests(unittest.TestCase):
         callbacks = [button["callback_data"] for row in markup["inline_keyboard"] for button in row]
         self.assertIn("report_current", callbacks)
 
-    def test_current_status_report_covers_every_selected_asset(self):
+    def test_current_status_button_reads_saved_snapshot_without_live_scan(self):
         state = {"selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"], "timeframe": "1h"}
-        result = {
-            "status": "ok", "direction_fa": "صعودی", "stage_fa": "ابتدایی",
-            "trend_strength_fa": "قوی", "trend_score": 80, "confidence": 90,
-            "adx14": 25, "rsi14": 60,
+        snapshot = {
+            "generated_at": "2026-12-18T20:00:00+00:00",
+            "timeframe": "1h",
+            "selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"],
+            "assets": {
+                symbol: {"status": "ok", "last_success_at": "2026-12-18T20:00:00+00:00",
+                         "report_text": f"DIRECTION | تغییر وضعیت روند\\nارز: {symbol}\\nTechnical Rating / Impulse"}
+                for symbol in state["selected_symbols"]
+            },
         }
-        with patch("direction_bot.KrakenPublicClient"), patch("direction_bot.analyze_symbol", return_value=result), patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), patch("direction_bot.fetch_direction_charts", return_value=[("1h", b"1"), ("30m", b"2"), ("15m", b"3")]), patch("direction_bot.send_photo") as photo, patch("direction_bot.send_message") as send, patch("direction_bot.main_menu"):
+        with patch("direction_bot.read_latest_snapshot", return_value=snapshot), \\
+             patch("direction_bot.KrakenPublicClient") as client, \\
+             patch("direction_bot.analyze_symbol") as analyze, \\
+             patch("direction_bot.send_message") as send, \\
+             patch("direction_bot.main_menu"):
             report_current_status(state)
+        client.assert_not_called()
+        analyze.assert_not_called()
         messages = [call.args[0] for call in send.call_args_list]
         self.assertTrue(any("PF_XAUTUSD" in message for message in messages))
         self.assertTrue(any("PF_XBTUSD" in message for message in messages))
-        self.assertEqual(sum("ارز: PF_" in message and "گزارش وضعیت فعلی" in message for message in messages), 2)
-        self.assertEqual(sum("Technical Rating / Impulse" in message for message in messages), 2)
-        self.assertEqual(photo.call_count, 6)
+        self.assertTrue(any("بدون اسکن جدید" in message for message in messages))
+
+    def test_scan_persists_fresh_report_for_every_asset_even_without_direction_change(self):
+        symbols = ["PF_XAUTUSD", "PF_XBTUSD"]
+        state = {"selected_symbols": symbols, "timeframe": "1h"}
+        signature = {"direction": "bullish", "stage": "middle"}
+        scan_state = {"last_state": {symbol: {"1h": signature.copy()} for symbol in symbols}}
+        result = {
+            "status": "ok", "direction": "bullish", "stage": "middle",
+            "direction_fa": "صعودی", "stage_fa": "میانی",
+            "trend_strength_fa": "قوی", "trend_score": 80, "confidence": 90,
+            "adx14": 25, "rsi14": 60, "last_closed_candle_time": 123456,
+        }
+        with patch("direction_bot.read_latest_snapshot", return_value={"assets": {}}), \\
+             patch("direction_bot.KrakenPublicClient"), \\
+             patch("direction_bot.analyze_symbol", return_value=result), \\
+             patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), \\
+             patch("direction_bot.send_message") as send, \\
+             patch("direction_bot.fetch_direction_charts") as charts, \\
+             patch("direction_bot.write_latest_snapshot") as publish, \\
+             patch("direction_bot.write_scan_state"):
+            scan_selected_assets(state, scan_state)
+        saved = publish.call_args.args[0]
+        self.assertEqual(saved["selected_symbols"], symbols)
+        self.assertEqual(set(saved["assets"]), set(symbols))
+        self.assertTrue(all(saved["assets"][symbol]["status"] == "ok" for symbol in symbols))
+        self.assertTrue(all("Technical Rating / Impulse" in saved["assets"][symbol]["report_text"] for symbol in symbols))
+        send.assert_not_called()
+        charts.assert_not_called()
 
     def test_classifier_works_on_asset_candles(self):
         result = _classify_timeframe(sample_candles())
