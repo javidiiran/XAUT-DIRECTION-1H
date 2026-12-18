@@ -7,8 +7,10 @@
     "PF_XAUTUSD"
   ],
   "last_state": {},
-  "telegram_offset": 618574106,
+  "telegram_offset": 618574107,
   "pending": {
-    "action": "waiting_asset"
+    "action": "confirm_asset",
+    "symbol": "PF_XBTUSD",
+    "pair": "XBT:USD"
   }
 }
