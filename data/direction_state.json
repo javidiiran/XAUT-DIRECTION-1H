@@ -3,8 +3,10 @@
   "timeframe": null,
   "recent_symbols": [],
   "last_state": {},
-  "telegram_offset": 618574099,
+  "telegram_offset": 618574100,
   "pending": {
-    "action": "waiting_asset"
+    "action": "confirm_asset",
+    "symbol": "PF_XAUTUSD",
+    "pair": "XAUT:USD"
   }
 }
