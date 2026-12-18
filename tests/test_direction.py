@@ -87,7 +87,7 @@ class DirectionTests(unittest.TestCase):
         messages = [call.args[0] for call in send.call_args_list]
         self.assertTrue(any("PF_XAUTUSD" in message for message in messages))
         self.assertTrue(any("PF_XBTUSD" in message for message in messages))
-        self.assertEqual(sum("گزارش وضعیت فعلی" in message for message in messages), 2)
+        self.assertEqual(sum("ارز: PF_" in message and "گزارش وضعیت فعلی" in message for message in messages), 2)
         self.assertEqual(sum("Technical Rating / Impulse" in message for message in messages), 2)
 
     def test_classifier_works_on_asset_candles(self):
