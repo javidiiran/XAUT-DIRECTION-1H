@@ -15,6 +15,7 @@ import requests
 from nexus.market_data import KrakenPublicClient
 from nexus.btc_regime import _classify_timeframe
 from nexus.telegram_charts import fetch_direction_charts
+from nexus.report_indicators import build_extended_report
 
 KRAKEN_TICKERS = "https://futures.kraken.com/derivatives/api/v3/tickers"
 GITHUB_API = "https://api.github.com"
@@ -371,7 +372,7 @@ def tehran_now() -> str:
     return datetime.now(timezone.utc).astimezone(TEHRAN).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def format_report(symbol: str, timeframe: str, result: dict[str, Any]) -> str:
+def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_report: str = "") -> str:
     direction = result.get("direction_fa", "نامشخص")
     stage = result.get("stage_fa", "نامشخص")
     confidence = result.get("confidence")
@@ -389,6 +390,7 @@ def format_report(symbol: str, timeframe: str, result: dict[str, Any]) -> str:
         f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
         f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
         f"زمان تهران: {tehran_now()}"
+        + (f"\\n\\n{extended_report}" if extended_report else "")
     )
 
 
@@ -419,7 +421,8 @@ def scan_selected_assets(state: dict[str, Any]) -> None:
             previous = last_state.get(symbol, {}).get(timeframe)
             if previous == signature:
                 continue
-            send_message(format_report(symbol, timeframe, result))
+            extended_report = build_extended_report(client, symbol)
+            send_message(format_report(symbol, timeframe, result, extended_report))
             charts = fetch_direction_charts(symbol, client)
             if len(charts) != 3:
                 raise RuntimeError("تعداد تصاویر تولیدشده کمتر از سه تصویر است")
