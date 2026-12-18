@@ -82,11 +82,7 @@ class DirectionTests(unittest.TestCase):
             "trend_strength_fa": "قوی", "trend_score": 80, "confidence": 90,
             "adx14": 25, "rsi14": 60,
         }
-        with patch("direction_bot.KrakenPublicClient"), \\
-             patch("direction_bot.analyze_symbol", return_value=result), \\
-             patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), \\
-             patch("direction_bot.send_message") as send, \\
-             patch("direction_bot.main_menu"):
+        with patch("direction_bot.KrakenPublicClient"), patch("direction_bot.analyze_symbol", return_value=result), patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), patch("direction_bot.send_message") as send, patch("direction_bot.main_menu"):
             report_current_status(state)
         messages = [call.args[0] for call in send.call_args_list]
         self.assertTrue(any("PF_XAUTUSD" in message for message in messages))
