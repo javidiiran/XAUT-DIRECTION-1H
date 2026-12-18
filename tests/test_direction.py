@@ -68,18 +68,20 @@ class DirectionTests(unittest.TestCase):
         self.assertNotIn("PF_XAUTUSD", state["last_state"])
         self.assertFalse(remove_selected_symbol(state, "PF_XAUTUSD"))
 
-    def test_main_menu_exposes_current_status_report_button(self):
+    def test_main_menu_exposes_status_and_no_global_timeframe_button(self):
         with patch("direction_bot.send_message") as send:
-            main_menu({"selected_symbols": ["PF_XAUTUSD"], "timeframe": "1h"})
+            main_menu({"selected_symbols": ["PF_XAUTUSD"], "selected_timeframes": {"PF_XAUTUSD": "1h"}})
         markup = send.call_args.args[1]
         callbacks = [button["callback_data"] for row in markup["inline_keyboard"] for button in row]
         self.assertIn("report_current", callbacks)
+        self.assertNotIn("tf_start", callbacks)
+        self.assertIn("۱ ساعته", send.call_args.args[0])
 
     def test_current_status_button_reads_saved_snapshot_without_live_scan(self):
-        state = {"selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"], "timeframe": "1h"}
+        state = {"selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"], "selected_timeframes": {"PF_XAUTUSD": "1h", "PF_XBTUSD": "1h"}}
         snapshot = {
             "generated_at": "2026-12-18T20:00:00+00:00",
-            "timeframe": "1h",
+            "timeframes": {"PF_XAUTUSD": "1h", "PF_XBTUSD": "1h"},
             "selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"],
             "assets": {
                 symbol: {
@@ -102,7 +104,7 @@ class DirectionTests(unittest.TestCase):
 
     def test_scan_persists_fresh_report_for_every_asset_even_without_direction_change(self):
         symbols = ["PF_XAUTUSD", "PF_XBTUSD"]
-        state = {"selected_symbols": symbols, "timeframe": "1h"}
+        state = {"selected_symbols": symbols, "selected_timeframes": {"PF_XAUTUSD": "1h", "PF_XBTUSD": "4h"}}
         signature = {"direction": "bullish", "stage": "middle"}
         scan_state = {"last_state": {symbol: {"1h": signature.copy()} for symbol in symbols}}
         result = {
@@ -111,9 +113,12 @@ class DirectionTests(unittest.TestCase):
             "trend_strength_fa": "قوی", "trend_score": 80, "confidence": 90,
             "adx14": 25, "rsi14": 60, "last_closed_candle_time": 123456,
         }
-        with patch("direction_bot.read_latest_snapshot", return_value={"assets": {}}), patch("direction_bot.KrakenPublicClient"), patch("direction_bot.analyze_symbol", return_value=result), patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), patch("direction_bot.send_message") as send, patch("direction_bot.fetch_direction_charts") as charts, patch("direction_bot.write_latest_snapshot") as publish, patch("direction_bot.write_scan_state"):
+        with patch("direction_bot.read_latest_snapshot", return_value={"assets": {}}), patch("direction_bot.KrakenPublicClient"), patch("direction_bot.analyze_symbol", return_value=result) as analyze, patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), patch("direction_bot.send_message") as send, patch("direction_bot.fetch_direction_charts") as charts, patch("direction_bot.write_latest_snapshot") as publish, patch("direction_bot.write_scan_state"):
             scan_selected_assets(state, scan_state)
         saved = publish.call_args.args[0]
+        self.assertEqual(analyze.call_args_list[0].args[2], "1h")
+        self.assertEqual(analyze.call_args_list[1].args[2], "4h")
+        self.assertEqual(saved["timeframes"], {"PF_XAUTUSD": "1h", "PF_XBTUSD": "4h"})
         self.assertEqual(saved["selected_symbols"], symbols)
         self.assertEqual(set(saved["assets"]), set(symbols))
         self.assertTrue(all(saved["assets"][symbol]["status"] == "ok" for symbol in symbols))
