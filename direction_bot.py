@@ -522,6 +522,11 @@ def report_current_status(state: dict[str, Any]) -> None:
                     1,
                 )
             )
+            charts = fetch_direction_charts(symbol, client)
+            if len(charts) != 3:
+                raise RuntimeError("تعداد تصاویر گزارش وضعیت فعلی کمتر از سه تصویر است")
+            for chart_tf, image_bytes in charts:
+                send_photo(symbol, chart_tf, image_bytes)
         except Exception as exc:
             send_message(
                 f"⚠️ تهیه گزارش وضعیت فعلی {symbol} ناموفق بود.\\nخطا: {type(exc).__name__}: {str(exc)[:240]}"
