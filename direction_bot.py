@@ -303,8 +303,12 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
         if tf not in TIMEFRAMES:
             send_message("ابتدا یکی از سه تایم‌فریم را انتخاب کنید.", inline_timeframes(state))
             return
+        previous_tf = state.get("timeframe")
         state["timeframe"] = tf
         state["pending"] = None
+        if previous_tf != tf:
+            for symbol in state.get("selected_symbols", []):
+                state.setdefault("last_state", {}).setdefault(symbol, {}).pop(tf, None)
         send_message(f"✅ تایم‌فریم پایش روی { {'1h':'۱ ساعته','4h':'۴ ساعته','1d':'۱ روزه'}[tf] } تنظیم شد.")
         main_menu(state)
     else:
