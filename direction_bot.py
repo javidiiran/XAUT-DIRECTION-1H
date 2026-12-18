@@ -434,10 +434,11 @@ def main() -> None:
     env_required("TELEGRAM_CHAT_ID")
     env_required("GITHUB_TOKEN")
     env_required("GITHUB_REPOSITORY")
+    # Telegram long polling requires the bot webhook to be unset.
+    telegram("deleteWebhook", {"drop_pending_updates": "false"})
     state, _ = read_state()
     process_updates(state)
     scan_selected_assets(state)
-    write_state(state)
 
 
 if __name__ == "__main__":
