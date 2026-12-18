@@ -4,16 +4,17 @@
     "PF_XBTUSD",
     "PF_UNIUSD"
   ],
-  "timeframe": null,
+  "timeframe": "1h",
   "recent_symbols": [
     "PF_UNIUSD",
     "PF_XBTUSD",
     "PF_XAUTUSD"
   ],
-  "last_state": {},
-  "telegram_offset": 618574116,
-  "pending": {
-    "action": "choose_timeframe",
-    "timeframe_draft": "1h"
-  }
+  "last_state": {
+    "PF_XAUTUSD": {},
+    "PF_XBTUSD": {},
+    "PF_UNIUSD": {}
+  },
+  "telegram_offset": 618574117,
+  "pending": null
 }
