@@ -1,4 +1,5 @@
 import math
+import time
 import unittest
 
 from direction_bot import closed_candles, resolve_contract
@@ -44,9 +45,10 @@ class DirectionTests(unittest.TestCase):
         self.assertIsNone(resolve_contract("XAUTUSDT", self.contracts))
 
     def test_active_candle_is_excluded(self):
+        now_ms = int(time.time() * 1000)
         rows = [
-            {"time": 0, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
-            {"time": 3600000, "open": 1.5, "high": 2, "low": 1, "close": 1.8},
+            {"time": now_ms - 7200_000, "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+            {"time": now_ms - 1800_000, "open": 1.5, "high": 2, "low": 1, "close": 1.8},
         ]
         closed = closed_candles(rows, 3600)
         self.assertEqual(len(closed), 1)
