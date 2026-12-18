@@ -2,7 +2,9 @@ import math
 import time
 import unittest
 
-from direction_bot import closed_candles, inline_remove_symbols, remove_selected_symbol, resolve_contract
+from unittest.mock import patch
+
+from direction_bot import closed_candles, inline_remove_symbols, main_menu, remove_selected_symbol, report_current_status, resolve_contract
 from nexus.btc_regime import _classify_timeframe
 from nexus.telegram_charts import render_direction_chart
 
@@ -65,6 +67,32 @@ class DirectionTests(unittest.TestCase):
         self.assertEqual(state["selected_symbols"], ["PF_XBTUSD"])
         self.assertNotIn("PF_XAUTUSD", state["last_state"])
         self.assertFalse(remove_selected_symbol(state, "PF_XAUTUSD"))
+
+    def test_main_menu_exposes_current_status_report_button(self):
+        with patch("direction_bot.send_message") as send:
+            main_menu({"selected_symbols": ["PF_XAUTUSD"], "timeframe": "1h"})
+        markup = send.call_args.args[1]
+        callbacks = [button["callback_data"] for row in markup["inline_keyboard"] for button in row]
+        self.assertIn("report_current", callbacks)
+
+    def test_current_status_report_covers_every_selected_asset(self):
+        state = {"selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"], "timeframe": "1h"}
+        result = {
+            "status": "ok", "direction_fa": "صعودی", "stage_fa": "ابتدایی",
+            "trend_strength_fa": "قوی", "trend_score": 80, "confidence": 90,
+            "adx14": 25, "rsi14": 60,
+        }
+        with patch("direction_bot.KrakenPublicClient"), \\
+             patch("direction_bot.analyze_symbol", return_value=result), \\
+             patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), \\
+             patch("direction_bot.send_message") as send, \\
+             patch("direction_bot.main_menu"):
+            report_current_status(state)
+        messages = [call.args[0] for call in send.call_args_list]
+        self.assertTrue(any("PF_XAUTUSD" in message for message in messages))
+        self.assertTrue(any("PF_XBTUSD" in message for message in messages))
+        self.assertEqual(sum("گزارش وضعیت فعلی" in message for message in messages), 2)
+        self.assertEqual(sum("Technical Rating / Impulse" in message for message in messages), 2)
 
     def test_classifier_works_on_asset_candles(self):
         result = _classify_timeframe(sample_candles())
