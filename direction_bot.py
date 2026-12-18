@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -20,6 +21,10 @@ from nexus.report_indicators import build_extended_report
 KRAKEN_TICKERS = "https://futures.kraken.com/derivatives/api/v3/tickers"
 GITHUB_API = "https://api.github.com"
 STATE_PATH = "data/direction_state.json"
+SCAN_STATE_PATH = "data/direction_scan_state.json"
+LISTENER_WORKFLOW = "direction-listener.yml"
+LISTENER_WINDOW_SECONDS = 5 * 60 * 60 + 40 * 60
+LONG_POLL_SECONDS = 15
 TELEGRAM_API = "https://api.telegram.org"
 TIMEFRAMES = {"1h": ("1h", 3600, 260), "4h": ("4h", 14400, 1040), "1d": ("1d", 86400, 6240)}
 TEHRAN = ZoneInfo("Asia/Tehran")
@@ -115,6 +120,32 @@ def write_state(state: dict[str, Any]) -> None:
         "content": content,
         "branch": "main",
     }
+    if sha:
+        payload["sha"] = sha
+    response = HTTP.put(url, headers=github_headers(), json=payload, timeout=30)
+    response.raise_for_status()
+
+
+def read_scan_state() -> dict[str, Any]:
+    repository = env_required("GITHUB_REPOSITORY")
+    response = HTTP.get(f"{GITHUB_API}/repos/{repository}/contents/{SCAN_STATE_PATH}", headers=github_headers(), timeout=30)
+    if response.status_code == 404:
+        return {"last_state": {}}
+    response.raise_for_status()
+    state = json.loads(base64.b64decode(response.json()["content"]).decode("utf-8"))
+    state.setdefault("last_state", {})
+    return state
+
+
+def write_scan_state(state: dict[str, Any]) -> None:
+    repository = env_required("GITHUB_REPOSITORY")
+    url = f"{GITHUB_API}/repos/{repository}/contents/{SCAN_STATE_PATH}"
+    current = HTTP.get(url, headers=github_headers(), timeout=30)
+    sha = current.json().get("sha") if current.status_code == 200 else None
+    if current.status_code not in (200, 404):
+        current.raise_for_status()
+    content = base64.b64encode((json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode("utf-8")).decode("ascii")
+    payload: dict[str, Any] = {"message": "DIRECTION: persist independent scan state", "content": content, "branch": "main"}
     if sha:
         payload["sha"] = sha
     response = HTTP.put(url, headers=github_headers(), json=payload, timeout=30)
@@ -364,21 +395,30 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
         return
 
 
-def process_updates(state: dict[str, Any], max_seconds: int = 75) -> None:
+def process_updates(state: dict[str, Any], max_seconds: int = LISTENER_WINDOW_SECONDS) -> None:
     token = env_required("TELEGRAM_BOT_TOKEN")
     chat_id = env_required("TELEGRAM_CHAT_ID")
     offset = int(state.get("telegram_offset", 0))
     deadline = time.monotonic() + max_seconds
     while time.monotonic() < deadline:
-        response = requests.get(
-            f"{TELEGRAM_API}/bot{token}/getUpdates",
-            params={"offset": offset, "timeout": 15, "allowed_updates": json.dumps(["message", "callback_query"])},
-            timeout=22,
-        )
-        response.raise_for_status()
-        body = response.json()
-        if not body.get("ok"):
-            raise RuntimeError(f"Telegram getUpdates failed: {body.get('description')}")
+        try:
+            response = requests.get(
+                f"{TELEGRAM_API}/bot{token}/getUpdates",
+                params={"offset": offset, "timeout": LONG_POLL_SECONDS, "allowed_updates": json.dumps(["message", "callback_query"])},
+                timeout=LONG_POLL_SECONDS + 10,
+            )
+            if response.status_code == 429:
+                retry_after = int(response.json().get("parameters", {}).get("retry_after", 5))
+                time.sleep(min(30, max(1, retry_after)))
+                continue
+            response.raise_for_status()
+            body = response.json()
+            if not body.get("ok"):
+                raise RuntimeError(f"Telegram getUpdates failed: {body.get('description')}")
+        except (requests.RequestException, RuntimeError) as exc:
+            print(f"Telegram listener poll error: {type(exc).__name__}: {exc}; retrying.", flush=True)
+            time.sleep(5)
+            continue
         for update in sorted(body.get("result", []), key=lambda item: item["update_id"]):
             if _chat_id(update) != chat_id:
                 offset = int(update["update_id"]) + 1
@@ -489,21 +529,24 @@ def report_current_status(state: dict[str, Any]) -> None:
     main_menu(state)
 
 
-def scan_selected_assets(state: dict[str, Any]) -> None:
+def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | None = None) -> None:
     symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
     timeframe = state.get("timeframe")
     if not symbols or timeframe not in TIMEFRAMES:
+        print("DIRECTION scan skipped: no selected assets or timeframe.", flush=True)
         return
+    scan_state = scan_state if scan_state is not None else read_scan_state()
+    last_state = scan_state.setdefault("last_state", {})
+    for stale_symbol in set(last_state) - set(symbols):
+        last_state.pop(stale_symbol, None)
     client = KrakenPublicClient(timeout=25, workers=3)
-    last_state = state.setdefault("last_state", {})
     for symbol in symbols:
         try:
             result = analyze_symbol(client, symbol, timeframe)
             if result.get("status") != "ok":
                 continue
             signature = {"direction": result.get("direction"), "stage": result.get("stage")}
-            previous = last_state.get(symbol, {}).get(timeframe)
-            if previous == signature:
+            if last_state.get(symbol, {}).get(timeframe) == signature:
                 continue
             extended_report = build_extended_report(client, symbol)
             send_message(format_report(symbol, timeframe, result, extended_report))
@@ -513,11 +556,42 @@ def scan_selected_assets(state: dict[str, Any]) -> None:
             for chart_tf, image_bytes in charts:
                 send_photo(symbol, chart_tf, image_bytes)
             last_state.setdefault(symbol, {})[timeframe] = signature
-            state["last_state"] = last_state
-            write_state(state)
         except Exception as exc:
-            # Do not advance the last-reported state; the next cycle retries.
-            send_message(f"⚠️ پایش {symbol} در {timeframe.upper()} کامل نشد؛ وضعیت قبلی حفظ شد.\nخطا: {type(exc).__name__}: {str(exc)[:240]}")
+            send_message(f"⚠️ پایش {symbol} در {timeframe.upper()} کامل نشد؛ وضعیت قبلی حفظ شد.\\nخطا: {type(exc).__name__}: {str(exc)[:240]}")
+    write_scan_state(scan_state)
+
+
+def dispatch_listener_restart() -> None:
+    repository = env_required("GITHUB_REPOSITORY")
+    url = f"{GITHUB_API}/repos/{repository}/actions/workflows/{LISTENER_WORKFLOW}/dispatches"
+    headers = {**github_headers(), "Accept": "application/vnd.github+json"}
+    for attempt in range(5):
+        try:
+            response = requests.post(url, headers=headers, json={"ref": "main"}, timeout=30)
+            if response.status_code in (201, 204):
+                print("DIRECTION Telegram listener: successor dispatched.", flush=True)
+                return
+            if response.status_code == 429 or response.status_code >= 500:
+                raise RuntimeError(f"GitHub dispatch HTTP {response.status_code}: {response.text[:200]}")
+            response.raise_for_status()
+        except (requests.RequestException, RuntimeError) as exc:
+            if attempt == 4:
+                raise RuntimeError(f"Could not restart DIRECTION Telegram listener: {exc}") from exc
+            time.sleep(min(30, 2 ** (attempt + 1)))
+
+
+def listener_main() -> None:
+    env_required("TELEGRAM_BOT_TOKEN")
+    env_required("TELEGRAM_CHAT_ID")
+    env_required("GITHUB_TOKEN")
+    env_required("GITHUB_REPOSITORY")
+    telegram("deleteWebhook", {"drop_pending_updates": "false"})
+    state, _ = read_state()
+    print("DIRECTION Telegram long-poll listener started.", flush=True)
+    try:
+        process_updates(state, max_seconds=LISTENER_WINDOW_SECONDS)
+    finally:
+        dispatch_listener_restart()
 
 
 def main() -> None:
@@ -525,12 +599,12 @@ def main() -> None:
     env_required("TELEGRAM_CHAT_ID")
     env_required("GITHUB_TOKEN")
     env_required("GITHUB_REPOSITORY")
-    # Telegram long polling requires the bot webhook to be unset.
-    telegram("deleteWebhook", {"drop_pending_updates": "false"})
     state, _ = read_state()
-    process_updates(state)
-    scan_selected_assets(state)
+    scan_selected_assets(state, read_scan_state())
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "listener":
+        listener_main()
+    else:
+        main()
