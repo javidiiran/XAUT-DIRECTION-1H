@@ -11,8 +11,6 @@
     "PF_XAUTUSD"
   ],
   "last_state": {},
-  "telegram_offset": 618574112,
-  "pending": {
-    "action": "remove_asset"
-  }
+  "telegram_offset": 618574113,
+  "pending": null
 }
