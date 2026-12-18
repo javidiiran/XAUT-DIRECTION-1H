@@ -22,6 +22,7 @@ KRAKEN_TICKERS = "https://futures.kraken.com/derivatives/api/v3/tickers"
 GITHUB_API = "https://api.github.com"
 STATE_PATH = "data/direction_state.json"
 SCAN_STATE_PATH = "data/direction_scan_state.json"
+LATEST_SNAPSHOT_PATH = "data/direction_latest_snapshot.json"
 LISTENER_WORKFLOW = "direction-listener.yml"
 LISTENER_WINDOW_SECONDS = 5 * 60 * 60 + 40 * 60
 LONG_POLL_SECONDS = 15
@@ -150,6 +151,66 @@ def write_scan_state(state: dict[str, Any]) -> None:
         payload["sha"] = sha
     response = HTTP.put(url, headers=github_headers(), json=payload, timeout=30)
     response.raise_for_status()
+
+
+def read_latest_snapshot() -> dict[str, Any] | None:
+    repository = env_required("GITHUB_REPOSITORY")
+    response = HTTP.get(
+        f"{GITHUB_API}/repos/{repository}/contents/{LATEST_SNAPSHOT_PATH}",
+        headers=github_headers(),
+        timeout=30,
+    )
+    if response.status_code == 404:
+        return None
+    response.raise_for_status()
+    item = response.json()
+    encoded = "".join(str(item.get("content") or "").split())
+    if not encoded and item.get("sha"):
+        blob = HTTP.get(
+            f"{GITHUB_API}/repos/{repository}/git/blobs/{item['sha']}",
+            headers=github_headers(),
+            timeout=30,
+        )
+        blob.raise_for_status()
+        encoded = "".join(str(blob.json().get("content") or "").split())
+    if not encoded:
+        raise RuntimeError("آخرین snapshot گزارش DIRECTION خالی است.")
+    return json.loads(base64.b64decode(encoded).decode("utf-8"))
+
+
+def write_latest_snapshot(snapshot: dict[str, Any]) -> None:
+    repository = env_required("GITHUB_REPOSITORY")
+    url = f"{GITHUB_API}/repos/{repository}/contents/{LATEST_SNAPSHOT_PATH}"
+    current = HTTP.get(url, headers=github_headers(), timeout=30)
+    sha = current.json().get("sha") if current.status_code == 200 else None
+    if current.status_code not in (200, 404):
+        current.raise_for_status()
+    content = base64.b64encode(
+        (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\\n").encode("utf-8")
+    ).decode("ascii")
+    payload: dict[str, Any] = {
+        "message": "DIRECTION: publish latest complete per-cycle status snapshot",
+        "content": content,
+        "branch": "main",
+    }
+    if sha:
+        payload["sha"] = sha
+    response = HTTP.put(url, headers=github_headers(), json=payload, timeout=30)
+    response.raise_for_status()
+
+
+def send_report_chunks(report: str) -> None:
+    remaining = report
+    while len(remaining) > 3800:
+        split = remaining.rfind("\\n\\n", 0, 3800)
+        if split < 1000:
+            split = remaining.rfind("\\n", 0, 3800)
+        if split < 1:
+            split = 3800
+        send_message(remaining[:split])
+        remaining = remaining[split:].lstrip()
+    if remaining:
+        send_message(remaining)
 
 
 def main_menu(state: dict[str, Any]) -> dict[str, Any]:
@@ -492,7 +553,7 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
 
 
 def report_current_status(state: dict[str, Any]) -> None:
-    """Send a full on-demand status report for every currently selected asset."""
+    """Serve the most recent persisted scan snapshot; never query Kraken or start a scan."""
     symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
     timeframe = state.get("timeframe")
     if not symbols:
@@ -503,35 +564,80 @@ def report_current_status(state: dict[str, Any]) -> None:
         send_message("ابتدا تایم‌فریم پایش را از منوی انتخاب تایم‌فریم مشخص و تأیید کنید.")
         main_menu(state)
         return
-
-    send_message(
-        f"📊 گزارش وضعیت فعلی DIRECTION\\nتعداد ارزها: {len(symbols)}\\nتایم‌فریم پایش: {timeframe.upper()}\\nزمان تهران: {tehran_now()}\\nگزارش هر ارز جداگانه ارسال می‌شود."
+    try:
+        snapshot = read_latest_snapshot()
+    except Exception as exc:
+        send_message(f"⚠️ دریافت آخرین گزارش ذخیره‌شده ممکن نشد؛ هیچ اسکن لحظه‌ای اجرا نشد.\\n{type(exc).__name__}: {str(exc)[:240]}")
+        main_menu(state)
+        return
+    if not snapshot:
+        send_message("هنوز هیچ چرخه اسکن کاملی گزارش ذخیره‌شده تولید نکرده است. پس از اولین چرخه موفق، این دکمه گزارش ذخیره‌شده را فوری ارسال می‌کند.")
+        main_menu(state)
+        return
+    snapshot_tf = snapshot.get("timeframe")
+    generated_at = snapshot.get("generated_at")
+    age_seconds = _snapshot_age_seconds(generated_at)
+    age_text = "نامشخص" if age_seconds is None else f"{max(0, int(age_seconds))} ثانیه"
+    header = (
+        "📊 DIRECTION | آخرین وضعیت ذخیره‌شده چرخه اسکن\\n"
+        f"زمان ثبت چرخه: {tehran_from_iso(generated_at)}\\n"
+        f"سن snapshot: {age_text}\\n"
+        f"تایم‌فریم snapshot: {str(snapshot_tf or 'نامشخص').upper()}\\n"
+        f"تعداد ارزهای انتخاب‌شده فعلی: {len(symbols)}\\n"
+        "منبع گزارش: آخرین خروجی ذخیره‌شده؛ بدون اسکن جدید و بدون درخواست داده از Kraken."
     )
-    client = KrakenPublicClient(timeout=25, workers=3)
+    if snapshot_tf != timeframe:
+        send_report_chunks(header + f"\\n⚠️ تایم‌فریم آخرین snapshot با تنظیم فعلی ({timeframe.upper()}) متفاوت است؛ گزارش ارزها ارسال نشد.")
+        main_menu(state)
+        return
+    if age_seconds is None or age_seconds > 15 * 60 or age_seconds < -5 * 60:
+        header += "\\n⚠️ هشدار: snapshot قدیمی یا زمان آن نامعتبر است؛ فقط آخرین داده ذخیره‌شده نمایش داده می‌شود."
+    reports = snapshot.get("assets") if isinstance(snapshot.get("assets"), dict) else {}
+    send_report_chunks(header)
+    sent = 0
     for symbol in symbols:
-        try:
-            result = analyze_symbol(client, symbol, timeframe)
-            if result.get("status") != "ok":
-                send_message(f"⚠️ وضعیت فعلی {symbol} قابل محاسبه نیست؛ داده معتبر کافی دریافت نشد.")
-                continue
-            extended_report = build_extended_report(client, symbol)
-            send_message(
-                format_report(symbol, timeframe, result, extended_report).replace(
-                    "DIRECTION | تغییر وضعیت روند",
-                    "DIRECTION | گزارش وضعیت فعلی",
-                    1,
-                )
-            )
-            charts = fetch_direction_charts(symbol, client)
-            if len(charts) != 3:
-                raise RuntimeError("تعداد تصاویر گزارش وضعیت فعلی کمتر از سه تصویر است")
-            for chart_tf, image_bytes in charts:
-                send_photo(symbol, chart_tf, image_bytes)
-        except Exception as exc:
-            send_message(
-                f"⚠️ تهیه گزارش وضعیت فعلی {symbol} ناموفق بود.\\nخطا: {type(exc).__name__}: {str(exc)[:240]}"
-            )
+        item = reports.get(symbol) if isinstance(reports, dict) else None
+        if not isinstance(item, dict):
+            send_message(f"⚠️ {symbol}: در آخرین چرخه snapshot گزارشی ثبت نشده است.")
+            continue
+        report_text = str(item.get("report_text") or "")
+        if item.get("status") != "ok" and item.get("error"):
+            send_message(f"⚠️ {symbol}: چرخه اخیر با خطا روبه‌رو شد؛ آخرین گزارش موفق این ارز مربوط به {tehran_from_iso(item.get('last_success_at'))} است.\\n{str(item.get('error'))[:220]}")
+        if report_text:
+            send_report_chunks(report_text.replace(
+                "DIRECTION | تغییر وضعیت روند",
+                "DIRECTION | آخرین وضعیت ذخیره‌شده",
+                1,
+            ))
+            sent += 1
+        else:
+            send_message(f"⚠️ {symbol}: هنوز گزارش موفقی برای این ارز ذخیره نشده است.")
+    send_message(f"پایان گزارش ذخیره‌شده: {sent} از {len(symbols)} ارز دارای گزارش متنی هستند.")
     main_menu(state)
+
+
+def _snapshot_age_seconds(value: Any) -> float | None:
+    if not value:
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds()
+    except (TypeError, ValueError):
+        return None
+
+
+def tehran_from_iso(value: Any) -> str:
+    if not value:
+        return "نامشخص"
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(TEHRAN).strftime("%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return "نامشخص"
 
 
 def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | None = None) -> None:
@@ -542,6 +648,15 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
         return
     scan_state = scan_state if scan_state is not None else read_scan_state()
     last_state = scan_state.setdefault("last_state", {})
+    previous_snapshot = read_latest_snapshot() or {}
+    previous_assets = previous_snapshot.get("assets") if isinstance(previous_snapshot.get("assets"), dict) else {}
+    snapshot = {
+        "schema_version": "direction.latest_snapshot.v1",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "timeframe": timeframe,
+        "selected_symbols": symbols,
+        "assets": {},
+    }
     for stale_symbol in set(last_state) - set(symbols):
         last_state.pop(stale_symbol, None)
     client = KrakenPublicClient(timeout=25, workers=3)
@@ -549,21 +664,43 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
         try:
             result = analyze_symbol(client, symbol, timeframe)
             if result.get("status") != "ok":
-                continue
-            signature = {"direction": result.get("direction"), "stage": result.get("stage")}
-            if last_state.get(symbol, {}).get(timeframe) == signature:
-                continue
+                raise RuntimeError("تحلیل روند در این چرخه نتیجه معتبر نداد.")
             extended_report = build_extended_report(client, symbol)
-            send_message(format_report(symbol, timeframe, result, extended_report))
-            charts = fetch_direction_charts(symbol, client)
-            if len(charts) != 3:
-                raise RuntimeError("تعداد تصاویر تولیدشده کمتر از سه تصویر است")
-            for chart_tf, image_bytes in charts:
-                send_photo(symbol, chart_tf, image_bytes)
-            last_state.setdefault(symbol, {})[timeframe] = signature
+            report_text = format_report(symbol, timeframe, result, extended_report)
+            snapshot["assets"][symbol] = {
+                "status": "ok",
+                "last_success_at": snapshot["generated_at"],
+                "direction": result.get("direction"),
+                "stage": result.get("stage"),
+                "last_closed_candle_time": result.get("last_closed_candle_time"),
+                "report_text": report_text,
+            }
+            signature = {"direction": result.get("direction"), "stage": result.get("stage")}
+            if last_state.get(symbol, {}).get(timeframe) != signature:
+                send_message(report_text)
+                charts = fetch_direction_charts(symbol, client)
+                if len(charts) != 3:
+                    raise RuntimeError("تعداد تصاویر تولیدشده کمتر از سه تصویر است")
+                for chart_tf, image_bytes in charts:
+                    send_photo(symbol, chart_tf, image_bytes)
+                last_state.setdefault(symbol, {})[timeframe] = signature
         except Exception as exc:
-            send_message(f"⚠️ پایش {symbol} در {timeframe.upper()} کامل نشد؛ وضعیت قبلی حفظ شد.\\nخطا: {type(exc).__name__}: {str(exc)[:240]}")
+            previous = previous_assets.get(symbol) if isinstance(previous_assets, dict) else None
+            snapshot["assets"][symbol] = {
+                "status": "error",
+                "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+                "last_success_at": previous.get("last_success_at") if isinstance(previous, dict) else None,
+                "direction": previous.get("direction") if isinstance(previous, dict) else None,
+                "stage": previous.get("stage") if isinstance(previous, dict) else None,
+                "last_closed_candle_time": previous.get("last_closed_candle_time") if isinstance(previous, dict) else None,
+                "report_text": previous.get("report_text") if isinstance(previous, dict) else "",
+            }
+            print(f"DIRECTION snapshot error for {symbol}: {snapshot['assets'][symbol]['error']}", flush=True)
+    # Publish one atomic, cycle-level manifest after every selected symbol has been evaluated.
+    write_latest_snapshot(snapshot)
     write_scan_state(scan_state)
+
+
 
 
 def dispatch_listener_restart() -> None:
