@@ -2,7 +2,7 @@ import math
 import time
 import unittest
 
-from direction_bot import closed_candles, resolve_contract
+from direction_bot import closed_candles, inline_remove_symbols, remove_selected_symbol, resolve_contract
 from nexus.btc_regime import _classify_timeframe
 from nexus.telegram_charts import render_direction_chart
 
@@ -52,6 +52,19 @@ class DirectionTests(unittest.TestCase):
         ]
         closed = closed_candles(rows, 3600)
         self.assertEqual(len(closed), 1)
+
+    def test_remove_keyboard_lists_each_selected_asset(self):
+        state = {"selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"]}
+        keyboard = inline_remove_symbols(state)["inline_keyboard"]
+        self.assertEqual([row[0]["callback_data"] for row in keyboard[:-1]], ["remove_symbol:PF_XAUTUSD", "remove_symbol:PF_XBTUSD"])
+        self.assertEqual(keyboard[-1][0]["callback_data"], "remove_cancel")
+
+    def test_remove_asset_stops_monitoring_and_clears_its_previous_state(self):
+        state = {"selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"], "last_state": {"PF_XAUTUSD": {"1h": {"direction": "bullish"}}, "PF_XBTUSD": {}}}
+        self.assertTrue(remove_selected_symbol(state, "PF_XAUTUSD"))
+        self.assertEqual(state["selected_symbols"], ["PF_XBTUSD"])
+        self.assertNotIn("PF_XAUTUSD", state["last_state"])
+        self.assertFalse(remove_selected_symbol(state, "PF_XAUTUSD"))
 
     def test_classifier_works_on_asset_candles(self):
         result = _classify_timeframe(sample_candles())
