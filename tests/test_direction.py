@@ -82,13 +82,14 @@ class DirectionTests(unittest.TestCase):
             "trend_strength_fa": "قوی", "trend_score": 80, "confidence": 90,
             "adx14": 25, "rsi14": 60,
         }
-        with patch("direction_bot.KrakenPublicClient"), patch("direction_bot.analyze_symbol", return_value=result), patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), patch("direction_bot.send_message") as send, patch("direction_bot.main_menu"):
+        with patch("direction_bot.KrakenPublicClient"), patch("direction_bot.analyze_symbol", return_value=result), patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), patch("direction_bot.fetch_direction_charts", return_value=[("1h", b"1"), ("30m", b"2"), ("15m", b"3")]), patch("direction_bot.send_photo") as photo, patch("direction_bot.send_message") as send, patch("direction_bot.main_menu"):
             report_current_status(state)
         messages = [call.args[0] for call in send.call_args_list]
         self.assertTrue(any("PF_XAUTUSD" in message for message in messages))
         self.assertTrue(any("PF_XBTUSD" in message for message in messages))
         self.assertEqual(sum("ارز: PF_" in message and "گزارش وضعیت فعلی" in message for message in messages), 2)
         self.assertEqual(sum("Technical Rating / Impulse" in message for message in messages), 2)
+        self.assertEqual(photo.call_count, 6)
 
     def test_classifier_works_on_asset_candles(self):
         result = _classify_timeframe(sample_candles())
