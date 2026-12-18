@@ -369,12 +369,22 @@ def render_direction_chart(
 def fetch_direction_charts(symbol: str, client: KrakenPublicClient | None = None) -> list[tuple[str, bytes]]:
     """Build the three fixed 1H/30M/15M NEXUS images from closed Kraken Futures candles."""
     client = client or KrakenPublicClient(timeout=25, workers=3)
-    from .engine1 import _closed_candles
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     lookbacks = {"1h": 180, "30m": 90, "15m": 45}
     raw = {tf: client.get_candles(symbol, tf, hours) for tf, hours in lookbacks.items()}
     seconds = {"1h": 3600, "30m": 1800, "15m": 900}
-    closed = {tf: _closed_candles(raw[tf], seconds[tf], now_ms) for tf in lookbacks}
+    closed = {}
+    for tf, rows in raw.items():
+        valid = []
+        for candle in rows:
+            stamp = _num(candle, "time")
+            if stamp is None:
+                continue
+            stamp_ms = stamp if stamp > 10_000_000_000 else stamp * 1000
+            if stamp_ms + seconds[tf] * 1000 > now_ms:
+                continue
+            valid.append(candle)
+        closed[tf] = sorted(valid, key=lambda item: float(item.get("time", 0)))
     return [
         (tf, render_direction_chart(symbol, closed[tf], tf, closed["1h"], closed["30m"], closed["15m"]))
         for tf in ("1h", "30m", "15m")
