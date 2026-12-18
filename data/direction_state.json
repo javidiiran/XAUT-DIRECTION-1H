@@ -1,18 +1,16 @@
 {
   "selected_symbols": [
     "PF_XAUTUSD",
-    "PF_XBTUSD"
+    "PF_XBTUSD",
+    "PF_UNIUSD"
   ],
   "timeframe": null,
   "recent_symbols": [
+    "PF_UNIUSD",
     "PF_XBTUSD",
     "PF_XAUTUSD"
   ],
   "last_state": {},
-  "telegram_offset": 618574110,
-  "pending": {
-    "action": "confirm_asset",
-    "symbol": "PF_UNIUSD",
-    "pair": "UNI:USD"
-  }
+  "telegram_offset": 618574111,
+  "pending": null
 }
