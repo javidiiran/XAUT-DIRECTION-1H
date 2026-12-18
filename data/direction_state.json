@@ -1,12 +1,12 @@
 {
-  "selected_symbols": [],
+  "selected_symbols": [
+    "PF_XAUTUSD"
+  ],
   "timeframe": null,
-  "recent_symbols": [],
+  "recent_symbols": [
+    "PF_XAUTUSD"
+  ],
   "last_state": {},
-  "telegram_offset": 618574100,
-  "pending": {
-    "action": "confirm_asset",
-    "symbol": "PF_XAUTUSD",
-    "pair": "XAUT:USD"
-  }
+  "telegram_offset": 618574101,
+  "pending": null
 }
