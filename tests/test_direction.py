@@ -82,13 +82,17 @@ class DirectionTests(unittest.TestCase):
             "timeframe": "1h",
             "selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"],
             "assets": {
-                symbol: {"status": "ok", "last_success_at": "2026-12-18T20:00:00+00:00",
-                         "report_text": f"DIRECTION | تغییر وضعیت روند\\nارز: {symbol}\\nTechnical Rating / Impulse"}
+                symbol: {
+                    "status": "ok",
+                    "last_success_at": "2026-12-18T20:00:00+00:00",
+                    "report_text": f"DIRECTION | تغییر وضعیت روند\nارز: {symbol}\nTechnical Rating / Impulse",
+                }
                 for symbol in state["selected_symbols"]
             },
         }
-with patch("direction_bot.read_latest_snapshot", return_value=snapshot), patch("direction_bot.KrakenPublicClient") as client, patch("direction_bot.analyze_symbol") as analyze, patch("direction_bot.send_message") as send, patch("direction_bot.main_menu"):
+        with patch("direction_bot.read_latest_snapshot", return_value=snapshot) as read_snapshot, patch("direction_bot.KrakenPublicClient") as client, patch("direction_bot.analyze_symbol") as analyze, patch("direction_bot.send_message") as send, patch("direction_bot.main_menu"):
             report_current_status(state)
+        read_snapshot.assert_called_once()
         client.assert_not_called()
         analyze.assert_not_called()
         messages = [call.args[0] for call in send.call_args_list]
@@ -107,7 +111,7 @@ with patch("direction_bot.read_latest_snapshot", return_value=snapshot), patch("
             "trend_strength_fa": "قوی", "trend_score": 80, "confidence": 90,
             "adx14": 25, "rsi14": 60, "last_closed_candle_time": 123456,
         }
-with patch("direction_bot.read_latest_snapshot", return_value={"assets": {}}), patch("direction_bot.KrakenPublicClient"), patch("direction_bot.analyze_symbol", return_value=result), patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), patch("direction_bot.send_message") as send, patch("direction_bot.fetch_direction_charts") as charts, patch("direction_bot.write_latest_snapshot") as publish, patch("direction_bot.write_scan_state"):
+        with patch("direction_bot.read_latest_snapshot", return_value={"assets": {}}), patch("direction_bot.KrakenPublicClient"), patch("direction_bot.analyze_symbol", return_value=result), patch("direction_bot.build_extended_report", return_value="Technical Rating / Impulse"), patch("direction_bot.send_message") as send, patch("direction_bot.fetch_direction_charts") as charts, patch("direction_bot.write_latest_snapshot") as publish, patch("direction_bot.write_scan_state"):
             scan_selected_assets(state, scan_state)
         saved = publish.call_args.args[0]
         self.assertEqual(saved["selected_symbols"], symbols)
