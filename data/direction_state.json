@@ -9,8 +9,10 @@
     "PF_XAUTUSD"
   ],
   "last_state": {},
-  "telegram_offset": 618574109,
+  "telegram_offset": 618574110,
   "pending": {
-    "action": "waiting_asset"
+    "action": "confirm_asset",
+    "symbol": "PF_UNIUSD",
+    "pair": "UNI:USD"
   }
 }
