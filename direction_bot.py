@@ -131,6 +131,7 @@ def main_menu(state: dict[str, Any]) -> dict[str, Any]:
             "inline_keyboard": [
                 [{"text": "🪙 انتخاب ارز از Kraken Futures", "callback_data": "asset_start"}],
                 [{"text": "🗑 حذف ارز از فهرست پایش", "callback_data": "remove_start"}],
+                [{"text": "📊 گزارش وضعیت فعلی همه ارزها", "callback_data": "report_current"}],
                 [{"text": "⏱ انتخاب تایم‌فریم", "callback_data": "tf_start"}],
             ]
         },
@@ -333,6 +334,9 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
     elif action == "remove_cancel":
         state["pending"] = None
         main_menu(state)
+    elif action == "report_current":
+        state["pending"] = None
+        report_current_status(state)
     elif action == "tf_start":
         state["pending"] = {"action": "choose_timeframe", "timeframe_draft": state.get("timeframe")}
         send_message("یک تایم‌فریم را انتخاب کنید و سپس دکمه تأیید را بزنید.", inline_timeframes(state))
@@ -445,6 +449,44 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
     result = _classify_timeframe(candles)
     result["last_closed_candle_time"] = candles[-1]["time"]
     return result
+
+
+def report_current_status(state: dict[str, Any]) -> None:
+    """Send a full on-demand status report for every currently selected asset."""
+    symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
+    timeframe = state.get("timeframe")
+    if not symbols:
+        send_message("هنوز ارزی برای پایش انتخاب نشده است. ابتدا از دکمه «انتخاب ارز» استفاده کنید.")
+        main_menu(state)
+        return
+    if timeframe not in TIMEFRAMES:
+        send_message("ابتدا تایم‌فریم پایش را از منوی انتخاب تایم‌فریم مشخص و تأیید کنید.")
+        main_menu(state)
+        return
+
+    send_message(
+        f"📊 گزارش وضعیت فعلی DIRECTION\\nتعداد ارزها: {len(symbols)}\\nتایم‌فریم پایش: {timeframe.upper()}\\nزمان تهران: {tehran_now()}\\nگزارش هر ارز جداگانه ارسال می‌شود."
+    )
+    client = KrakenPublicClient(timeout=25, workers=3)
+    for symbol in symbols:
+        try:
+            result = analyze_symbol(client, symbol, timeframe)
+            if result.get("status") != "ok":
+                send_message(f"⚠️ وضعیت فعلی {symbol} قابل محاسبه نیست؛ داده معتبر کافی دریافت نشد.")
+                continue
+            extended_report = build_extended_report(client, symbol)
+            send_message(
+                format_report(symbol, timeframe, result, extended_report).replace(
+                    "DIRECTION | تغییر وضعیت روند",
+                    "DIRECTION | گزارش وضعیت فعلی",
+                    1,
+                )
+            )
+        except Exception as exc:
+            send_message(
+                f"⚠️ تهیه گزارش وضعیت فعلی {symbol} ناموفق بود.\\nخطا: {type(exc).__name__}: {str(exc)[:240]}"
+            )
+    main_menu(state)
 
 
 def scan_selected_assets(state: dict[str, Any]) -> None:
