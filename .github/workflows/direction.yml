@@ -1,8 +1,6 @@
-name: DIRECTION - Kraken Futures monitor
+name: DIRECTION - Kraken Futures scanner
 
 on:
-  push:
-    branches: [main]
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
@@ -11,13 +9,13 @@ permissions:
   contents: write
 
 concurrency:
-  group: direction-monitor-main
+  group: direction-market-scan-main
   cancel-in-progress: false
 
 jobs:
-  direction-monitor:
+  direction-scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,8 +24,8 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Run DIRECTION Telegram controls and monitor
-        run: python direction_bot.py
+      - name: Scan selected Kraken Futures assets
+        run: python direction_bot.py scan
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
