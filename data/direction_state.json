@@ -11,9 +11,9 @@
     "PF_XAUTUSD"
   ],
   "last_state": {},
-  "telegram_offset": 618574115,
+  "telegram_offset": 618574116,
   "pending": {
     "action": "choose_timeframe",
-    "timeframe_draft": null
+    "timeframe_draft": "1h"
   }
 }
