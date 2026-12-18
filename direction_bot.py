@@ -1,0 +1,444 @@
+"""DIRECTION: independent Kraken Futures trend/stage monitor and Telegram UI."""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import time
+from datetime import datetime, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import requests
+
+from nexus.market_data import KrakenPublicClient
+from nexus.btc_regime import _classify_timeframe
+from nexus.telegram_charts import fetch_direction_charts
+
+KRAKEN_TICKERS = "https://futures.kraken.com/derivatives/api/v3/tickers"
+GITHUB_API = "https://api.github.com"
+STATE_PATH = "data/direction_state.json"
+TELEGRAM_API = "https://api.telegram.org"
+TIMEFRAMES = {"1h": ("1h", 3600, 260), "4h": ("4h", 14400, 1040), "1d": ("1d", 86400, 6240)}
+TEHRAN = ZoneInfo("Asia/Tehran")
+HTTP = requests.Session()
+
+
+def env_required(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise RuntimeError(f"GitHub Actions secret/environment is missing: {name}")
+    return value
+
+
+def telegram(method: str, payload: dict[str, Any] | None = None, files: dict | None = None) -> Any:
+    token = env_required("TELEGRAM_BOT_TOKEN")
+    response = requests.post(
+        f"{TELEGRAM_API}/bot{token}/{method}",
+        data=payload or {},
+        files=files,
+        timeout=45,
+    )
+    response.raise_for_status()
+    body = response.json()
+    if not body.get("ok"):
+        raise RuntimeError(f"Telegram {method} failed: {body.get('description', 'unknown error')}")
+    return body.get("result")
+
+
+def send_message(text: str, reply_markup: dict | None = None) -> None:
+    payload: dict[str, Any] = {"chat_id": env_required("TELEGRAM_CHAT_ID"), "text": text}
+    if reply_markup is not None:
+        payload["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+    telegram("sendMessage", payload)
+
+
+def send_photo(symbol: str, timeframe: str, image_bytes: bytes) -> None:
+    caption = f"{symbol} | {timeframe.upper()} | 100 کندل بسته‌شده | NEXUS FUTURES"
+    telegram(
+        "sendPhoto",
+        {"chat_id": env_required("TELEGRAM_CHAT_ID"), "caption": caption},
+        {"photo": (f"{symbol}_{timeframe}.png", image_bytes, "image/png")},
+    )
+
+
+def github_headers() -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {env_required('GITHUB_TOKEN')}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+
+def read_state() -> tuple[dict[str, Any], str | None]:
+    repository = env_required("GITHUB_REPOSITORY")
+    response = HTTP.get(
+        f"{GITHUB_API}/repos/{repository}/contents/{STATE_PATH}",
+        headers=github_headers(),
+        timeout=30,
+    )
+    if response.status_code == 404:
+        return {
+            "selected_symbols": [],
+            "timeframe": None,
+            "recent_symbols": [],
+            "last_state": {},
+            "telegram_offset": 0,
+            "pending": None,
+        }, None
+    response.raise_for_status()
+    item = response.json()
+    decoded = base64.b64decode(item["content"]).decode("utf-8")
+    state = json.loads(decoded)
+    state.setdefault("selected_symbols", [])
+    state.setdefault("recent_symbols", [])
+    state.setdefault("last_state", {})
+    state.setdefault("telegram_offset", 0)
+    state.setdefault("pending", None)
+    return state, item.get("sha")
+
+
+def write_state(state: dict[str, Any]) -> None:
+    repository = env_required("GITHUB_REPOSITORY")
+    url = f"{GITHUB_API}/repos/{repository}/contents/{STATE_PATH}"
+    current = HTTP.get(url, headers=github_headers(), timeout=30)
+    sha = current.json().get("sha") if current.status_code == 200 else None
+    if current.status_code not in (200, 404):
+        current.raise_for_status()
+    content = base64.b64encode(
+        (json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    ).decode("ascii")
+    payload: dict[str, Any] = {
+        "message": "DIRECTION: persist Telegram selections and trend state",
+        "content": content,
+        "branch": "main",
+    }
+    if sha:
+        payload["sha"] = sha
+    response = HTTP.put(url, headers=github_headers(), json=payload, timeout=30)
+    response.raise_for_status()
+
+
+def main_menu(state: dict[str, Any]) -> dict[str, Any]:
+    symbols = state.get("selected_symbols") or []
+    tf = state.get("timeframe") or "تعیین نشده"
+    summary = ", ".join(symbols) if symbols else "هنوز ارزی انتخاب نشده"
+    send_message(
+        f"‏DIRECTION | پایش روند و مرحله\nارزها: {summary}\nتایم‌فریم: {tf}\n\nبرای تغییر تنظیمات یکی از دو دکمه را بزنید.",
+        {
+            "inline_keyboard": [
+                [{"text": "🪙 انتخاب ارز از Kraken Futures", "callback_data": "asset_start"}],
+                [{"text": "⏱ انتخاب تایم‌فریم", "callback_data": "tf_start"}],
+            ]
+        },
+    )
+    return state
+
+
+def fetch_futures_contracts() -> list[dict[str, Any]]:
+    response = HTTP.get(KRAKEN_TICKERS, timeout=30)
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("result") == "error" or payload.get("error"):
+        raise RuntimeError(f"Kraken Futures ticker error: {payload.get('error')}")
+    rows = payload.get("tickers") or []
+    return [
+        row for row in rows
+        if str(row.get("symbol", "")).upper().startswith("PF_")
+        and row.get("tag") == "perpetual"
+        and not row.get("suspended", False)
+        and "isUnderlyingMarketClosed" not in row
+    ]
+
+
+def _normalized_pair(value: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", value.upper())
+
+
+def resolve_contract(user_input: str, contracts: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Resolve only a currently listed Kraken PF perpetual; never invent a quote conversion."""
+    query = user_input.strip().upper()
+    if not query:
+        return None
+    norm = _normalized_pair(query)
+    exact = []
+    base_only = []
+    for row in contracts:
+        symbol = str(row.get("symbol", "")).upper()
+        pair = str(row.get("pair", "")).upper()
+        pair_norm = _normalized_pair(pair)
+        base = pair.split(":", 1)[0].strip() if ":" in pair else ""
+        if query == symbol or norm == _normalized_pair(symbol) or norm == pair_norm:
+            exact.append(row)
+        elif base and query == base:
+            base_only.append(row)
+    if len(exact) == 1:
+        return exact[0]
+    if len(base_only) == 1:
+        return base_only[0]
+    return None
+
+
+def contract_label(row: dict[str, Any]) -> str:
+    return f"{row.get('symbol')}  ({row.get('pair', 'pair نامشخص')})"
+
+
+def reply_keyboard_suggestions(recent: list[str]) -> dict[str, Any]:
+    buttons = [[{"text": item}] for item in recent[:5]]
+    buttons.append([{"text": "لغو"}])
+    return {"keyboard": buttons, "resize_keyboard": True, "one_time_keyboard": True}
+
+
+def inline_confirm_asset(symbol: str) -> dict[str, Any]:
+    return {"inline_keyboard": [[
+        {"text": "✅ OK / افزودن ارز", "callback_data": "asset_confirm"},
+        {"text": "لغو", "callback_data": "asset_cancel"},
+    ]]}
+
+
+def inline_timeframes(state: dict[str, Any]) -> dict[str, Any]:
+    selected = (state.get("pending") or {}).get("timeframe_draft")
+    rows = [[
+        {"text": ("✓ " if selected == tf else "") + label, "callback_data": f"tf_pick_{tf}"}
+        for tf, label in (("1h", "۱ ساعته"), ("4h", "۴ ساعته"), ("1d", "۱ روزه"))
+    ]]
+    rows.append([{"text": "✅ تأیید تایم‌فریم", "callback_data": "tf_confirm"}])
+    return {"inline_keyboard": rows}
+
+
+def _chat_id(update: dict[str, Any]) -> str:
+    if update.get("message"):
+        return str((update["message"].get("chat") or {}).get("id", ""))
+    callback = update.get("callback_query") or {}
+    return str(((callback.get("message") or {}).get("chat") or {}).get("id", ""))
+
+
+def _ack(callback: dict[str, Any], text: str = "انجام شد") -> None:
+    try:
+        telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": text[:190]})
+    except Exception:
+        pass
+
+
+def process_message(message: dict[str, Any], state: dict[str, Any]) -> None:
+    text = (message.get("text") or "").strip()
+    pending = state.get("pending") or {}
+    if text in ("/start", "/menu"):
+        state["pending"] = None
+        main_menu(state)
+        return
+    if text == "لغو":
+        state["pending"] = None
+        send_message("انتخاب لغو شد.", {"remove_keyboard": True})
+        main_menu(state)
+        return
+    if pending.get("action") != "waiting_asset":
+        return
+    try:
+        contracts = fetch_futures_contracts()
+    except Exception as exc:
+        send_message(f"⚠️ دریافت فهرست بازار Kraken Futures ناموفق بود: {type(exc).__name__}")
+        return
+    contract = resolve_contract(text, contracts)
+    if not contract:
+        # Offer the closest real contract for a typed base, without silently mapping a quote.
+        base_query = re.sub(r"(USDT|USDC|USD)$", "", _normalized_pair(text))
+        matches = [
+            row for row in contracts
+            if str(row.get("pair", "")).upper().split(":", 1)[0] == base_query
+        ]
+        hint = ""
+        if len(matches) == 1:
+            hint = f"\nقرارداد واقعی موجود در Kraken Futures: {contract_label(matches[0])}\nنماد واردشده با بازار موجود یکسان نیست؛ اگر همین قرارداد را می‌خواهید، نماد دقیق بالا را وارد کنید."
+        send_message(
+            f"❌ نماد «{text}» به‌عنوان قرارداد پرپچوال فعال Kraken Futures پیدا نشد. نام/جفت‌ارز را بررسی کنید و دوباره بفرستید.{hint}",
+            reply_keyboard_suggestions(state.get("recent_symbols", [])),
+        )
+        return
+    state["pending"] = {"action": "confirm_asset", "symbol": contract["symbol"], "pair": contract.get("pair")}
+    send_message(
+        f"قرارداد پیدا شد:\n{contract_label(contract)}\n\nبرای افزودن به فهرست پایش، OK را بزنید.",
+        inline_confirm_asset(str(contract["symbol"])),
+    )
+
+
+def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
+    action = str(callback.get("data") or "")
+    pending = state.get("pending") or {}
+    if action == "asset_start":
+        state["pending"] = {"action": "waiting_asset"}
+        recent = state.get("recent_symbols", [])[:5]
+        send_message(
+            "نام نماد یا جفت‌ارز را دقیقاً از بازار Kraken Futures وارد کنید.\nنمونه: PF_XAUTUSD یا XAUT/USD\nپس از پیدا شدن قرارداد، OK را بزنید.",
+            reply_keyboard_suggestions(recent),
+        )
+    elif action == "asset_confirm" and pending.get("action") == "confirm_asset":
+        symbol = str(pending.get("symbol", "")).upper()
+        if symbol:
+            chosen = state.setdefault("selected_symbols", [])
+            if symbol not in chosen:
+                chosen.append(symbol)
+            recent = state.setdefault("recent_symbols", [])
+            state["recent_symbols"] = [symbol] + [item for item in recent if item != symbol]
+            state["recent_symbols"] = state["recent_symbols"][:5]
+        state["pending"] = None
+        send_message("✅ ارز به فهرست پایش اضافه شد. برای افزودن ارز دیگر، دوباره «انتخاب ارز» را بزنید.", {"remove_keyboard": True})
+        main_menu(state)
+    elif action == "asset_cancel":
+        state["pending"] = None
+        send_message("افزودن ارز لغو شد.", {"remove_keyboard": True})
+        main_menu(state)
+    elif action == "tf_start":
+        state["pending"] = {"action": "choose_timeframe", "timeframe_draft": state.get("timeframe")}
+        send_message("یک تایم‌فریم را انتخاب کنید و سپس دکمه تأیید را بزنید.", inline_timeframes(state))
+    elif action.startswith("tf_pick_") and pending.get("action") == "choose_timeframe":
+        tf = action.removeprefix("tf_pick_")
+        if tf in TIMEFRAMES:
+            pending["timeframe_draft"] = tf
+            state["pending"] = pending
+            send_message(f"تایم‌فریم انتخاب‌شده: { {'1h':'۱ ساعته','4h':'۴ ساعته','1d':'۱ روزه'}[tf] }\nبرای ثبت نهایی، تأیید را بزنید.", inline_timeframes(state))
+    elif action == "tf_confirm" and pending.get("action") == "choose_timeframe":
+        tf = pending.get("timeframe_draft")
+        if tf not in TIMEFRAMES:
+            send_message("ابتدا یکی از سه تایم‌فریم را انتخاب کنید.", inline_timeframes(state))
+            return
+        state["timeframe"] = tf
+        state["pending"] = None
+        send_message(f"✅ تایم‌فریم پایش روی { {'1h':'۱ ساعته','4h':'۴ ساعته','1d':'۱ روزه'}[tf] } تنظیم شد.")
+        main_menu(state)
+    else:
+        _ack(callback, "این گزینه دیگر فعال نیست")
+        return
+    _ack(callback)
+
+
+def process_updates(state: dict[str, Any], max_seconds: int = 210) -> None:
+    token = env_required("TELEGRAM_BOT_TOKEN")
+    chat_id = env_required("TELEGRAM_CHAT_ID")
+    offset = int(state.get("telegram_offset", 0))
+    deadline = time.monotonic() + max_seconds
+    while time.monotonic() < deadline:
+        response = requests.get(
+            f"{TELEGRAM_API}/bot{token}/getUpdates",
+            params={"offset": offset, "timeout": 15, "allowed_updates": json.dumps(["message", "callback_query"])},
+            timeout=22,
+        )
+        response.raise_for_status()
+        body = response.json()
+        if not body.get("ok"):
+            raise RuntimeError(f"Telegram getUpdates failed: {body.get('description')}")
+        for update in sorted(body.get("result", []), key=lambda item: item["update_id"]):
+            if _chat_id(update) != chat_id:
+                offset = int(update["update_id"]) + 1
+                state["telegram_offset"] = offset
+                write_state(state)
+                continue
+            if update.get("message"):
+                process_message(update["message"], state)
+            elif update.get("callback_query"):
+                process_callback(update["callback_query"], state)
+            offset = int(update["update_id"]) + 1
+            state["telegram_offset"] = offset
+            write_state(state)
+        if not body.get("result"):
+            continue
+
+
+def closed_candles(raw: list[dict[str, Any]], interval_seconds: int) -> list[dict[str, Any]]:
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    rows = []
+    for candle in raw:
+        try:
+            stamp = float(candle.get("time"))
+            if stamp < 10_000_000_000:
+                stamp *= 1000
+            values = {key: float(candle[key]) for key in ("open", "high", "low", "close")}
+        except (KeyError, TypeError, ValueError):
+            continue
+        if stamp + interval_seconds * 1000 > now_ms:
+            continue
+        rows.append({"time": int(stamp), **values, "volume": float(candle.get("volume") or 0)})
+    unique = {row["time"]: row for row in rows}
+    return [unique[key] for key in sorted(unique)]
+
+
+def tehran_now() -> str:
+    return datetime.now(timezone.utc).astimezone(TEHRAN).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def format_report(symbol: str, timeframe: str, result: dict[str, Any]) -> str:
+    direction = result.get("direction_fa", "نامشخص")
+    stage = result.get("stage_fa", "نامشخص")
+    confidence = result.get("confidence")
+    score = result.get("trend_score")
+    strength = result.get("trend_strength_fa", "نامشخص")
+    return (
+        f"‏DIRECTION | تغییر وضعیت روند\n"
+        f"ارز: {symbol}\n"
+        f"تایم‌فریم پایش: {timeframe.upper()}\n"
+        f"جهت روند: {direction}\n"
+        f"مرحله روند: {stage}\n"
+        f"قدرت روند: {strength}\n"
+        f"امتیاز جهت: {score if score is not None else '—'}\n"
+        f"اطمینان: {confidence if confidence is not None else '—'}٪\n"
+        f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
+        f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
+        f"زمان تهران: {tehran_now()}"
+    )
+
+
+def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> dict[str, Any]:
+    resolution, seconds, bars = TIMEFRAMES[timeframe]
+    raw = client.get_candles(symbol, resolution, bars * seconds // 3600 + 2)
+    candles = closed_candles(raw, seconds)
+    if len(candles) < 200:
+        raise RuntimeError(f"داده بسته‌شده کافی نیست: {len(candles)} کندل از ۲۰۰ مورد لازم")
+    result = _classify_timeframe(candles)
+    result["last_closed_candle_time"] = candles[-1]["time"]
+    return result
+
+
+def scan_selected_assets(state: dict[str, Any]) -> None:
+    symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
+    timeframe = state.get("timeframe")
+    if not symbols or timeframe not in TIMEFRAMES:
+        return
+    client = KrakenPublicClient(timeout=25, workers=3)
+    last_state = state.setdefault("last_state", {})
+    for symbol in symbols:
+        try:
+            result = analyze_symbol(client, symbol, timeframe)
+            if result.get("status") != "ok":
+                continue
+            signature = {"direction": result.get("direction"), "stage": result.get("stage")}
+            previous = last_state.get(symbol, {}).get(timeframe)
+            if previous == signature:
+                continue
+            send_message(format_report(symbol, timeframe, result))
+            charts = fetch_direction_charts(symbol, client)
+            if len(charts) != 3:
+                raise RuntimeError("تعداد تصاویر تولیدشده کمتر از سه تصویر است")
+            for chart_tf, image_bytes in charts:
+                send_photo(symbol, chart_tf, image_bytes)
+            last_state.setdefault(symbol, {})[timeframe] = signature
+            state["last_state"] = last_state
+            write_state(state)
+        except Exception as exc:
+            # Do not advance the last-reported state; the next cycle retries.
+            send_message(f"⚠️ پایش {symbol} در {timeframe.upper()} کامل نشد؛ وضعیت قبلی حفظ شد.\nخطا: {type(exc).__name__}: {str(exc)[:240]}")
+
+
+def main() -> None:
+    env_required("TELEGRAM_BOT_TOKEN")
+    env_required("TELEGRAM_CHAT_ID")
+    env_required("GITHUB_TOKEN")
+    env_required("GITHUB_REPOSITORY")
+    state, _ = read_state()
+    process_updates(state)
+    scan_selected_assets(state)
+    write_state(state)
+
+
+if __name__ == "__main__":
+    main()
