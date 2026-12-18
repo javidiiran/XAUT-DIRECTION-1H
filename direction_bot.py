@@ -186,7 +186,7 @@ def write_latest_snapshot(snapshot: dict[str, Any]) -> None:
     if current.status_code not in (200, 404):
         current.raise_for_status()
     content = base64.b64encode(
-        (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\\n").encode("utf-8")
+        (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     ).decode("ascii")
     payload: dict[str, Any] = {
         "message": "DIRECTION: publish latest complete per-cycle status snapshot",
@@ -202,9 +202,9 @@ def write_latest_snapshot(snapshot: dict[str, Any]) -> None:
 def send_report_chunks(report: str) -> None:
     remaining = report
     while len(remaining) > 3800:
-        split = remaining.rfind("\\n\\n", 0, 3800)
+        split = remaining.rfind("\n\n", 0, 3800)
         if split < 1000:
-            split = remaining.rfind("\\n", 0, 3800)
+            split = remaining.rfind("\n", 0, 3800)
         if split < 1:
             split = 3800
         send_message(remaining[:split])
@@ -537,7 +537,7 @@ def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_
         f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
         f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
         f"زمان تهران: {tehran_now()}"
-        + (f"\\n\\n{extended_report}" if extended_report else "")
+        + (f"\n\n{extended_report}" if extended_report else "")
     )
 
 
@@ -567,7 +567,7 @@ def report_current_status(state: dict[str, Any]) -> None:
     try:
         snapshot = read_latest_snapshot()
     except Exception as exc:
-        send_message(f"⚠️ دریافت آخرین گزارش ذخیره‌شده ممکن نشد؛ هیچ اسکن لحظه‌ای اجرا نشد.\\n{type(exc).__name__}: {str(exc)[:240]}")
+        send_message(f"⚠️ دریافت آخرین گزارش ذخیره‌شده ممکن نشد؛ هیچ اسکن لحظه‌ای اجرا نشد.\n{type(exc).__name__}: {str(exc)[:240]}")
         main_menu(state)
         return
     if not snapshot:
@@ -579,19 +579,19 @@ def report_current_status(state: dict[str, Any]) -> None:
     age_seconds = _snapshot_age_seconds(generated_at)
     age_text = "نامشخص" if age_seconds is None else f"{max(0, int(age_seconds))} ثانیه"
     header = (
-        "📊 DIRECTION | آخرین وضعیت ذخیره‌شده چرخه اسکن\\n"
-        f"زمان ثبت چرخه: {tehran_from_iso(generated_at)}\\n"
-        f"سن snapshot: {age_text}\\n"
-        f"تایم‌فریم snapshot: {str(snapshot_tf or 'نامشخص').upper()}\\n"
-        f"تعداد ارزهای انتخاب‌شده فعلی: {len(symbols)}\\n"
+        "📊 DIRECTION | آخرین وضعیت ذخیره‌شده چرخه اسکن\n"
+        f"زمان ثبت چرخه: {tehran_from_iso(generated_at)}\n"
+        f"سن snapshot: {age_text}\n"
+        f"تایم‌فریم snapshot: {str(snapshot_tf or 'نامشخص').upper()}\n"
+        f"تعداد ارزهای انتخاب‌شده فعلی: {len(symbols)}\n"
         "منبع گزارش: آخرین خروجی ذخیره‌شده؛ بدون اسکن جدید و بدون درخواست داده از Kraken."
     )
     if snapshot_tf != timeframe:
-        send_report_chunks(header + f"\\n⚠️ تایم‌فریم آخرین snapshot با تنظیم فعلی ({timeframe.upper()}) متفاوت است؛ گزارش ارزها ارسال نشد.")
+        send_report_chunks(header + f"\n⚠️ تایم‌فریم آخرین snapshot با تنظیم فعلی ({timeframe.upper()}) متفاوت است؛ گزارش ارزها ارسال نشد.")
         main_menu(state)
         return
     if age_seconds is None or age_seconds > 15 * 60 or age_seconds < -5 * 60:
-        header += "\\n⚠️ هشدار: snapshot قدیمی یا زمان آن نامعتبر است؛ فقط آخرین داده ذخیره‌شده نمایش داده می‌شود."
+        header += "\n⚠️ هشدار: snapshot قدیمی یا زمان آن نامعتبر است؛ فقط آخرین داده ذخیره‌شده نمایش داده می‌شود."
     reports = snapshot.get("assets") if isinstance(snapshot.get("assets"), dict) else {}
     send_report_chunks(header)
     sent = 0
@@ -602,7 +602,7 @@ def report_current_status(state: dict[str, Any]) -> None:
             continue
         report_text = str(item.get("report_text") or "")
         if item.get("status") != "ok" and item.get("error"):
-            send_message(f"⚠️ {symbol}: چرخه اخیر با خطا روبه‌رو شد؛ آخرین گزارش موفق این ارز مربوط به {tehran_from_iso(item.get('last_success_at'))} است.\\n{str(item.get('error'))[:220]}")
+            send_message(f"⚠️ {symbol}: چرخه اخیر با خطا روبه‌رو شد؛ آخرین گزارش موفق این ارز مربوط به {tehran_from_iso(item.get('last_success_at'))} است.\n{str(item.get('error'))[:220]}")
         if report_text:
             send_report_chunks(report_text.replace(
                 "DIRECTION | تغییر وضعیت روند",
