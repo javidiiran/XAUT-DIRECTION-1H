@@ -3,6 +3,8 @@
   "timeframe": null,
   "recent_symbols": [],
   "last_state": {},
-  "telegram_offset": 618574091,
-  "pending": null
+  "telegram_offset": 618574093,
+  "pending": {
+    "action": "waiting_asset"
+  }
 }
