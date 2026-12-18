@@ -130,11 +130,32 @@ def main_menu(state: dict[str, Any]) -> dict[str, Any]:
         {
             "inline_keyboard": [
                 [{"text": "🪙 انتخاب ارز از Kraken Futures", "callback_data": "asset_start"}],
+                [{"text": "🗑 حذف ارز از فهرست پایش", "callback_data": "remove_start"}],
                 [{"text": "⏱ انتخاب تایم‌فریم", "callback_data": "tf_start"}],
             ]
         },
     )
     return state
+
+
+def inline_remove_symbols(state: dict[str, Any]) -> dict[str, Any]:
+    symbols = list(dict.fromkeys(str(item).upper() for item in state.get("selected_symbols", []) if item))
+    keyboard = [[{"text": f"❌ {symbol}", "callback_data": f"remove_symbol:{symbol}"}] for symbol in symbols]
+    keyboard.append([{"text": "↩️ بازگشت", "callback_data": "remove_cancel"}])
+    return {"inline_keyboard": keyboard}
+
+
+def remove_selected_symbol(state: dict[str, Any], symbol: str) -> bool:
+    target = str(symbol or "").upper()
+    selected = state.setdefault("selected_symbols", [])
+    if target not in selected:
+        return False
+    state["selected_symbols"] = [item for item in selected if item != target]
+    # Remove stale comparison state so re-adding the asset produces a fresh baseline.
+    state.get("last_state", {}).pop(target, None)
+    if (state.get("pending") or {}).get("action") in ("confirm_asset", "waiting_asset"):
+        state["pending"] = None
+    return True
 
 
 def fetch_futures_contracts() -> list[dict[str, Any]]:
@@ -265,6 +286,8 @@ def process_message(message: dict[str, Any], state: dict[str, Any]) -> None:
 
 
 def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
+    # Acknowledge every tap immediately so Telegram does not keep spinning.
+    _ack(callback)
     action = str(callback.get("data") or "")
     pending = state.get("pending") or {}
     if action == "asset_start":
@@ -289,6 +312,26 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
     elif action == "asset_cancel":
         state["pending"] = None
         send_message("افزودن ارز لغو شد.", {"remove_keyboard": True})
+        main_menu(state)
+    elif action == "remove_start":
+        state["pending"] = {"action": "remove_asset"}
+        if not state.get("selected_symbols"):
+            send_message("در حال حاضر ارزی در فهرست پایش وجود ندارد.", {"inline_keyboard": [[{"text": "↩️ بازگشت", "callback_data": "remove_cancel"}]]})
+        else:
+            send_message("برای حذف از پایش، دکمه ارز موردنظر را بزنید:", inline_remove_symbols(state))
+    elif action.startswith("remove_symbol:") and pending.get("action") == "remove_asset":
+        symbol = action.split(":", 1)[1].upper()
+        if remove_selected_symbol(state, symbol):
+            send_message(f"✅ {symbol} از فهرست پایش حذف شد و دیگر گزارش تغییر وضعیت برای آن ارسال نمی‌شود.")
+        else:
+            send_message("این ارز در فهرست پایش نیست یا قبلاً حذف شده است.")
+        state["pending"] = {"action": "remove_asset"} if state.get("selected_symbols") else None
+        if state.get("selected_symbols"):
+            send_message("برای حذف ارز دیگری، یکی از دکمه‌ها را بزنید:", inline_remove_symbols(state))
+        else:
+            send_message("فهرست پایش خالی شد.", {"inline_keyboard": [[{"text": "↩️ بازگشت به منو", "callback_data": "remove_cancel"}]]})
+    elif action == "remove_cancel":
+        state["pending"] = None
         main_menu(state)
     elif action == "tf_start":
         state["pending"] = {"action": "choose_timeframe", "timeframe_draft": state.get("timeframe")}
@@ -315,7 +358,6 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
     else:
         _ack(callback, "این گزینه دیگر فعال نیست")
         return
-    _ack(callback)
 
 
 def process_updates(state: dict[str, Any], max_seconds: int = 75) -> None:
