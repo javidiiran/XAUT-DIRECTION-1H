@@ -313,7 +313,7 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
     _ack(callback)
 
 
-def process_updates(state: dict[str, Any], max_seconds: int = 210) -> None:
+def process_updates(state: dict[str, Any], max_seconds: int = 75) -> None:
     token = env_required("TELEGRAM_BOT_TOKEN")
     chat_id = env_required("TELEGRAM_CHAT_ID")
     offset = int(state.get("telegram_offset", 0))
