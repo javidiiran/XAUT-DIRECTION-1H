@@ -8,14 +8,14 @@
     },
     "PF_XBTUSD": {
       "1h": {
-        "direction": "neutral",
-        "stage": "range"
+        "direction": "bullish",
+        "stage": "transition"
       }
     },
     "PF_UNIUSD": {
       "1h": {
         "direction": "bullish",
-        "stage": "middle"
+        "stage": "transition"
       }
     }
   }
