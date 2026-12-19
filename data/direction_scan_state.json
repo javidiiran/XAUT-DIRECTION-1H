@@ -3,13 +3,13 @@
     "PF_XAUTUSD": {
       "1h": {
         "direction": "bullish",
-        "stage": "early"
+        "stage": "transition"
       }
     },
     "PF_XBTUSD": {
       "1h": {
-        "direction": "bullish",
-        "stage": "transition"
+        "direction": "neutral",
+        "stage": "range"
       }
     },
     "PF_UNIUSD": {
