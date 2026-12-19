@@ -472,7 +472,6 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
         enabled[symbol] = not enabled.get(symbol, True)
         status = "فعال شد" if enabled[symbol] else "متوقف شد"
         edit_main_menu_keyboard(callback, state)
-        _ack(callback, f"{symbol}: اسکن و گزارش {status}")
     elif action == "remove_start":
         state["pending"] = {"action": "remove_asset"}
         if not state.get("selected_symbols"):
@@ -609,10 +608,6 @@ def report_current_status(state: dict[str, Any]) -> None:
         return
     if not symbols:
         send_message("تمام ارزها فعلاً متوقف هستند؛ برای دریافت گزارش، دکمه قرمز ارز موردنظر را سبز کنید.")
-        main_menu(state)
-        return
-    if not symbols:
-        send_message("هنوز ارزی برای پایش انتخاب نشده است. ابتدا از دکمه «انتخاب ارز» استفاده کنید.")
         main_menu(state)
         return
     missing_timeframes = [symbol for symbol in symbols if timeframes.get(symbol) not in TIMEFRAMES]
