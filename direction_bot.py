@@ -100,6 +100,7 @@ def read_state() -> tuple[dict[str, Any], str | None]:
     state = json.loads(decoded)
     state.setdefault("selected_symbols", [])
     state.setdefault("selected_timeframes", {})
+    state.setdefault("asset_enabled", {})
     legacy_timeframe = state.pop("timeframe", None)
     if legacy_timeframe in TIMEFRAMES:
         for symbol in state["selected_symbols"]:
@@ -218,21 +219,50 @@ def send_report_chunks(report: str) -> None:
         send_message(remaining)
 
 
+def main_menu_keyboard(state: dict[str, Any]) -> dict[str, Any]:
+    symbols = list(dict.fromkeys(str(item).upper() for item in state.get("selected_symbols", []) if item))
+    enabled = state.get("asset_enabled") or {}
+    rows = [
+        [{"text": "📊 گزارش وضعیت فعلی ارزهای فعال", "callback_data": "report_current"}],
+        [{"text": "🗑 حذف ارز از فهرست پایش", "callback_data": "remove_start"}],
+    ]
+    # One persistent toggle button per selected asset, placed below the main controls.
+    for symbol in symbols:
+        is_enabled = enabled.get(symbol, True)
+        marker = "🟩" if is_enabled else "🟥"
+        rows.append([{"text": f"{marker} {symbol}", "callback_data": f"toggle_asset:{symbol}"}])
+    # Asset selection is always the final row, after all per-asset toggles.
+    rows.append([{"text": "🪙 انتخاب ارز از Kraken Futures", "callback_data": "asset_start"}])
+    return {"inline_keyboard": rows}
+
+
 def main_menu(state: dict[str, Any]) -> dict[str, Any]:
     symbols = state.get("selected_symbols") or []
     timeframes = state.get("selected_timeframes") or {}
-    summary = "\n".join(f"{symbol} — { {'1h':'۱ ساعته','4h':'۴ ساعته','1d':'۱ روزه'}.get(timeframes.get(symbol), 'تایم‌فریم تعیین نشده') }" for symbol in symbols) if symbols else "هنوز ارزی انتخاب نشده"
+    enabled = state.get("asset_enabled") or {}
+    summary = "\n".join(
+        f"{'🟩' if enabled.get(symbol, True) else '🟥'} {symbol} — { {'1h':'۱ ساعته','4h':'۴ ساعته','1d':'۱ روزه'}.get(timeframes.get(symbol), 'تایم‌فریم تعیین نشده') }"
+        for symbol in symbols
+    ) if symbols else "هنوز ارزی انتخاب نشده"
     send_message(
-        f"‏DIRECTION | پایش روند و مرحله\nارزها و تایم‌فریم مستقل هرکدام:\n{summary}\n\nبرای تغییر تنظیمات یکی از دکمه‌ها را بزنید.",
-        {
-            "inline_keyboard": [
-                [{"text": "🪙 انتخاب ارز از Kraken Futures", "callback_data": "asset_start"}],
-                [{"text": "🗑 حذف ارز از فهرست پایش", "callback_data": "remove_start"}],
-                [{"text": "📊 گزارش وضعیت فعلی همه ارزها", "callback_data": "report_current"}],
-            ]
-        },
+        f"‏DIRECTION | پایش روند و مرحله\nارزها و تایم‌فریم مستقل هرکدام:\n{summary}\n\nدکمه سبز: اسکن و گزارش فعال؛ دکمه قرمز: متوقف.",
+        main_menu_keyboard(state),
     )
     return state
+
+
+def edit_main_menu_keyboard(callback: dict[str, Any], state: dict[str, Any]) -> None:
+    message = callback.get("message") or {}
+    chat = message.get("chat") or {}
+    message_id = message.get("message_id")
+    chat_id = chat.get("id")
+    if message_id is None or chat_id is None:
+        return
+    telegram("editMessageReplyMarkup", {
+        "chat_id": str(chat_id),
+        "message_id": str(message_id),
+        "reply_markup": json.dumps(main_menu_keyboard(state), ensure_ascii=False),
+    })
 
 
 def inline_remove_symbols(state: dict[str, Any]) -> dict[str, Any]:
@@ -249,6 +279,7 @@ def remove_selected_symbol(state: dict[str, Any], symbol: str) -> bool:
         return False
     state["selected_symbols"] = [item for item in selected if item != target]
     state.setdefault("selected_timeframes", {}).pop(target, None)
+    state.setdefault("asset_enabled", {}).pop(target, None)
     # Remove stale comparison state so re-adding the asset produces a fresh baseline.
     state.get("last_state", {}).pop(target, None)
     if (state.get("pending") or {}).get("action") in ("confirm_asset", "waiting_asset"):
@@ -419,6 +450,7 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
         if symbol not in chosen:
             chosen.append(symbol)
         state.setdefault("selected_timeframes", {})[symbol] = tf
+        state.setdefault("asset_enabled", {}).setdefault(symbol, True)
         recent = state.setdefault("recent_symbols", [])
         state["recent_symbols"] = ([symbol] + [item for item in recent if item != symbol])[:5]
         state["pending"] = None
@@ -431,6 +463,16 @@ def process_callback(callback: dict[str, Any], state: dict[str, Any]) -> None:
         state["pending"] = None
         send_message("افزودن ارز لغو شد.", {"remove_keyboard": True})
         main_menu(state)
+    elif action.startswith("toggle_asset:"):
+        symbol = action.split(":", 1)[1].upper()
+        if symbol not in state.get("selected_symbols", []):
+            _ack(callback, "این ارز دیگر در فهرست پایش نیست")
+            return
+        enabled = state.setdefault("asset_enabled", {})
+        enabled[symbol] = not enabled.get(symbol, True)
+        status = "فعال شد" if enabled[symbol] else "متوقف شد"
+        edit_main_menu_keyboard(callback, state)
+        _ack(callback, f"{symbol}: اسکن و گزارش {status}")
     elif action == "remove_start":
         state["pending"] = {"action": "remove_asset"}
         if not state.get("selected_symbols"):
@@ -557,8 +599,18 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
 
 def report_current_status(state: dict[str, Any]) -> None:
     """Serve the most recent persisted scan snapshot; never query Kraken or start a scan."""
-    symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
+    configured_symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
+    enabled = state.get("asset_enabled") or {}
+    symbols = [symbol for symbol in configured_symbols if enabled.get(symbol, True)]
     timeframes = state.get("selected_timeframes") or {}
+    if not configured_symbols:
+        send_message("هنوز ارزی برای پایش انتخاب نشده است. ابتدا از دکمه «انتخاب ارز» استفاده کنید.")
+        main_menu(state)
+        return
+    if not symbols:
+        send_message("تمام ارزها فعلاً متوقف هستند؛ برای دریافت گزارش، دکمه قرمز ارز موردنظر را سبز کنید.")
+        main_menu(state)
+        return
     if not symbols:
         send_message("هنوز ارزی برای پایش انتخاب نشده است. ابتدا از دکمه «انتخاب ارز» استفاده کنید.")
         main_menu(state)
@@ -644,11 +696,13 @@ def tehran_from_iso(value: Any) -> str:
 
 
 def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | None = None) -> None:
-    symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
+    configured_symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
+    enabled = state.get("asset_enabled") or {}
+    symbols = [symbol for symbol in configured_symbols if enabled.get(symbol, True)]
     timeframes = state.get("selected_timeframes") or {}
     invalid = [symbol for symbol in symbols if timeframes.get(symbol) not in TIMEFRAMES]
-    if not symbols or invalid:
-        print(f"DIRECTION scan skipped: no selected assets or missing per-asset timeframe: {invalid}.", flush=True)
+    if not configured_symbols or not symbols or invalid:
+        print(f"DIRECTION scan skipped: no active selected assets or missing per-asset timeframe: {invalid}.", flush=True)
         return
     scan_state = scan_state if scan_state is not None else read_scan_state()
     last_state = scan_state.setdefault("last_state", {})
@@ -661,7 +715,8 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
         "selected_symbols": symbols,
         "assets": {},
     }
-    for stale_symbol in set(last_state) - set(symbols):
+    # Keep comparison baselines for paused assets; clear only assets actually removed.
+    for stale_symbol in set(last_state) - set(configured_symbols):
         last_state.pop(stale_symbol, None)
     client = KrakenPublicClient(timeout=25, workers=3)
     for symbol in symbols:
