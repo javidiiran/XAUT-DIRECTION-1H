@@ -1,10 +1,11 @@
+import json
 import math
 import time
 import unittest
 
 from unittest.mock import patch
 
-from direction_bot import closed_candles, inline_remove_symbols, main_menu, remove_selected_symbol, report_current_status, resolve_contract, scan_selected_assets
+from direction_bot import closed_candles, inline_remove_symbols, main_menu, main_menu_keyboard, process_callback, remove_selected_symbol, report_current_status, resolve_contract, scan_selected_assets
 from nexus.btc_regime import _classify_timeframe
 from nexus.telegram_charts import render_direction_chart
 
@@ -76,6 +77,54 @@ class DirectionTests(unittest.TestCase):
         self.assertIn("report_current", callbacks)
         self.assertNotIn("tf_start", callbacks)
         self.assertIn("۱ ساعته", send.call_args.args[0])
+
+    def test_main_menu_places_one_toggle_per_asset_before_final_asset_selection(self):
+        state = {
+            "selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"],
+            "asset_enabled": {"PF_XAUTUSD": True, "PF_XBTUSD": False},
+        }
+        rows = main_menu_keyboard(state)["inline_keyboard"]
+        self.assertEqual(rows[2][0]["text"], "🟩 PF_XAUTUSD")
+        self.assertEqual(rows[2][0]["callback_data"], "toggle_asset:PF_XAUTUSD")
+        self.assertEqual(rows[3][0]["text"], "🟥 PF_XBTUSD")
+        self.assertEqual(rows[3][0]["callback_data"], "toggle_asset:PF_XBTUSD")
+        self.assertEqual(rows[-1][0]["callback_data"], "asset_start")
+
+    def test_asset_toggle_flips_state_and_edits_existing_telegram_keyboard(self):
+        state = {"selected_symbols": ["PF_XAUTUSD"], "asset_enabled": {"PF_XAUTUSD": True}}
+        callback = {
+            "id": "callback-1",
+            "data": "toggle_asset:PF_XAUTUSD",
+            "message": {"message_id": 77, "chat": {"id": 123}},
+        }
+        with patch("direction_bot.telegram") as telegram_call:
+            process_callback(callback, state)
+        self.assertFalse(state["asset_enabled"]["PF_XAUTUSD"])
+        edit = next(call for call in telegram_call.call_args_list if call.args[0] == "editMessageReplyMarkup")
+        markup = json.loads(edit.args[1]["reply_markup"])
+        self.assertEqual(markup["inline_keyboard"][2][0]["text"], "🟥 PF_XAUTUSD")
+        self.assertEqual(edit.args[1]["message_id"], "77")
+
+    def test_paused_asset_is_not_scanned_and_keeps_its_previous_baseline(self):
+        state = {
+            "selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"],
+            "selected_timeframes": {"PF_XAUTUSD": "1h", "PF_XBTUSD": "4h"},
+            "asset_enabled": {"PF_XAUTUSD": False, "PF_XBTUSD": True},
+        }
+        paused_signature = {"direction": "bearish", "stage": "late"}
+        scan_state = {"last_state": {"PF_XAUTUSD": {"1h": paused_signature.copy()}}}
+        result = {
+            "status": "ok", "direction": "bullish", "stage": "middle",
+            "direction_fa": "صعودی", "stage_fa": "میانی",
+            "trend_strength_fa": "قوی", "trend_score": 80, "confidence": 90,
+            "adx14": 25, "rsi14": 60, "last_closed_candle_time": 123456,
+        }
+        with patch("direction_bot.read_latest_snapshot", return_value={"assets": {}}), patch("direction_bot.KrakenPublicClient"), patch("direction_bot.analyze_symbol", return_value=result) as analyze, patch("direction_bot.build_extended_report", return_value="گزارش"), patch("direction_bot.send_message"), patch("direction_bot.fetch_direction_charts", return_value=[("1h", b"a"), ("30m", b"b"), ("15m", b"c")]), patch("direction_bot.send_photo"), patch("direction_bot.write_latest_snapshot") as publish, patch("direction_bot.write_scan_state"):
+            scan_selected_assets(state, scan_state)
+        analyze.assert_called_once()
+        self.assertEqual(analyze.call_args.args[1:], ("PF_XBTUSD", "4h"))
+        self.assertEqual(scan_state["last_state"]["PF_XAUTUSD"]["1h"], paused_signature)
+        self.assertEqual(publish.call_args.args[0]["selected_symbols"], ["PF_XBTUSD"])
 
     def test_current_status_button_reads_saved_snapshot_without_live_scan(self):
         state = {"selected_symbols": ["PF_XAUTUSD", "PF_XBTUSD"], "selected_timeframes": {"PF_XAUTUSD": "1h", "PF_XBTUSD": "1h"}}
