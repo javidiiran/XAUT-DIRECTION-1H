@@ -1,6 +1,6 @@
 import unittest
 
-from nexus.multitimeframe import fuse_lower_timeframes
+from nexus.multitimeframe import fuse_lower_timeframes, normalize_seven_state
 
 
 def candles(count=100, direction=1, step=0.12, base=100.0):
@@ -79,6 +79,24 @@ class MultiTimeframeTests(unittest.TestCase):
         self.assertEqual(result["direction"], "neutral")
         self.assertEqual(result["stage"], "range")
 
+
+    def test_normalizer_exposes_only_the_seven_agreed_states(self):
+        cases = (
+            ('bullish', 'early', 'شروع روند صعودی'),
+            ('bullish', 'middle', 'ادامه روند صعودی'),
+            ('bullish', 'late', 'خستگی روند صعودی'),
+            ('bearish', 'early', 'شروع روند نزولی'),
+            ('bearish', 'middle', 'ادامه روند نزولی'),
+            ('bearish', 'late', 'خستگی روند نزولی'),
+            ('neutral', 'transition', 'خنثی / رنج'),
+        )
+        for direction, stage, expected in cases:
+            result = normalize_seven_state({
+                'direction': direction, 'stage': stage,
+                'trend_score': 40, 'confidence': 80,
+            })
+            self.assertEqual(result['stage_fa'], expected)
+            self.assertNotEqual(result['stage'], 'transition')
 
 if __name__ == "__main__":
     unittest.main()
