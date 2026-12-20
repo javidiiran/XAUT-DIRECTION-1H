@@ -60,6 +60,22 @@ class BacktestTrendTests(unittest.TestCase):
         self.assertEqual(result["out_of_sample"]["precision"], 1.0)
         self.assertTrue(all(item["status"] == "tested" for item in result["folds"]))
 
+    def test_nested_walk_forward_purges_training_labels_that_overlap_test_window(self):
+        rows = []
+        for fold_index in range(4):
+            fold = f"2026-W{fold_index:02d}"
+            for i in range(30):
+                stamp = fold_index * 1000 + i * 10
+                rows.append({
+                    "fold": fold, "timestamp": stamp,
+                    "label_end_timestamp": stamp + (2000 if fold_index == 1 and i == 29 else 1),
+                    "candidate": "bullish", "actual": "bullish",
+                    "candidate_confidence": 90, "candidate_score": 70,
+                })
+        result = _nested_selective_walk_forward(rows)
+        first_test = next(item for item in result["folds"] if item["status"] == "tested")
+        self.assertEqual(first_test["train_samples"], 59)
+
     def test_stage_metrics_uses_forward_outcome_proxies(self):
         rows = [{"pred_stage": "early", "pred": "bullish", "forward_atr": .8},
                 {"pred_stage": "early", "pred": "bearish", "forward_atr": -.7},
