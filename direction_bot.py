@@ -596,11 +596,11 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
 
     result = _classify_timeframe(candles)
     if timeframe == "1h":
-        # Lower timeframes provide a closed-candle nowcast for the developing
-        # 1H regime; they never replace the 1H structural context.
-        lower_specs = {"5m": (300, 24), "15m": (900, 48), "30m": (1800, 72)}
+        # 30m supplies structural/volume confirmation; 15m supplies early
+        # reversal evidence. The 5m timeframe is intentionally excluded.
+        lower_specs = {"15m": (900, 48), "30m": (1800, 72)}
         lower_raw: dict[str, list[dict[str, Any]]] = {}
-        with ThreadPoolExecutor(max_workers=3) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             jobs = {
                 pool.submit(client.get_candles, symbol, tf, lookback_hours): (tf, interval)
                 for tf, (interval, lookback_hours) in lower_specs.items()
