@@ -486,6 +486,83 @@ def _nested_tree_walk_forward(rows: list[dict[str, Any]], kind: str) -> dict[str
         "precision":precision,"coverage":round(coverage,4),"by_direction":by,"target_reached":bool(target)},
         "fixed_threshold_sweep":aggregate,"folds":reports}
 
+
+def _rule_probability(row: dict[str, Any], architecture: str, scale: float) -> float:
+    x=[float(v) for v in row["features"]]
+    if architecture=="variable_ma":
+        score=0.55*x[4]+0.30*x[3]/20.0+0.15*x[0]
+    elif architecture=="range_breakout":
+        score=0.60*x[9]+0.25*x[22]/3.0+0.15*(x[26]-0.5)*2.0
+    elif architecture=="volume_volatility_momentum":
+        regime=max(0.0,min(2.0,(max(0.0,x[24])+max(0.0,x[19])+max(0.0,x[18]))/3.0))
+        score=(0.45*x[22]/3.0+0.25*x[21]+0.15*x[20]+0.15*x[4])*regime
+    elif architecture=="momentum_reversal_switch":
+        # Strong volume/volatility favors continuation; quiet conditions permit short-term mean reversion.
+        activity=max(0.0,min(1.0,(max(0.0,x[24])+max(0.0,x[19]))/2.0))
+        continuation=0.55*x[22]/3.0+0.25*x[21]+0.20*x[4]
+        reversal=-0.65*x[20]-0.35*x[21]
+        score=activity*continuation+(1.0-activity)*reversal
+    else:
+        raise ValueError(f"unknown rule architecture: {architecture}")
+    z=max(-20.0,min(20.0,score/max(scale,1e-4)))
+    return 1.0/(1.0+math.exp(-z))
+
+
+def _nested_rule_walk_forward(rows: list[dict[str, Any]], architecture: str) -> dict[str, Any]:
+    folds=sorted({r["fold"] for r in rows})
+    reports=[]; selected=[]
+    for index in range(3,len(folds)):
+        fold=folds[index]
+        test=[r.copy() for r in rows if r["fold"]==fold]
+        if not test: continue
+        test_start=min(r["timestamp"] for r in test)
+        history=[r for r in rows if r["fold"] in folds[:index]
+                 and r.get("label_end_timestamp",r["timestamp"])<test_start]
+        if len(history)<220:
+            reports.append({"test_fold":fold,"status":"insufficient_history"}); continue
+        split=max(120,int(len(history)*0.8))
+        validation_start=history[split]["timestamp"] if split<len(history) else test_start
+        validation=[r for r in history[split:]]
+        fit=[r for r in history[:split] if r.get("label_end_timestamp",r["timestamp"])<validation_start]
+        if len(fit)<100 or len(validation)<20:
+            reports.append({"test_fold":fold,"status":"insufficient_validation"}); continue
+        scales=(0.20,0.35,0.50,0.75,1.0,1.5)
+        candidates=[]
+        for scale in scales:
+            val=[dict(r,ml_probability=_rule_probability(r,architecture,scale)) for r in validation]
+            for threshold in (0.55,0.60,0.65,0.70,0.75,0.80):
+                metric=_binary_metrics(val,threshold)
+                if (metric["signals"]>=max(12,int(len(validation)*0.15)) and metric["coverage"]>=0.15
+                    and all(metric["by_direction"][d]["signals"]>=4 for d in ("bullish","bearish"))):
+                    candidates.append((metric["precision"],metric["coverage"],scale,threshold,metric))
+        if not candidates:
+            reports.append({"test_fold":fold,"status":"no_valid_threshold"}); continue
+        _,_,scale,threshold,val_metric=max(candidates,key=lambda x:(x[0],x[1]))
+        for row in test:
+            p=_rule_probability(row,architecture,scale)
+            confidence=max(p,1-p)
+            if confidence>=threshold:
+                prediction="bullish" if p>=0.5 else "bearish"
+                selected.append((fold,p,row["actual"],threshold))
+        test_probs=[dict(r,ml_probability=_rule_probability(r,architecture,scale)) for r in test]
+        reports.append({"test_fold":fold,"status":"tested","scale":scale,"threshold":threshold,
+            "validation":val_metric,"out_of_sample":_binary_metrics(test_probs,threshold),
+            "test_samples":len(test)})
+    samples=sum(r.get("test_samples",0) for r in reports if r.get("status")=="tested")
+    by={}
+    for direction in ("bullish","bearish"):
+        items=[(p,a) for _,p,a,_ in selected if ("bullish" if p>=0.5 else "bearish")==direction]
+        hits=sum((p>=0.5 and a=="bullish") or (p<0.5 and a=="bearish") for p,a in items)
+        by[direction]={"signals":len(items),"correct":hits,"precision":round(hits/len(items),4) if items else None}
+    signals=len(selected); correct=sum(v["correct"] for v in by.values())
+    precision=round(correct/signals,4) if signals else None
+    coverage=signals/samples if samples else 0.0
+    target=(signals>=100 and coverage>=0.15 and precision is not None and precision>=0.80
+        and all(by[d]["signals"]>=30 and by[d]["precision"] is not None and by[d]["precision"]>=0.80 for d in by))
+    return {"architecture":architecture,"out_of_sample":{"test_samples":samples,"signals":signals,
+        "precision":precision,"coverage":round(coverage,4),"by_direction":by,"target_reached":bool(target)},
+        "folds":reports}
+
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
                     candles_15m: list[dict[str, Any]], sample_step: int = 1,
                     horizon_bars: int = 6, ablation: set[str] | None = None,
@@ -612,6 +689,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         "selective_walk_forward": _nested_selective_walk_forward(rows) if compute_selective else None,
         "machine_learning_walk_forward": _nested_logistic_walk_forward(rows) if compute_selective else None,
         "tree_architectures": {kind: _nested_tree_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective else None,
+        "rule_architectures": {kind: _nested_rule_walk_forward(rows, kind) for kind in ("variable_ma", "range_breakout", "volume_volatility_momentum", "momentum_reversal_switch")} if compute_selective else None,
     }
 
 
