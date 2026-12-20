@@ -205,7 +205,9 @@ def main() -> None:
             "bearish": "6h forward close return <= -0.50 ATR",
             "neutral": "absolute 6h forward close return < 0.50 ATR"},
         "symbols_requested": symbols, "symbols_evaluated": len(results),
-        "failures": failures, "results": results, "ablation_results": ablation_results,\n        "ablation_variants": list(variants),\n        "inactive_features": {"ob": "Order-block proxy is currently calculated but does not affect the fused score or trigger; no-OB ablation is therefore intentionally not presented as a meaningful model comparison."},
+        "failures": failures, "results": results, "ablation_results": ablation_results,
+        "ablation_variants": list(variants),
+        "inactive_features": {"ob": "Order-block proxy is currently calculated but does not affect the fused score or trigger; no-OB ablation is therefore intentionally not presented as a meaningful model comparison."},
         "limitations": [
             "Research evaluation only; fees, funding, spread and slippage are not modeled.",
             "The 6h return label is a proxy, not a universal trend ground truth.",
