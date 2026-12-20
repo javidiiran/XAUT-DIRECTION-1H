@@ -50,8 +50,10 @@ class BacktestTrendTests(unittest.TestCase):
         for fold_index in range(4):
             fold = f"2026-W{fold_index:02d}"
             for i in range(30):
+                stamp = fold_index * 1000 + i * 10
                 rows.append({
-                    "fold": fold, "candidate": "bullish" if i % 2 == 0 else "bearish",
+                    "fold": fold, "timestamp": stamp, "label_end_timestamp": stamp + 1,
+                    "candidate": "bullish" if i % 2 == 0 else "bearish",
                     "actual": "bullish" if i % 2 == 0 else "bearish",
                     "candidate_confidence": 90, "candidate_score": 70,
                 })
