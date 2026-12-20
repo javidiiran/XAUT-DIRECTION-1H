@@ -891,7 +891,7 @@ def main() -> None:
                     cursor30 += 1
                 lower = {"15m": m15[max(0, cursor15 - 48):cursor15],
                          "30m": m30[max(0, cursor30 - 72):cursor30]}
-                raw = _classify_timeframe(hourly[:i + 1])
+                raw = _classify_timeframe(hourly[max(0, i - 999):i + 1])
                 if raw.get("status") == "ok" and len(lower["15m"]) >= 35 and len(lower["30m"]) >= 35:
                     atr_value = atr_series[i] if i < len(atr_series) else None
                     baseline_cache[i] = {
@@ -969,7 +969,7 @@ def main() -> None:
         raise SystemExit(f"No symbols could be evaluated: {failures}")
     report = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-        "method": "expanding-history walk-forward; closed candles only; configurable forward return normalized by 1H ATR; nested selective gates evaluated out of sample",
+        "method": "BTC-only expanding-history walk-forward; closed candles only; regime classifier uses a trailing 1000-bar 1H context window; forward return normalized by 1H ATR; nested selective gates evaluated out of sample",
         "label_definition": {"horizon_hours": args.horizon_bars,
             "atr_threshold": args.label_atr_threshold,
             "bullish": f"{args.horizon_bars}h forward close return >= +{args.label_atr_threshold:.2f} ATR",
