@@ -1,0 +1,211 @@
+"""Walk-forward evaluation of the 1H lifecycle engine on closed Kraken Futures candles."""
+from __future__ import annotations
+import argparse
+import json
+import math
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from statistics import mean
+from typing import Any
+
+from nexus.market_data import KrakenPublicClient
+from nexus.btc_regime import _atr_series, _classify_timeframe
+from nexus.multitimeframe import fuse_lower_timeframes, normalize_seven_state
+
+INTERVAL_MS = {"1h": 3_600_000, "30m": 1_800_000, "15m": 900_000}
+
+
+def closed_rows(raw: list[dict[str, Any]], interval_ms: int, now_ms: int) -> list[dict[str, Any]]:
+    rows = []
+    for candle in raw:
+        try:
+            stamp = int(float(candle["time"]))
+            if stamp < 10_000_000_000:
+                stamp *= 1000
+            if stamp + interval_ms > now_ms:
+                continue
+            row = {"time": stamp, **{key: float(candle[key]) for key in ("open", "high", "low", "close")},
+                   "volume": float(candle.get("volume") or 0.0)}
+            rows.append(row)
+        except (KeyError, TypeError, ValueError):
+            continue
+    unique = {row["time"]: row for row in rows}
+    return [unique[key] for key in sorted(unique)]
+
+
+def _confusion_metrics(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
+    labels = ("bullish", "bearish", "neutral")
+    matrix = {actual: {predicted: 0 for predicted in labels} for actual in labels}
+    valid = [row for row in rows if row.get("actual") in labels and row.get(key) in labels]
+    for row in valid:
+        matrix[row["actual"]][row[key]] += 1
+    correct = sum(matrix[label][label] for label in labels)
+    directional = [row for row in valid if row[key] in ("bullish", "bearish")]
+    directional_correct = sum(row[key] == row["actual"] for row in directional)
+    per_class = {}
+    for label in labels:
+        predicted_count = sum(matrix[actual][label] for actual in labels)
+        actual_count = sum(matrix[label].values())
+        per_class[label] = {
+            "precision": round(matrix[label][label] / predicted_count, 4) if predicted_count else None,
+            "recall": round(matrix[label][label] / actual_count, 4) if actual_count else None,
+            "support": actual_count,
+        }
+    return {
+        "samples": len(valid),
+        "accuracy": round(correct / len(valid), 4) if valid else None,
+        "directional_precision": round(directional_correct / len(directional), 4) if directional else None,
+        "directional_coverage": round(len(directional) / len(valid), 4) if valid else None,
+        "classes": per_class, "confusion_matrix_actual_rows": matrix,
+    }
+
+
+def _stage_metrics(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
+    output = {}
+    for stage in ("early", "middle", "late", "range"):
+        selected = [r for r in rows if r.get(key + "_stage") == stage]
+        if stage in ("early", "middle"):
+            threshold = 0.50 if stage == "early" else 0.25
+            successes = [r for r in selected if r["forward_atr"] * (1 if r[key] == "bullish" else -1) >= threshold]
+            output[stage] = {"signals": len(selected),
+                "forward_followthrough_rate": round(len(successes) / len(selected), 4) if selected else None}
+        elif stage == "late":
+            exhausted = [r for r in selected if r["forward_atr"] * (1 if r[key] == "bullish" else -1) <= -0.25]
+            output[stage] = {"signals": len(selected),
+                "opposite_move_rate_6h": round(len(exhausted) / len(selected), 4) if selected else None,
+                "note": "Proxy only: opposite 6h return of at least 0.25 ATR; not proof of reversal."}
+        else:
+            output[stage] = {"signals": len(selected)}
+    return output
+
+
+def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
+                    candles_15m: list[dict[str, Any]], sample_step: int = 1,
+                    horizon_bars: int = 6) -> dict[str, Any]:
+    rows = []
+    cursor15 = cursor30 = 0
+    warmup = 220
+    for i in range(warmup, len(hourly) - horizon_bars, sample_step):
+        current = hourly[i]
+        end_ms = int(current["time"]) + INTERVAL_MS["1h"]
+        while cursor15 < len(candles_15m) and candles_15m[cursor15]["time"] + INTERVAL_MS["15m"] <= end_ms:
+            cursor15 += 1
+        while cursor30 < len(candles_30m) and candles_30m[cursor30]["time"] + INTERVAL_MS["30m"] <= end_ms:
+            cursor30 += 1
+        h1 = hourly[:i + 1]
+        lower = {"15m": candles_15m[max(0, cursor15 - 48):cursor15],
+                 "30m": candles_30m[max(0, cursor30 - 72):cursor30]}
+        if len(lower["15m"]) < 35 or len(lower["30m"]) < 35:
+            continue
+        baseline_raw = _classify_timeframe(h1)
+        if baseline_raw.get("status") != "ok":
+            continue
+        baseline = normalize_seven_state(baseline_raw)
+        candidate = fuse_lower_timeframes(h1, baseline_raw, lower)
+        if candidate.get("multi_timeframe", {}).get("status") != "ok":
+            continue
+        atr_values = _atr_series(h1, 14)
+        atr = atr_values[-1] if atr_values else None
+        if not atr or not math.isfinite(float(atr)) or float(atr) <= 0:
+            continue
+        future_close = float(hourly[i + horizon_bars]["close"])
+        forward_atr = (future_close - float(current["close"])) / float(atr)
+        actual = "bullish" if forward_atr >= 0.50 else "bearish" if forward_atr <= -0.50 else "neutral"
+        rows.append({
+            "timestamp": int(current["time"]),
+            "fold": datetime.fromtimestamp(current["time"] / 1000, tz=timezone.utc).strftime("%Y-W%W"),
+            "actual": actual, "forward_atr": round(forward_atr, 4),
+            "baseline": baseline["direction"], "baseline_stage": baseline["stage"],
+            "candidate": candidate["direction"], "candidate_stage": candidate["stage"],
+        })
+    if not rows:
+        raise RuntimeError(f"{symbol}: no evaluable samples; check history depth and candle availability")
+
+    leads, false_starts = [], 0
+    for index, row in enumerate(rows):
+        previous = rows[index - 1] if index else None
+        if row["candidate"] not in ("bullish", "bearish") or (previous and previous["candidate"] == row["candidate"]):
+            continue
+        match = next((j for j in range(index + 1, min(len(rows), index + 13))
+                      if rows[j]["baseline"] == row["candidate"]), None)
+        if match is not None:
+            elapsed = (rows[match]["timestamp"] - row["timestamp"]) / INTERVAL_MS["1h"]
+            if elapsed > 0:
+                leads.append(round(elapsed, 2))
+        if row["forward_atr"] * (1 if row["candidate"] == "bullish" else -1) < 0:
+            false_starts += 1
+
+    folds = []
+    for fold in sorted({row["fold"] for row in rows}):
+        fold_rows = [row for row in rows if row["fold"] == fold]
+        folds.append({"fold": fold, "baseline": _confusion_metrics(fold_rows, "baseline"),
+                      "candidate": _confusion_metrics(fold_rows, "candidate")})
+    return {
+        "symbol": symbol, "samples": len(rows),
+        "period": {"from": datetime.fromtimestamp(rows[0]["timestamp"] / 1000, tz=timezone.utc).isoformat(),
+                   "to": datetime.fromtimestamp(rows[-1]["timestamp"] / 1000, tz=timezone.utc).isoformat()},
+        "baseline": _confusion_metrics(rows, "baseline"),
+        "candidate": _confusion_metrics(rows, "candidate"),
+        "stage_metrics": _stage_metrics(rows, "candidate"),
+        "candidate_early_lead_time": {"matched_events": len(leads),
+            "mean_hours_before_baseline": round(mean(leads), 2) if leads else None, "lead_hours": leads},
+        "candidate_early_false_start_count": false_starts, "walk_forward_folds": folds,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--symbols", default="PF_XBTUSD,PF_ETHUSD,PF_SOLUSD,PF_XAUTUSD")
+    parser.add_argument("--days", type=int, default=45)
+    parser.add_argument("--sample-step", type=int, default=1)
+    parser.add_argument("--horizon-bars", type=int, default=6)
+    parser.add_argument("--output", default="artifacts/trend_walk_forward.json")
+    args = parser.parse_args()
+    if args.days < 20:
+        raise SystemExit("--days must be at least 20 for warmup and test windows")
+    symbols = [x.strip().upper() for x in args.symbols.split(",") if x.strip()]
+    client = KrakenPublicClient(timeout=25, workers=4)
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    results, failures = [], []
+    for symbol in symbols:
+        try:
+            hours = args.days * 24 + 24
+            hourly = closed_rows(client.get_candles(symbol, "1h", hours), INTERVAL_MS["1h"], now_ms)
+            m30 = closed_rows(client.get_candles(symbol, "30m", hours), INTERVAL_MS["30m"], now_ms)
+            m15 = closed_rows(client.get_candles(symbol, "15m", hours), INTERVAL_MS["15m"], now_ms)
+            results.append(evaluate_symbol(symbol, hourly, m30, m15, args.sample_step, args.horizon_bars))
+        except Exception as exc:
+            failures.append({"symbol": symbol, "error": f"{type(exc).__name__}: {exc}"})
+    if not results:
+        raise SystemExit(f"No symbols could be evaluated: {failures}")
+    report = {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "method": "expanding-history walk-forward; closed candles only; 6h forward return normalized by 1H ATR",
+        "label_definition": {"bullish": "6h forward close return >= +0.50 ATR",
+            "bearish": "6h forward close return <= -0.50 ATR",
+            "neutral": "absolute 6h forward close return < 0.50 ATR"},
+        "symbols_requested": symbols, "symbols_evaluated": len(results),
+        "failures": failures, "results": results,
+        "limitations": [
+            "Research evaluation only; fees, funding, spread and slippage are not modeled.",
+            "The 6h return label is a proxy, not a universal trend ground truth.",
+            "Stage follow-through and exhaustion rates are heuristic outcome proxies.",
+            "Candle-volume pressure is an OHLCV proxy, not aggressor-side trade flow or true VPIN.",
+            "No parameter fitting is performed; threshold tuning requires nested walk-forward validation.",
+        ],
+    }
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps({"output": str(output), "symbols_evaluated": len(results), "failures": failures,
+        "summary": [{"symbol": x["symbol"], "samples": x["samples"],
+            "baseline_accuracy": x["baseline"]["accuracy"], "candidate_accuracy": x["candidate"]["accuracy"],
+            "baseline_directional_precision": x["baseline"]["directional_precision"],
+            "candidate_directional_precision": x["candidate"]["directional_precision"],
+            "candidate_early_lead_hours": x["candidate_early_lead_time"]["mean_hours_before_baseline"]}
+            for x in results]}, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
