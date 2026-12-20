@@ -426,7 +426,7 @@ def _model_probability(model, row: dict[str, Any]) -> float:
 
 def _nested_tree_walk_forward(rows: list[dict[str, Any]], kind: str) -> dict[str, Any]:
     folds=sorted({r["fold"] for r in rows})
-    reports=[]; all_test=[]
+    reports=[]; all_test=[]; importance_by_fold=[]
     for index in range(3,len(folds)):
         fold=folds[index]
         test=[r.copy() for r in rows if r["fold"]==fold]
@@ -445,6 +445,18 @@ def _nested_tree_walk_forward(rows: list[dict[str, Any]], kind: str) -> dict[str
         if model is None or len(validation)<20:
             reports.append({"test_fold":fold,"status":"insufficient_validation"}); continue
         val=[dict(r,ml_probability=_model_probability(model,r)) for r in validation]
+        try:
+            from sklearn.inspection import permutation_importance
+            val_x=[[float(v) for v in r["features"]] for r in validation]
+            val_y=[1 if r["actual"]=="bullish" else 0 for r in validation if r["actual"] in ("bullish","bearish")]
+            val_labeled=[r for r in validation if r["actual"] in ("bullish","bearish")]
+            if len(val_labeled)>=20 and len({r["actual"] for r in val_labeled})==2:
+                perm=permutation_importance(model,[[float(v) for v in r["features"]] for r in val_labeled],
+                    [1 if r["actual"]=="bullish" else 0 for r in val_labeled],n_repeats=5,
+                    random_state=41,scoring="accuracy",n_jobs=1)
+                importance_by_fold.append([max(0.0,float(v)) for v in perm.importances_mean])
+        except Exception:
+            pass
         candidates=[]
         for threshold in (0.55,0.60,0.65,0.70,0.75,0.80,0.85,0.90):
             m=_binary_metrics(val,threshold)
@@ -482,8 +494,14 @@ def _nested_tree_walk_forward(rows: list[dict[str, Any]], kind: str) -> dict[str
     coverage=signals/samples if samples else 0.0
     target=(signals>=100 and coverage>=0.15 and precision is not None and precision>=0.80
         and all(by[d]["signals"]>=30 and by[d]["precision"] is not None and by[d]["precision"]>=0.80 for d in by))
+    avg_importance=[]
+    if importance_by_fold:
+        avg_importance=[sum(row[j] for row in importance_by_fold)/len(importance_by_fold)
+                        for j in range(len(FEATURE_KEYS))]
+    ranked=sorted(zip(FEATURE_KEYS,avg_importance),key=lambda x:x[1],reverse=True)[:15]
     return {"architecture":kind,"out_of_sample":{"test_samples":samples,"signals":signals,
         "precision":precision,"coverage":round(coverage,4),"by_direction":by,"target_reached":bool(target)},
+        "validation_permutation_importance_top15":[{"feature":k,"importance":round(v,6)} for k,v in ranked],
         "fixed_threshold_sweep":aggregate,"folds":reports}
 
 
