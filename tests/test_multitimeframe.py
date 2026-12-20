@@ -88,6 +88,35 @@ class MultiTimeframeTests(unittest.TestCase):
         self.assertEqual(result["direction"], "neutral")
         self.assertEqual(result["multi_timeframe"]["status"], "unavailable")
 
+
+    def test_ablation_can_remove_one_lower_timeframe_without_breaking_fusion(self):
+        base = {
+            "status": "ok", "direction": "bullish", "direction_fa": "صعودی",
+            "trend_score": 40.0, "stage": "middle", "stage_fa": "ادامه روند صعودی",
+            "confidence": 70.0,
+        }
+        result = fuse_lower_timeframes(self.hourly, base, self.lower_up, ablation={"15m"})
+        self.assertEqual(result["multi_timeframe"]["status"], "ok")
+        self.assertEqual(result["multi_timeframe"]["timeframes"]["15m"]["direction"], "disabled")
+        self.assertEqual(result["direction"], "bullish")
+
+    def test_volume_ablation_is_explicit_and_does_not_change_default_engine(self):
+        from nexus.multitimeframe import _tf_evidence
+
+        full = _tf_evidence(self.lower_up["30m"])
+        without_volume = _tf_evidence(self.lower_up["30m"], {"volume"})
+        self.assertIn("signed_volume_pressure", full["evidence_groups"])
+        self.assertNotIn("signed_volume_pressure", without_volume["evidence_groups"])
+        self.assertEqual(full["available"], without_volume["available"])
+
+    def test_bos_ablation_removes_only_bos_when_no_swing_direction_exists(self):
+        from nexus.multitimeframe import _tf_evidence
+
+        full = _tf_evidence(self.lower_up["30m"])
+        without_bos = _tf_evidence(self.lower_up["30m"], {"bos"})
+        self.assertEqual(full["available"], without_bos["available"])
+        self.assertEqual(without_bos["evidence_groups"].keys(), full["evidence_groups"].keys())
+
     def test_recent_fvg_box_is_detected_without_requiring_last_three_only(self):
         from nexus.multitimeframe import _smc_boxes
 
