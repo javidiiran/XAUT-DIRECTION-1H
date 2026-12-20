@@ -145,10 +145,10 @@ def _selective_metrics(rows: list[dict[str, Any]], confidence_floor: float,
 def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Choose confidence/score gates on past folds only, then test on the next fold."""
     folds = sorted({row["fold"] for row in rows})
-    confidence_grid = (55, 65, 75, 85)
-    score_grid = (20, 35, 50, 65)
+    confidence_grid = (55, 70, 85)
+    score_grid = (20, 45, 65)
     alignment_grid = (False, True)
-    adx_grid = (0, 20, 25)
+    adx_grid = (0, 25)
     stage_grid = (None, "middle")
     efficiency_grid = (0.0, 0.20)
     reports = []
@@ -168,7 +168,7 @@ def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]
                             for efficiency_floor in efficiency_grid:
                                 metric = _selective_metrics(train, confidence_floor, score_floor,
                                     require_alignment, adx_floor, stage_filter, efficiency_floor)
-                                if metric["signals"] >= max(20, int(len(train) * 0.08)) and metric["coverage"] >= 0.08:
+                                if metric["signals"] >= max(30, int(len(train) * 0.15)) and metric["coverage"] >= 0.15:
                                     candidates.append(metric)
         if not candidates:
             reports.append({"test_fold": test_fold, "status": "insufficient_training_signals",
@@ -194,14 +194,16 @@ def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]
     total_test_samples = sum(item["test_samples"] for item in reports if item.get("status") == "tested")
     return {
         "target_precision": 0.80,
-        "minimum_coverage_for_selection": 0.08,
+        "minimum_coverage_for_selection": 0.15,
         "method": "expanding walk-forward; gates selected on earlier weekly folds and evaluated only on the next unseen fold",
         "out_of_sample": {
             "test_samples": total_test_samples, "signals": total_signals,
             "precision": round(weighted_correct / total_signals, 4) if total_signals else None,
             "coverage": round(total_signals / total_test_samples, 4) if total_test_samples else 0.0,
-            "target_reached": bool(total_signals >= 30 and weighted_correct / total_signals >= 0.80)
-                              if total_signals else False,
+            "target_reached": bool(total_signals >= 100
+                and total_signals / total_test_samples >= 0.15
+                and weighted_correct / total_signals >= 0.80)
+                if total_signals and total_test_samples else False,
         },
         "folds": reports,
     }
@@ -407,7 +409,7 @@ def main() -> None:
             "The 6h return label is a proxy, not a universal trend ground truth.",
             "Stage follow-through and exhaustion rates are heuristic outcome proxies.",
             "Candle-volume pressure is an OHLCV proxy, not aggressor-side trade flow or true VPIN.",
-            "80% target means out-of-sample precision among emitted directional calls, not raw three-class accuracy; minimum 30 held-out calls are required before marking it reached.",
+            "80% target means out-of-sample directional precision, not raw three-class accuracy; at least 100 unseen calls and 15% coverage are required before marking it reached.",
             "Confidence is an engine score, not a calibrated probability. The selective gates require further calibration and independent validation.",
             "No fees, funding, spread or slippage are modeled.",
         ],
