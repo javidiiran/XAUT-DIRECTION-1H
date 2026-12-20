@@ -685,13 +685,27 @@ def _nested_multiclass_walk_forward(rows: list[dict[str, Any]], kind: str) -> di
         "by_class":per_class,"confusion_matrix":metric["confusion_matrix"],
         "target_reached":bool(target)},"folds":reports}
 
+
+def _first_passage_direction(hourly: list[dict[str, Any]], index: int, horizon: int,
+                             reference: float, atr: float, threshold: float) -> str:
+    """Close-confirmed first touch of symmetric ATR barriers; otherwise neutral."""
+    upper=reference+threshold*atr
+    lower=reference-threshold*atr
+    for future in hourly[index+1:index+horizon+1]:
+        close=float(future["close"])
+        if close>=upper: return "bullish"
+        if close<=lower: return "bearish"
+    return "neutral"
+
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
                     candles_15m: list[dict[str, Any]], sample_step: int = 1,
                     horizon_bars: int = 6, ablation: set[str] | None = None,
                     baseline_cache: dict[int, dict[str, Any]] | None = None,
                     compute_selective: bool = True,
                     label_atr_threshold: float = 0.50,
-                    compute_architectures: bool = True) -> dict[str, Any]:
+                    compute_architectures: bool = True,
+                    label_mode: str = "close_return",
+                    compute_multiclass: bool = True) -> dict[str, Any]:
     rows = []
     cursor15 = cursor30 = 0
     warmup = 220
@@ -731,8 +745,14 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
             continue
         future_close = float(hourly[i + horizon_bars]["close"])
         forward_atr = (future_close - float(current["close"])) / float(atr)
-        actual = ("bullish" if forward_atr >= label_atr_threshold else
-                  "bearish" if forward_atr <= -label_atr_threshold else "neutral")
+        if label_mode == "first_passage":
+            actual = _first_passage_direction(hourly, i, horizon_bars,
+                float(current["close"]), float(atr), label_atr_threshold)
+        elif label_mode == "close_return":
+            actual = ("bullish" if forward_atr >= label_atr_threshold else
+                      "bearish" if forward_atr <= -label_atr_threshold else "neutral")
+        else:
+            raise ValueError(f"unknown label mode: {label_mode}")
         rows.append({
             "timestamp": int(current["time"]),
             "label_end_timestamp": int(hourly[i + horizon_bars]["time"]) + INTERVAL_MS["1h"],
@@ -813,7 +833,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         "machine_learning_walk_forward": _nested_logistic_walk_forward(rows) if compute_selective else None,
         "tree_architectures": {kind: _nested_tree_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective and compute_architectures else None,
         "rule_architectures": {kind: _nested_rule_walk_forward(rows, kind) for kind in ("variable_ma", "range_breakout", "volume_volatility_momentum", "momentum_reversal_switch")} if compute_selective and compute_architectures else None,
-        "three_direction_architectures": {kind: _nested_multiclass_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective and compute_architectures else None,
+        "three_direction_architectures": {kind: _nested_multiclass_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective and compute_multiclass else None,
     }
 
 
@@ -903,6 +923,19 @@ def main() -> None:
                     "machine_learning_walk_forward": horizon_result["machine_learning_walk_forward"],
                 })
             results[-1]["horizon_robustness"] = horizon_checks
+            first_passage = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
+                args.horizon_bars, baseline_cache=baseline_cache, compute_architectures=False,
+                label_atr_threshold=args.label_atr_threshold, label_mode="first_passage",
+                compute_multiclass=True)
+            results[-1]["first_passage_comparison"] = {
+                "label_definition": "first future 1H close to cross +/- ATR barrier within horizon; neutral if neither barrier is crossed",
+                "samples": first_passage["samples"],
+                "baseline": first_passage["baseline"],
+                "candidate": first_passage["candidate"],
+                "selective_walk_forward": first_passage["selective_walk_forward"],
+                "machine_learning_walk_forward": first_passage["machine_learning_walk_forward"],
+                "three_direction_architectures": first_passage["three_direction_architectures"],
+            }
             for variant, disabled in variants.items():
                 if variant == "full":
                     continue
