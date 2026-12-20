@@ -643,11 +643,19 @@ def _fit_multiclass_tree(train: list[dict[str, Any]], kind: str):
             random_state=47))
         model.fit(x,y)
     elif kind=="mlp":
+        import numpy as np
+        labels=np.asarray(y)
+        rng=np.random.default_rng(47)
+        class_indices=[np.flatnonzero(labels==label) for label in sorted(set(y))]
+        target_count=max(len(indices) for indices in class_indices)
+        balanced_indices=np.concatenate([
+            rng.choice(indices,size=target_count,replace=True) for indices in class_indices
+        ])
         model=make_pipeline(StandardScaler(),MLPClassifier(hidden_layer_sizes=(64,32),
             activation="relu",alpha=0.01,learning_rate_init=0.0007,
             max_iter=250,early_stopping=True,n_iter_no_change=15,
             random_state=47))
-        model.fit(x,y)
+        model.fit([x[int(i)] for i in balanced_indices],labels[balanced_indices])
     else:
         model.fit(x,y)
     return model
@@ -690,7 +698,11 @@ def _nested_multiclass_walk_forward(rows: list[dict[str, Any]], kind: str) -> di
         candidates=[]
         for threshold in (0.0,0.40,0.45,0.50,0.55,0.60,0.65,0.70):
             metric=_multiclass_metrics(val,threshold)
-            if metric["signals"]>=max(15,int(len(validation)*0.15)) and metric["coverage"]>=0.15:
+            minimum_class_calls=max(5,int(metric["signals"]*0.05))
+            class_coverage=all(metric["by_class"][label]["predicted"]>=minimum_class_calls
+                               for label in ("bullish","bearish","neutral"))
+            if (metric["signals"]>=max(15,int(len(validation)*0.15))
+                and metric["coverage"]>=0.15 and class_coverage):
                 candidates.append((metric["accuracy"],metric["coverage"],threshold,metric))
         if not candidates:
             reports.append({"test_fold":fold,"status":"no_valid_threshold"}); continue
