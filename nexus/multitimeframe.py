@@ -186,15 +186,16 @@ def _tf_evidence(candles: list[dict[str, Any]], disabled_features: set[str] | No
         smc["bullish_fvg"] = smc["bearish_fvg"] = False
     if "ob" in disabled:
         smc["bullish_ob"] = smc["bearish_ob"] = False
-    structure_component = 0.0 if "structure" in disabled else float(
-        structure["direction"] or (0 if "bos" in disabled else structure["bos"])
-    )
+    if "structure" in disabled:
+        structure_component = 0.0
+    elif structure["direction"]:
+        structure_component = float(structure["direction"])
+    else:
+        structure_component = 0.0 if "bos" in disabled else float(structure["bos"])
     smc_component = (
         float(smc["displacement_direction"])
         if "smc" not in disabled and smc["displacement"] >= 0.75 else 0.0
     )
-    if "bos" in disabled and structure_component == float(structure["bos"]):
-        structure_component = 0.0
     active_groups = {
         "price_impulse": (0.30, impulse),
         "trend_alignment": (0.20, ema_spread),
