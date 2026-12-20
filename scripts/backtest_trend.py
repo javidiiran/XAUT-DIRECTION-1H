@@ -319,6 +319,7 @@ def _nested_logistic_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Expanding weekly OOS; threshold selected on a purged, later validation slice."""
     folds = sorted({r["fold"] for r in rows})
     reports = []
+    all_test_rows = []
     for index in range(3, len(folds)):
         test_fold = folds[index]
         test = [r.copy() for r in rows if r["fold"] == test_fold]
@@ -362,11 +363,15 @@ def _nested_logistic_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]:
             continue
         for row in test:
             row["ml_probability"] = _logistic_probability(final_model, row["features"])
+        all_test_rows.extend(test)
         tested = _binary_metrics(test, threshold)
+        fold_sweep = {str(t): _binary_metrics(test, t) for t in
+                      (0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95)}
         reports.append({"test_fold": test_fold, "status": "tested",
             "fit_samples": final_model["train_samples"], "validation_samples": len(validation),
             "test_samples": len(test), "selected_threshold": threshold,
-            "validation": validation_metric, "out_of_sample": tested})
+            "validation": validation_metric, "out_of_sample": tested,
+            "fixed_threshold_sweep": fold_sweep})
     valid = [r for r in reports if r.get("status") == "tested"]
     signals = sum(r["out_of_sample"]["signals"] for r in valid)
     correct = sum(round(r["out_of_sample"]["precision"]*r["out_of_sample"]["signals"])
@@ -383,16 +388,19 @@ def _nested_logistic_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]:
     target = (signals >= 100 and coverage >= 0.15 and precision is not None and precision >= 0.80
         and all(by_direction[d]["signals"] >= 30 and by_direction[d]["precision"] is not None
                 and by_direction[d]["precision"] >= 0.80 for d in ("bullish","bearish")))
+    fixed_sweep = {str(t): _binary_metrics(all_test_rows, t) for t in
+                   (0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95)}
     return {"method":"regularized logistic regression; expanding weekly walk-forward; threshold selected on purged later validation slice",
         "target_precision":0.80, "out_of_sample":{"test_samples":test_samples,"signals":signals,
         "precision":precision,"coverage":round(coverage,4),"by_direction":by_direction,
-        "target_reached":bool(target)}, "folds":reports}
+        "target_reached":bool(target)}, "fixed_threshold_sweep":fixed_sweep, "folds":reports}
 
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
                     candles_15m: list[dict[str, Any]], sample_step: int = 1,
                     horizon_bars: int = 6, ablation: set[str] | None = None,
                     baseline_cache: dict[int, dict[str, Any]] | None = None,
-                    compute_selective: bool = True) -> dict[str, Any]:
+                    compute_selective: bool = True,
+                    label_atr_threshold: float = 0.50) -> dict[str, Any]:
     rows = []
     cursor15 = cursor30 = 0
     warmup = 220
@@ -432,7 +440,8 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
             continue
         future_close = float(hourly[i + horizon_bars]["close"])
         forward_atr = (future_close - float(current["close"])) / float(atr)
-        actual = "bullish" if forward_atr >= 0.50 else "bearish" if forward_atr <= -0.50 else "neutral"
+        actual = ("bullish" if forward_atr >= label_atr_threshold else
+                  "bearish" if forward_atr <= -label_atr_threshold else "neutral")
         rows.append({
             "timestamp": int(current["time"]),
             "label_end_timestamp": int(hourly[i + horizon_bars]["time"]) + INTERVAL_MS["1h"],
@@ -519,11 +528,14 @@ def main() -> None:
     parser.add_argument("--symbols", default="PF_XBTUSD")
     parser.add_argument("--days", type=int, default=90)
     parser.add_argument("--sample-step", type=int, default=1)
-    parser.add_argument("--horizon-bars", type=int, default=6)
+    parser.add_argument("--horizon-bars", type=int, default=12)
+    parser.add_argument("--label-atr-threshold", type=float, default=0.75)
     parser.add_argument("--output", default="artifacts/trend_walk_forward.json")
     args = parser.parse_args()
     if args.days < 20:
         raise SystemExit("--days must be at least 20 for warmup and test windows")
+    if not 0.25 <= args.label_atr_threshold <= 3.0:
+        raise SystemExit("--label-atr-threshold must be between 0.25 and 3.0")
     client = KrakenPublicClient(timeout=25, workers=4)
     symbols, universe_selection = _resolve_universe(client, args.symbols)
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
@@ -575,14 +587,16 @@ def main() -> None:
                                      for tf, candles in lower.items()},
                     }
             results.append(evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
-                                           args.horizon_bars, baseline_cache=baseline_cache))
+                                           args.horizon_bars, baseline_cache=baseline_cache,
+                                           label_atr_threshold=args.label_atr_threshold))
             horizon_checks = []
             for horizon in (3, 12, 24):
                 if horizon == args.horizon_bars:
                     continue
                 horizon_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                                                   horizon, baseline_cache=baseline_cache,
-                                                  compute_selective=True)
+                                                  compute_selective=True,
+                                                  label_atr_threshold=args.label_atr_threshold)
                 horizon_checks.append({
                     "horizon_hours": horizon,
                     "samples": horizon_result["samples"],
@@ -599,7 +613,8 @@ def main() -> None:
                     continue
                 evaluated = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step, args.horizon_bars,
                                             disabled, baseline_cache=baseline_cache,
-                                            compute_selective=False)
+                                            compute_selective=False,
+                                            label_atr_threshold=args.label_atr_threshold)
                 evaluated["variant"] = variant
                 ablation_results.append(evaluated)
             print(f"completed {symbol}: {len(variants)-1} ablations, {results[-1]['samples']} samples",
@@ -610,10 +625,12 @@ def main() -> None:
         raise SystemExit(f"No symbols could be evaluated: {failures}")
     report = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-        "method": "expanding-history walk-forward; closed candles only; 6h forward return normalized by 1H ATR; nested selective gates evaluated out of sample",
-        "label_definition": {"bullish": "6h forward close return >= +0.50 ATR",
-            "bearish": "6h forward close return <= -0.50 ATR",
-            "neutral": "absolute 6h forward close return < 0.50 ATR"},
+        "method": "expanding-history walk-forward; closed candles only; configurable forward return normalized by 1H ATR; nested selective gates evaluated out of sample",
+        "label_definition": {"horizon_hours": args.horizon_bars,
+            "atr_threshold": args.label_atr_threshold,
+            "bullish": f"{args.horizon_bars}h forward close return >= +{args.label_atr_threshold:.2f} ATR",
+            "bearish": f"{args.horizon_bars}h forward close return <= -{args.label_atr_threshold:.2f} ATR",
+            "neutral": f"absolute {args.horizon_bars}h forward close return < {args.label_atr_threshold:.2f} ATR"},
         "research_scope": {"asset": "Bitcoin", "symbol": "PF_XBTUSD", "primary_timeframe": "1h",
             "auxiliary_evidence_timeframes": ["30m", "15m"], "excluded_timeframes": ["5m"],
             "other_assets_tested": False},
