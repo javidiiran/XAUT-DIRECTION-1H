@@ -599,8 +599,10 @@ def _multiclass_metrics(rows: list[dict[str, Any]], threshold: float = 0.0) -> d
         by[label]={"support":actual,"predicted":predicted,
             "precision":round(matrix[label][label]/predicted,4) if predicted else None,
             "recall":round(matrix[label][label]/actual,4) if actual else None}
+    recalls=[by[label]["recall"] for label in labels if by[label]["recall"] is not None]
     return {"samples":len(rows),"signals":total,"coverage":round(total/len(rows),4) if rows else 0.0,
         "accuracy":round(correct/total,4) if total else None,
+        "macro_recall":round(sum(recalls)/len(recalls),4) if recalls else None,
         "by_class":by,"confusion_matrix":matrix}
 
 
