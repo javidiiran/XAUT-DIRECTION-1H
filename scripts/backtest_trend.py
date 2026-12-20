@@ -239,6 +239,155 @@ def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]
     }
 
 
+
+FEATURE_KEYS = (
+    "hourly_score", "confidence", "adx", "di_spread", "ema_slope", "rsi_centered",
+    "macd_atr", "supertrend", "structure", "breakout", "extension", "efficiency",
+    "obv_slope", "lower_score", "score_15m", "score_30m", "pressure_15m",
+    "pressure_30m", "relvol_15m", "relvol_30m", "ret_1_atr", "ret_3_atr",
+    "ret_6_atr", "ret_12_atr", "range_atr", "body_atr", "close_location",
+)
+
+
+def _fit_logistic(train: list[dict[str, Any]], feature_key: str = "features") -> dict[str, Any] | None:
+    """Small regularized binary logistic model; scaling is fitted on past rows only."""
+    labeled = [r for r in train if r["actual"] in ("bullish", "bearish")]
+    if len(labeled) < 80 or len({r["actual"] for r in labeled}) < 2:
+        return None
+    width = len(FEATURE_KEYS)
+    matrix = [[float(v) for v in r[feature_key]] for r in labeled]
+    means = [sum(row[j] for row in matrix) / len(matrix) for j in range(width)]
+    scales = []
+    for j in range(width):
+        variance = sum((row[j] - means[j]) ** 2 for row in matrix) / len(matrix)
+        scales.append(max(math.sqrt(variance), 1e-6))
+    x = [[max(-6.0, min(6.0, (row[j] - means[j]) / scales[j]))
+          for j in range(width)] for row in matrix]
+    y = [1.0 if r["actual"] == "bullish" else 0.0 for r in labeled]
+    positives, negatives = sum(y), len(y) - sum(y)
+    weights = [(len(y) / (2 * positives) if target else len(y) / (2 * negatives)) for target in y]
+    beta = [0.0] * (width + 1)
+    beta[0] = math.log((positives + 1) / (negatives + 1))
+    for _ in range(500):
+        grad = [0.0] * (width + 1)
+        for row, target, weight in zip(x, y, weights):
+            z = max(-30.0, min(30.0, beta[0] + sum(a*b for a, b in zip(beta[1:], row))))
+            probability = 1.0 / (1.0 + math.exp(-z))
+            error = (probability - target) * weight
+            grad[0] += error
+            for j, value in enumerate(row, 1):
+                grad[j] += error * value
+        rate = 0.035 / len(y)
+        beta[0] -= rate * grad[0]
+        for j in range(1, width + 1):
+            beta[j] -= rate * (grad[j] + 0.08 * beta[j])
+    return {"means": means, "scales": scales, "beta": beta, "train_samples": len(y)}
+
+
+def _logistic_probability(model: dict[str, Any], features: list[float]) -> float:
+    scaled = [max(-6.0, min(6.0, (float(v)-model["means"][j])/model["scales"][j]))
+              for j, v in enumerate(features)]
+    z = max(-30.0, min(30.0, model["beta"][0] +
+        sum(a*b for a, b in zip(model["beta"][1:], scaled))))
+    return 1.0 / (1.0 + math.exp(-z))
+
+
+def _binary_metrics(rows: list[dict[str, Any]], threshold: float) -> dict[str, Any]:
+    selected = []
+    for row in rows:
+        probability = row.get("ml_probability")
+        if probability is None:
+            continue
+        confidence = max(probability, 1.0-probability)
+        if confidence >= threshold:
+            prediction = "bullish" if probability >= 0.5 else "bearish"
+            selected.append((prediction, row["actual"]))
+    correct = sum(pred == actual for pred, actual in selected)
+    by_direction = {}
+    for direction in ("bullish", "bearish"):
+        items = [(p, a) for p, a in selected if p == direction]
+        hits = sum(p == a for p, a in items)
+        by_direction[direction] = {"signals": len(items), "correct": hits,
+            "precision": round(hits/len(items), 4) if items else None}
+    return {"signals": len(selected),
+        "precision": round(correct/len(selected), 4) if selected else None,
+        "coverage": round(len(selected)/len(rows), 4) if rows else 0.0,
+        "by_direction": by_direction}
+
+
+def _nested_logistic_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Expanding weekly OOS; threshold selected on a purged, later validation slice."""
+    folds = sorted({r["fold"] for r in rows})
+    reports = []
+    for index in range(3, len(folds)):
+        test_fold = folds[index]
+        test = [r.copy() for r in rows if r["fold"] == test_fold]
+        test_start = min(r["timestamp"] for r in test)
+        history = [r for r in rows if r["fold"] in folds[:index]
+                   and r.get("label_end_timestamp", r["timestamp"]) < test_start]
+        if len(history) < 180:
+            reports.append({"test_fold": test_fold, "status": "insufficient_history"})
+            continue
+        split = max(100, int(len(history)*0.80))
+        validation_start = history[split]["timestamp"] if split < len(history) else test_start
+        fit_rows = [r for r in history[:split]
+                    if r.get("label_end_timestamp", r["timestamp"]) < validation_start]
+        validation = history[split:]
+        model_for_threshold = _fit_logistic(fit_rows)
+        if model_for_threshold is None or len(validation) < 20:
+            reports.append({"test_fold": test_fold, "status": "insufficient_validation"})
+            continue
+        val_rows = []
+        for row in validation:
+            copy = row.copy()
+            copy["ml_probability"] = _logistic_probability(model_for_threshold, row["features"])
+            val_rows.append(copy)
+        threshold_candidates = []
+        for threshold in (0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90):
+            metric = _binary_metrics(val_rows, threshold)
+            if (metric["signals"] >= max(12, int(len(validation)*0.15))
+                and metric["coverage"] >= 0.15
+                and all(metric["by_direction"][d]["signals"] >= 4
+                        for d in ("bullish", "bearish"))):
+                threshold_candidates.append((metric["precision"], metric["coverage"], threshold, metric))
+        if not threshold_candidates:
+            reports.append({"test_fold": test_fold, "status": "no_valid_threshold",
+                            "train_samples": len(fit_rows), "validation_samples": len(validation),
+                            "test_samples": len(test)})
+            continue
+        _, _, threshold, validation_metric = max(threshold_candidates, key=lambda x:(x[0],x[1]))
+        final_model = _fit_logistic(history)
+        if final_model is None:
+            reports.append({"test_fold": test_fold, "status": "insufficient_history"})
+            continue
+        for row in test:
+            row["ml_probability"] = _logistic_probability(final_model, row["features"])
+        tested = _binary_metrics(test, threshold)
+        reports.append({"test_fold": test_fold, "status": "tested",
+            "fit_samples": final_model["train_samples"], "validation_samples": len(validation),
+            "test_samples": len(test), "selected_threshold": threshold,
+            "validation": validation_metric, "out_of_sample": tested})
+    valid = [r for r in reports if r.get("status") == "tested"]
+    signals = sum(r["out_of_sample"]["signals"] for r in valid)
+    correct = sum(round(r["out_of_sample"]["precision"]*r["out_of_sample"]["signals"])
+                  for r in valid if r["out_of_sample"]["precision"] is not None)
+    test_samples = sum(r["test_samples"] for r in valid)
+    by_direction = {}
+    for direction in ("bullish", "bearish"):
+        count = sum(r["out_of_sample"]["by_direction"][direction]["signals"] for r in valid)
+        hits = sum(r["out_of_sample"]["by_direction"][direction]["correct"] for r in valid)
+        by_direction[direction] = {"signals":count, "correct":hits,
+            "precision":round(hits/count,4) if count else None}
+    precision = round(correct/signals,4) if signals else None
+    coverage = signals/test_samples if test_samples else 0.0
+    target = (signals >= 100 and coverage >= 0.15 and precision is not None and precision >= 0.80
+        and all(by_direction[d]["signals"] >= 30 and by_direction[d]["precision"] is not None
+                and by_direction[d]["precision"] >= 0.80 for d in ("bullish","bearish")))
+    return {"method":"regularized logistic regression; expanding weekly walk-forward; threshold selected on purged later validation slice",
+        "target_precision":0.80, "out_of_sample":{"test_samples":test_samples,"signals":signals,
+        "precision":precision,"coverage":round(coverage,4),"by_direction":by_direction,
+        "target_reached":bool(target)}, "folds":reports}
+
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
                     candles_15m: list[dict[str, Any]], sample_step: int = 1,
                     horizon_bars: int = 6, ablation: set[str] | None = None,
@@ -298,6 +447,35 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
             "candidate_lower_aligned": candidate.get("lower_timeframe_direction") == candidate.get("direction"),
             "candidate_adx": float(candidate.get("adx14") or 0.0),
             "candidate_efficiency": float(candidate.get("efficiency_ratio_14") or 0.0),
+            "features": [
+                float(candidate.get("hourly_trend_score", candidate.get("trend_score") or 0.0)),
+                float(candidate.get("confidence") or 0.0),
+                float(baseline_raw.get("adx14") or 0.0),
+                float(baseline_raw.get("plus_di14") or 0.0)-float(baseline_raw.get("minus_di14") or 0.0),
+                float(baseline_raw.get("ema20_slope_atr_6bars") or 0.0),
+                float(baseline_raw.get("rsi14") or 50.0)-50.0,
+                float(baseline_raw.get("macd_histogram") or 0.0)/float(atr),
+                1.0 if baseline_raw.get("supertrend_direction")=="bullish" else -1.0 if baseline_raw.get("supertrend_direction")=="bearish" else 0.0,
+                1.0 if baseline_raw.get("structure_direction")=="bullish" else -1.0 if baseline_raw.get("structure_direction")=="bearish" else 0.0,
+                1.0 if baseline_raw.get("structure_breakout")=="bullish" else -1.0 if baseline_raw.get("structure_breakout")=="bearish" else 0.0,
+                float(baseline_raw.get("extension_from_ema20_atr") or 0.0),
+                float(baseline_raw.get("efficiency_ratio_14") or 0.0),
+                float(baseline_raw.get("obv_slope_20") or 0.0),
+                float(candidate.get("lower_timeframe_score") or 0.0),
+                float(candidate.get("multi_timeframe",{}).get("timeframes",{}).get("15m",{}).get("score") or 0.0),
+                float(candidate.get("multi_timeframe",{}).get("timeframes",{}).get("30m",{}).get("score") or 0.0),
+                float(candidate.get("multi_timeframe",{}).get("timeframes",{}).get("15m",{}).get("volume_pressure") or 0.0),
+                float(candidate.get("multi_timeframe",{}).get("timeframes",{}).get("30m",{}).get("volume_pressure") or 0.0),
+                float(candidate.get("multi_timeframe",{}).get("timeframes",{}).get("15m",{}).get("relative_volume") or 0.0),
+                float(candidate.get("multi_timeframe",{}).get("timeframes",{}).get("30m",{}).get("relative_volume") or 0.0),
+                (float(current["close"])-float(h1[-2]["close"]))/float(atr),
+                (float(current["close"])-float(h1[-4]["close"]))/float(atr),
+                (float(current["close"])-float(h1[-7]["close"]))/float(atr),
+                (float(current["close"])-float(h1[-13]["close"]))/float(atr),
+                (float(current["high"])-float(current["low"]))/float(atr),
+                (float(current["close"])-float(current["open"]))/float(atr),
+                ((float(current["close"])-float(current["low"])) / max(float(current["high"])-float(current["low"]),1e-9)),
+            ],
         })
     if not rows:
         raise RuntimeError(f"{symbol}: no evaluable samples; check history depth and candle availability")
@@ -332,6 +510,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
             "mean_hours_before_baseline": round(mean(leads), 2) if leads else None, "lead_hours": leads},
         "candidate_early_false_start_count": false_starts, "walk_forward_folds": folds,
         "selective_walk_forward": _nested_selective_walk_forward(rows) if compute_selective else None,
+        "machine_learning_walk_forward": _nested_logistic_walk_forward(rows) if compute_selective else None,
     }
 
 
@@ -442,6 +621,7 @@ def main() -> None:
         "ablation_variants": list(variants),
         "inactive_features": {"ob": "Order-block proxy is currently calculated but does not affect the fused score or trigger; no-OB ablation is therefore intentionally not presented as a meaningful model comparison."},
         "variant_design": "Full model plus isolated timeframe, indicator-family, structure, SMC and single-group variants. Each variant is evaluated on the same closed-candle timestamps and forward labels. Confidence/score thresholds are selected only on prior folds and tested on the next unseen fold.",
+        "machine_learning_design": "Regularized logistic regression on 27 BTC-only hourly and auxiliary 15m/30m features. Each weekly test fold is unseen; feature scaling and model fitting use prior rows only; confidence threshold is selected on a purged later validation slice before the test fold. Neutral labels are excluded from binary directional training.",
         "limitations": [
             "Research evaluation only; fees, funding, spread and slippage are not modeled.",
             "The 6h return label is a proxy, not a universal trend ground truth.",
