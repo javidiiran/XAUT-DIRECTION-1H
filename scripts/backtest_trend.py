@@ -942,7 +942,7 @@ def main() -> None:
                     continue
                 threshold_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                     args.horizon_bars, baseline_cache=baseline_cache, compute_selective=False,
-                    compute_architectures=False, compute_multiclass=True,
+                    compute_architectures=False, compute_multiclass=False,
                     label_atr_threshold=threshold, label_mode="close_return")
                 threshold_sweep.append({
                     "atr_threshold": threshold,
@@ -956,7 +956,8 @@ def main() -> None:
                     continue
                 evaluated = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step, args.horizon_bars,
                                             disabled, baseline_cache=baseline_cache,
-                                            compute_selective=False,
+                                            compute_selective=False, compute_architectures=False,
+                                            compute_multiclass=False,
                                             label_atr_threshold=args.label_atr_threshold)
                 evaluated["variant"] = variant
                 ablation_results.append(evaluated)
