@@ -37,6 +37,39 @@ def closed_rows(raw: list[dict[str, Any]], interval_ms: int, now_ms: int) -> lis
     return [unique[key] for key in sorted(unique)]
 
 
+def _rank_liquid_symbols(tickers: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    ranked = []
+    for row in tickers:
+        symbol = str(row.get("symbol") or "").upper()
+        try:
+            volume = float(row.get("volume24hQuote") or row.get("vol24hQuote") or 0.0)
+            if volume <= 0:
+                base_volume = float(row.get("vol24h") or row.get("volume24h") or row.get("volume") or 0.0)
+                last = float(row.get("last") or row.get("markPrice") or 0.0)
+                volume = base_volume * last
+        except (TypeError, ValueError):
+            continue
+        if symbol.startswith("PF_") and volume > 0 and math.isfinite(volume):
+            ranked.append({"symbol": symbol, "volume_24h_notional_estimate": round(volume, 2)})
+    ranked.sort(key=lambda item: item["volume_24h_notional_estimate"], reverse=True)
+    return ranked[:max(1, limit)]
+
+
+def _resolve_universe(client: KrakenPublicClient, requested: str) -> tuple[list[str], dict[str, Any]]:
+    if not requested.upper().startswith("AUTO_TOP_"):
+        symbols = [item.strip().upper() for item in requested.split(",") if item.strip()]
+        return symbols, {"mode": "explicit", "symbols": symbols}
+    try:
+        limit = int(requested.upper().split("_")[-1])
+    except ValueError as exc:
+        raise ValueError(f"Invalid automatic universe selector: {requested}") from exc
+    ranked = _rank_liquid_symbols(client.get_perpetual_tickers(), limit)
+    if len(ranked) < 4:
+        raise RuntimeError("Kraken returned fewer than four volume-ranked active crypto perpetuals.")
+    return [item["symbol"] for item in ranked], {"mode": "top_24h_notional_estimate",
+        "requested_limit": limit, "ranked_symbols": ranked}
+
+
 def _confusion_metrics(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
     labels = ("bullish", "bearish", "neutral")
     matrix = {actual: {predicted: 0 for predicted in labels} for actual in labels}
@@ -262,7 +295,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--symbols", default="PF_XBTUSD,PF_ETHUSD,PF_SOLUSD,PF_XAUTUSD")
+    parser.add_argument("--symbols", default="AUTO_TOP_8")
     parser.add_argument("--days", type=int, default=90)
     parser.add_argument("--sample-step", type=int, default=1)
     parser.add_argument("--horizon-bars", type=int, default=6)
@@ -270,8 +303,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.days < 20:
         raise SystemExit("--days must be at least 20 for warmup and test windows")
-    symbols = [x.strip().upper() for x in args.symbols.split(",") if x.strip()]
     client = KrakenPublicClient(timeout=25, workers=4)
+    symbols, universe_selection = _resolve_universe(client, args.symbols)
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     results, ablation_results, failures = [], [], []
     variants = {
@@ -342,6 +375,7 @@ def main() -> None:
             "bearish": "6h forward close return <= -0.50 ATR",
             "neutral": "absolute 6h forward close return < 0.50 ATR"},
         "symbols_requested": symbols, "symbols_evaluated": len(results),
+        "universe_selection": universe_selection,
         "failures": failures, "results": results, "ablation_results": ablation_results,
         "ablation_variants": list(variants),
         "inactive_features": {"ob": "Order-block proxy is currently calculated but does not affect the fused score or trigger; no-OB ablation is therefore intentionally not presented as a meaningful model comparison."},
