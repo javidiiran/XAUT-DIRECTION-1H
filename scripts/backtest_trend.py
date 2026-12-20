@@ -757,7 +757,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         rows.append({
             "timestamp": int(current["time"]),
             "label_end_timestamp": int(hourly[i + horizon_bars]["time"]) + INTERVAL_MS["1h"],
-            "fold": datetime.fromtimestamp(current["time"] / 1000, tz=timezone.utc).strftime("%Y-W%W"),
+            "fold": datetime.fromtimestamp(current["time"] / 1000, tz=timezone.utc).strftime("%Y-%m"),
             "actual": actual, "forward_atr": round(forward_atr, 4),
             "baseline": baseline["direction"], "baseline_stage": baseline["stage"],
             "candidate": candidate["direction"], "candidate_stage": candidate["stage"],
