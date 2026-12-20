@@ -408,7 +408,7 @@ def _fit_sklearn_model(train: list[dict[str, Any]], kind: str):
     x=[[float(v) for v in r["features"]] for r in labeled]
     y=[1 if r["actual"]=="bullish" else 0 for r in labeled]
     if kind=="random_forest":
-        model=RandomForestClassifier(n_estimators=180,max_depth=5,min_samples_leaf=12,
+        model=RandomForestClassifier(n_estimators=100,max_depth=5,min_samples_leaf=12,
             max_features="sqrt",class_weight="balanced_subsample",random_state=41,n_jobs=1)
     elif kind=="gradient_boosting":
         model=HistGradientBoostingClassifier(max_iter=120,max_leaf_nodes=7,
@@ -452,7 +452,7 @@ def _nested_tree_walk_forward(rows: list[dict[str, Any]], kind: str) -> dict[str
             val_labeled=[r for r in validation if r["actual"] in ("bullish","bearish")]
             if len(val_labeled)>=20 and len({r["actual"] for r in val_labeled})==2:
                 perm=permutation_importance(model,[[float(v) for v in r["features"]] for r in val_labeled],
-                    [1 if r["actual"]=="bullish" else 0 for r in val_labeled],n_repeats=5,
+                    [1 if r["actual"]=="bullish" else 0 for r in val_labeled],n_repeats=3,
                     random_state=41,scoring="accuracy",n_jobs=1)
                 importance_by_fold.append([max(0.0,float(v)) for v in perm.importances_mean])
         except Exception:
@@ -586,7 +586,8 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
                     horizon_bars: int = 6, ablation: set[str] | None = None,
                     baseline_cache: dict[int, dict[str, Any]] | None = None,
                     compute_selective: bool = True,
-                    label_atr_threshold: float = 0.50) -> dict[str, Any]:
+                    label_atr_threshold: float = 0.50,
+                    compute_architectures: bool = True) -> dict[str, Any]:
     rows = []
     cursor15 = cursor30 = 0
     warmup = 220
@@ -706,8 +707,8 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         "candidate_early_false_start_count": false_starts, "walk_forward_folds": folds,
         "selective_walk_forward": _nested_selective_walk_forward(rows) if compute_selective else None,
         "machine_learning_walk_forward": _nested_logistic_walk_forward(rows) if compute_selective else None,
-        "tree_architectures": {kind: _nested_tree_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective else None,
-        "rule_architectures": {kind: _nested_rule_walk_forward(rows, kind) for kind in ("variable_ma", "range_breakout", "volume_volatility_momentum", "momentum_reversal_switch")} if compute_selective else None,
+        "tree_architectures": {kind: _nested_tree_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective and compute_architectures else None,
+        "rule_architectures": {kind: _nested_rule_walk_forward(rows, kind) for kind in ("variable_ma", "range_breakout", "volume_volatility_momentum", "momentum_reversal_switch")} if compute_selective and compute_architectures else None,
     }
 
 
@@ -784,7 +785,8 @@ def main() -> None:
                 horizon_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                                                   horizon, baseline_cache=baseline_cache,
                                                   compute_selective=True,
-                                                  label_atr_threshold=args.label_atr_threshold)
+                                                  label_atr_threshold=args.label_atr_threshold,
+                                                  compute_architectures=False)
                 horizon_checks.append({
                     "horizon_hours": horizon,
                     "samples": horizon_result["samples"],
