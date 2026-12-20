@@ -93,9 +93,9 @@ def _level_context(hourly: list[dict[str, Any]], base_result: dict[str, Any]) ->
     """Detect proximity to recent 1H extremes using ATR-scaled distances."""
     if len(hourly) < 30:
         return {"near_support": False, "near_resistance": False}
-    atr = base_result.get("atr14")
+    atr = base_result.get("atr14") or _atr(hourly)
     if atr is None:
-        # Derive a robust local range proxy if the base classifier does not expose ATR.
+        # Fallback only when true-range history is unavailable.
         recent = hourly[-30:]
         ranges = [float(row["high"]) - float(row["low"]) for row in recent]
         atr = sum(ranges[-14:]) / min(14, len(ranges))
