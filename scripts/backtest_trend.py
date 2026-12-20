@@ -129,10 +129,20 @@ def _selective_metrics(rows: list[dict[str, Any]], confidence_floor: float,
                 and (stage_filter is None or row.get("candidate_stage") == stage_filter)
                 and float(row.get("candidate_efficiency", 0.0)) >= efficiency_floor]
     correct = sum(row["candidate"] == row["actual"] for row in eligible)
+    by_direction = {}
+    for direction in ("bullish", "bearish"):
+        selected = [row for row in eligible if row["candidate"] == direction]
+        direction_correct = sum(row["candidate"] == row["actual"] for row in selected)
+        by_direction[direction] = {
+            "signals": len(selected),
+            "correct": direction_correct,
+            "precision": round(direction_correct / len(selected), 4) if selected else None,
+        }
     return {
         "signals": len(eligible),
         "precision": round(correct / len(eligible), 4) if eligible else None,
         "coverage": round(len(eligible) / len(rows), 4) if rows else 0.0,
+        "by_direction": by_direction,
         "confidence_floor": confidence_floor,
         "absolute_score_floor": score_floor,
         "require_lower_alignment": require_lower_alignment,
@@ -192,18 +202,35 @@ def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]
     weighted_correct = sum(round(item["precision"] * item["signals"]) for item in tested
                            if item.get("precision") is not None)
     total_test_samples = sum(item["test_samples"] for item in reports if item.get("status") == "tested")
+    by_direction = {}
+    for direction in ("bullish", "bearish"):
+        selected = [item["out_of_sample"]["by_direction"][direction]
+                    for item in reports if item.get("status") == "tested"]
+        signals = sum(item["signals"] for item in selected)
+        correct = sum(item["correct"] for item in selected)
+        by_direction[direction] = {
+            "signals": signals, "correct": correct,
+            "precision": round(correct / signals, 4) if signals else None,
+        }
+    overall_precision = round(weighted_correct / total_signals, 4) if total_signals else None
+    total_coverage = total_signals / total_test_samples if total_test_samples else 0.0
+    balanced_target = all(
+        by_direction[direction]["signals"] >= 30
+        and by_direction[direction]["precision"] is not None
+        and by_direction[direction]["precision"] >= 0.80
+        for direction in ("bullish", "bearish")
+    )
     return {
         "target_precision": 0.80,
         "minimum_coverage_for_selection": 0.15,
         "method": "expanding walk-forward; gates selected on earlier weekly folds and evaluated only on the next unseen fold",
         "out_of_sample": {
             "test_samples": total_test_samples, "signals": total_signals,
-            "precision": round(weighted_correct / total_signals, 4) if total_signals else None,
-            "coverage": round(total_signals / total_test_samples, 4) if total_test_samples else 0.0,
-            "target_reached": bool(total_signals >= 100
-                and total_signals / total_test_samples >= 0.15
-                and weighted_correct / total_signals >= 0.80)
-                if total_signals and total_test_samples else False,
+            "precision": overall_precision,
+            "coverage": round(total_coverage, 4),
+            "by_direction": by_direction,
+            "target_reached": bool(total_signals >= 100 and total_coverage >= 0.15
+                and overall_precision is not None and overall_precision >= 0.80 and balanced_target),
         },
         "folds": reports,
     }
