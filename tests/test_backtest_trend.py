@@ -60,7 +60,23 @@ class BacktestTrendTests(unittest.TestCase):
         result = _nested_selective_walk_forward(rows)
         self.assertEqual(result["out_of_sample"]["signals"], 60)
         self.assertEqual(result["out_of_sample"]["precision"], 1.0)
+        self.assertFalse(result["out_of_sample"]["target_reached"])
         self.assertTrue(all(item["status"] == "tested" for item in result["folds"]))
+
+    def test_eighty_percent_target_requires_one_hundred_oos_calls_and_fifteen_percent_coverage(self):
+        rows = []
+        for fold_index in range(3):
+            fold = f"2026-W{fold_index:02d}"
+            for i in range(100):
+                stamp = fold_index * 10000 + i * 10
+                rows.append({
+                    "fold": fold, "timestamp": stamp, "label_end_timestamp": stamp + 1,
+                    "candidate": "bullish", "actual": "bullish",
+                    "candidate_confidence": 90, "candidate_score": 70,
+                })
+        result = _nested_selective_walk_forward(rows)
+        self.assertEqual(result["out_of_sample"]["signals"], 100)
+        self.assertTrue(result["out_of_sample"]["target_reached"])
 
     def test_nested_walk_forward_purges_training_labels_that_overlap_test_window(self):
         rows = []
