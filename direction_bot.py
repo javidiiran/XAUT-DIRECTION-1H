@@ -15,6 +15,7 @@ import requests
 
 from nexus.market_data import KrakenPublicClient
 from nexus.btc_regime import _classify_timeframe
+from nexus.multitimeframe import fuse_lower_timeframes
 from nexus.telegram_charts import fetch_direction_charts
 from nexus.report_indicators import build_extended_report
 
@@ -591,7 +592,23 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
     candles = closed_candles(raw, seconds)
     if len(candles) < 200:
         raise RuntimeError(f"داده بسته‌شده کافی نیست: {len(candles)} کندل از ۲۰۰ مورد لازم")
+
     result = _classify_timeframe(candles)
+    if timeframe == "1h":
+        # Lower timeframes provide a closed-candle nowcast for the developing
+        # 1H regime; they never replace the 1H structural context.
+        lower_specs = {"5m": (300, 24), "15m": (900, 48), "30m": (1800, 72)}
+        lower_raw: dict[str, list[dict[str, Any]]] = {}
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            jobs = {
+                pool.submit(client.get_candles, symbol, tf, lookback_hours): (tf, interval)
+                for tf, (interval, lookback_hours) in lower_specs.items()
+            }
+            for job in as_completed(jobs):
+                tf, interval = jobs[job]
+                lower_raw[tf] = closed_candles(job.result(), interval)
+        result = fuse_lower_timeframes(candles, result, lower_raw)
+
     result["last_closed_candle_time"] = candles[-1]["time"]
     return result
 
