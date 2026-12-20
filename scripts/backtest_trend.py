@@ -83,9 +83,77 @@ def _stage_metrics(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
     return output
 
 
+def _selective_metrics(rows: list[dict[str, Any]], confidence_floor: float,
+                       score_floor: float) -> dict[str, Any]:
+    eligible = [row for row in rows
+                if row.get("candidate") in ("bullish", "bearish")
+                and float(row.get("candidate_confidence", 0.0)) >= confidence_floor
+                and abs(float(row.get("candidate_score", 0.0))) >= score_floor]
+    correct = sum(row["candidate"] == row["actual"] for row in eligible)
+    return {
+        "signals": len(eligible),
+        "precision": round(correct / len(eligible), 4) if eligible else None,
+        "coverage": round(len(eligible) / len(rows), 4) if rows else 0.0,
+        "confidence_floor": confidence_floor,
+        "absolute_score_floor": score_floor,
+    }
+
+
+def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Choose confidence/score gates on past folds only, then test on the next fold."""
+    folds = sorted({row["fold"] for row in rows})
+    confidence_grid = (50, 55, 60, 65, 70, 75, 80, 85, 90)
+    score_grid = (20, 25, 30, 35, 40, 45, 50, 55, 60, 65)
+    reports = []
+    for index in range(2, len(folds)):
+        train_folds, test_fold = folds[:index], folds[index]
+        train = [row for row in rows if row["fold"] in train_folds]
+        test = [row for row in rows if row["fold"] == test_fold]
+        candidates = []
+        for confidence_floor in confidence_grid:
+            for score_floor in score_grid:
+                metric = _selective_metrics(train, confidence_floor, score_floor)
+                if metric["signals"] >= max(20, int(len(train) * 0.08)) and metric["coverage"] >= 0.08:
+                    candidates.append(metric)
+        if not candidates:
+            reports.append({"test_fold": test_fold, "status": "insufficient_training_signals",
+                             "train_samples": len(train), "test_samples": len(test)})
+            continue
+        # Maximize historical precision, then coverage; the selected gates never see test labels.
+        chosen = max(candidates, key=lambda item: (item["precision"], item["coverage"], item["signals"]))
+        tested = _selective_metrics(test, chosen["confidence_floor"], chosen["absolute_score_floor"])
+        reports.append({
+            "test_fold": test_fold, "status": "tested",
+            "train_samples": len(train), "test_samples": len(test),
+            "selected_gates": {"confidence_floor": chosen["confidence_floor"],
+                               "absolute_score_floor": chosen["absolute_score_floor"]},
+            "training_precision": chosen["precision"], "training_coverage": chosen["coverage"],
+            "out_of_sample": tested,
+        })
+    tested = [item["out_of_sample"] for item in reports if item.get("status") == "tested"]
+    total_signals = sum(item["signals"] for item in tested)
+    weighted_correct = sum(round(item["precision"] * item["signals"]) for item in tested
+                           if item.get("precision") is not None)
+    total_test_samples = sum(item["test_samples"] for item in reports if item.get("status") == "tested")
+    return {
+        "target_precision": 0.80,
+        "minimum_coverage_for_selection": 0.08,
+        "method": "expanding walk-forward; gates selected on earlier weekly folds and evaluated only on the next unseen fold",
+        "out_of_sample": {
+            "test_samples": total_test_samples, "signals": total_signals,
+            "precision": round(weighted_correct / total_signals, 4) if total_signals else None,
+            "coverage": round(total_signals / total_test_samples, 4) if total_test_samples else 0.0,
+            "target_reached": bool(total_signals >= 30 and weighted_correct / total_signals >= 0.80)
+                              if total_signals else False,
+        },
+        "folds": reports,
+    }
+
+
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
                     candles_15m: list[dict[str, Any]], sample_step: int = 1,
-                    horizon_bars: int = 6, ablation: set[str] | None = None) -> dict[str, Any]:
+                    horizon_bars: int = 6, ablation: set[str] | None = None,
+                    baseline_cache: dict[int, dict[str, Any]] | None = None) -> dict[str, Any]:
     rows = []
     cursor15 = cursor30 = 0
     warmup = 220
@@ -101,15 +169,21 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
                  "30m": candles_30m[max(0, cursor30 - 72):cursor30]}
         if len(lower["15m"]) < 35 or len(lower["30m"]) < 35:
             continue
-        baseline_raw = _classify_timeframe(h1)
-        if baseline_raw.get("status") != "ok":
-            continue
-        baseline = normalize_seven_state(baseline_raw)
+        cached = (baseline_cache or {}).get(i)
+        if cached is None:
+            baseline_raw = _classify_timeframe(h1)
+            if baseline_raw.get("status") != "ok":
+                continue
+            baseline = normalize_seven_state(baseline_raw)
+            atr_values = _atr_series(h1, 14)
+            atr = atr_values[-1] if atr_values else None
+        else:
+            baseline_raw = cached["raw"]
+            baseline = cached["normalized"]
+            atr = cached["atr"]
         candidate = fuse_lower_timeframes(h1, baseline_raw, lower, ablation=ablation)
         if candidate.get("multi_timeframe", {}).get("status") != "ok":
             continue
-        atr_values = _atr_series(h1, 14)
-        atr = atr_values[-1] if atr_values else None
         if not atr or not math.isfinite(float(atr)) or float(atr) <= 0:
             continue
         future_close = float(hourly[i + horizon_bars]["close"])
@@ -121,6 +195,10 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
             "actual": actual, "forward_atr": round(forward_atr, 4),
             "baseline": baseline["direction"], "baseline_stage": baseline["stage"],
             "candidate": candidate["direction"], "candidate_stage": candidate["stage"],
+            "candidate_confidence": float(candidate.get("confidence") or 0.0),
+            "candidate_score": float(candidate.get("trend_score") or 0.0),
+            "hourly_score": float(candidate.get("hourly_trend_score", candidate.get("trend_score") or 0.0)),
+            "lower_score": float(candidate.get("lower_timeframe_score") or 0.0),
         })
     if not rows:
         raise RuntimeError(f"{symbol}: no evaluable samples; check history depth and candle availability")
@@ -154,13 +232,14 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         "candidate_early_lead_time": {"matched_events": len(leads),
             "mean_hours_before_baseline": round(mean(leads), 2) if leads else None, "lead_hours": leads},
         "candidate_early_false_start_count": false_starts, "walk_forward_folds": folds,
+        "selective_walk_forward": _nested_selective_walk_forward(rows),
     }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--symbols", default="PF_XBTUSD,PF_ETHUSD,PF_SOLUSD,PF_XAUTUSD")
-    parser.add_argument("--days", type=int, default=45)
+    parser.add_argument("--days", type=int, default=90)
     parser.add_argument("--sample-step", type=int, default=1)
     parser.add_argument("--horizon-bars", type=int, default=6)
     parser.add_argument("--output", default="artifacts/trend_walk_forward.json")
@@ -195,11 +274,22 @@ def main() -> None:
             hourly = closed_rows(client.get_candles(symbol, "1h", hours), INTERVAL_MS["1h"], now_ms)
             m30 = closed_rows(client.get_candles(symbol, "30m", hours), INTERVAL_MS["30m"], now_ms)
             m15 = closed_rows(client.get_candles(symbol, "15m", hours), INTERVAL_MS["15m"], now_ms)
-            results.append(evaluate_symbol(symbol, hourly, m30, m15, args.sample_step, args.horizon_bars))
+            # Cache the expensive 1H classifier and ATR once; all ablations share
+            # identical historical timestamps and labels.
+            baseline_cache = {}
+            atr_series = _atr_series(hourly, 14)
+            for i in range(220, len(hourly) - args.horizon_bars, args.sample_step):
+                raw = _classify_timeframe(hourly[:i + 1])
+                if raw.get("status") == "ok":
+                    atr_value = atr_series[i] if i < len(atr_series) else None
+                    baseline_cache[i] = {"raw": raw, "normalized": normalize_seven_state(raw), "atr": atr_value}
+            results.append(evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
+                                           args.horizon_bars, baseline_cache=baseline_cache))
             for variant, disabled in variants.items():
                 if variant == "full":
                     continue
-                evaluated = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step, args.horizon_bars, disabled)
+                evaluated = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step, args.horizon_bars,
+                                            disabled, baseline_cache=baseline_cache)
                 evaluated["variant"] = variant
                 ablation_results.append(evaluated)
         except Exception as exc:
@@ -208,7 +298,7 @@ def main() -> None:
         raise SystemExit(f"No symbols could be evaluated: {failures}")
     report = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-        "method": "expanding-history walk-forward; closed candles only; 6h forward return normalized by 1H ATR",
+        "method": "expanding-history walk-forward; closed candles only; 6h forward return normalized by 1H ATR; nested selective gates evaluated out of sample",
         "label_definition": {"bullish": "6h forward close return >= +0.50 ATR",
             "bearish": "6h forward close return <= -0.50 ATR",
             "neutral": "absolute 6h forward close return < 0.50 ATR"},
@@ -216,13 +306,15 @@ def main() -> None:
         "failures": failures, "results": results, "ablation_results": ablation_results,
         "ablation_variants": list(variants),
         "inactive_features": {"ob": "Order-block proxy is currently calculated but does not affect the fused score or trigger; no-OB ablation is therefore intentionally not presented as a meaningful model comparison."},
-        "variant_design": "Full model plus isolated timeframe, indicator-family, structure, SMC and single-group variants. Each variant is evaluated on the same closed-candle timestamps and forward labels.",
+        "variant_design": "Full model plus isolated timeframe, indicator-family, structure, SMC and single-group variants. Each variant is evaluated on the same closed-candle timestamps and forward labels. Confidence/score thresholds are selected only on prior folds and tested on the next unseen fold.",
         "limitations": [
             "Research evaluation only; fees, funding, spread and slippage are not modeled.",
             "The 6h return label is a proxy, not a universal trend ground truth.",
             "Stage follow-through and exhaustion rates are heuristic outcome proxies.",
             "Candle-volume pressure is an OHLCV proxy, not aggressor-side trade flow or true VPIN.",
-            "No parameter fitting is performed; threshold tuning requires nested walk-forward validation.",
+            "80% target means out-of-sample precision among emitted directional calls, not raw three-class accuracy; minimum 30 held-out calls are required before marking it reached.",
+            "Confidence is an engine score, not a calibrated probability. The selective gates require further calibration and independent validation.",
+            "No fees, funding, spread or slippage are modeled.",
         ],
     }
     output = Path(args.output)
