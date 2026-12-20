@@ -1,7 +1,8 @@
 import unittest
 
 from scripts.backtest_trend import (FEATURE_KEYS, _fit_logistic, _logistic_probability,
-    _binary_metrics, _rule_probability, _multiclass_metrics, _first_passage_direction)
+    _binary_metrics, _rule_probability, _multiclass_metrics, _first_passage_direction, _directional_efficiency_label,
+    _fit_multiclass_tree, _multiclass_predict)
 
 
 class BTCLogisticResearchTests(unittest.TestCase):
@@ -68,6 +69,33 @@ class BTCLogisticResearchTests(unittest.TestCase):
         self.assertEqual(_first_passage_direction(candles, 0, 3, 100.0, 2.0, 1.0), "neutral")
         candles[1]["close"] = 103.0
         self.assertEqual(_first_passage_direction(candles, 0, 3, 100.0, 2.0, 1.0), "bullish")
+
+
+    def test_directional_efficiency_label_rejects_choppy_path(self):
+        candles = [{"close": 100.0}, {"close": 103.0}, {"close": 98.0},
+                   {"close": 104.0}, {"close": 103.0}]
+        self.assertEqual(_directional_efficiency_label(
+            candles, 0, 4, 100.0, 2.0, 1.0, 0.30), "neutral")
+        candles = [{"close": 100.0}, {"close": 101.0}, {"close": 102.0},
+                   {"close": 103.0}, {"close": 104.0}]
+        self.assertEqual(_directional_efficiency_label(
+            candles, 0, 4, 100.0, 2.0, 1.0, 0.30), "bullish")
+
+    def test_three_way_model_families_fit_and_return_probabilities(self):
+        rows = []
+        for label, direction in (("bearish", -1.0), ("neutral", 0.0), ("bullish", 1.0)):
+            for _ in range(60):
+                features = [0.0] * len(FEATURE_KEYS)
+                features[0] = direction
+                features[1] = direction * 0.5
+                rows.append({"actual": label, "features": features})
+        for kind in ("random_forest", "gradient_boosting", "multinomial_logistic",
+                     "svm_rbf", "mlp"):
+            model = _fit_multiclass_tree(rows, kind)
+            self.assertIsNotNone(model, kind)
+            probabilities = _multiclass_predict(model, rows[0])
+            self.assertEqual(set(probabilities), {"bullish", "bearish", "neutral"})
+            self.assertAlmostEqual(sum(probabilities.values()), 1.0, places=5)
 
     def test_feature_vector_schema_is_fixed(self):
         self.assertEqual(len(FEATURE_KEYS), 27)
