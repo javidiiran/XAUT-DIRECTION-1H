@@ -117,6 +117,19 @@ class MultiTimeframeTests(unittest.TestCase):
         self.assertEqual(full["available"], without_bos["available"])
         self.assertEqual(without_bos["evidence_groups"].keys(), full["evidence_groups"].keys())
 
+    def test_momentum_impulse_and_trend_alignment_can_be_ablated_independently(self):
+        from nexus.multitimeframe import _tf_evidence
+
+        full = _tf_evidence(self.lower_up["30m"])
+        no_momentum = _tf_evidence(self.lower_up["30m"], {"momentum"})
+        no_impulse = _tf_evidence(self.lower_up["30m"], {"price_impulse"})
+        no_trend = _tf_evidence(self.lower_up["30m"], {"trend_alignment"})
+        self.assertIn("momentum", full["evidence_groups"])
+        self.assertNotIn("momentum", no_momentum["evidence_groups"])
+        self.assertNotIn("price_impulse", no_impulse["evidence_groups"])
+        self.assertNotIn("trend_alignment", no_trend["evidence_groups"])
+        self.assertTrue(no_momentum["available"] and no_impulse["available"] and no_trend["available"])
+
     def test_recent_fvg_box_is_detected_without_requiring_last_three_only(self):
         from nexus.multitimeframe import _smc_boxes
 
