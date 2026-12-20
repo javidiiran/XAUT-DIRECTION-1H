@@ -942,7 +942,7 @@ def main() -> None:
             "The 6h return label is a proxy, not a universal trend ground truth.",
             "Stage follow-through and exhaustion rates are heuristic outcome proxies.",
             "Candle-volume pressure is an OHLCV proxy, not aggressor-side trade flow or true VPIN.",
-            "80% target means out-of-sample directional precision, not raw three-class accuracy; at least 100 unseen calls and 15% coverage are required before marking it reached.",
+            "The primary 80% target is three-class out-of-sample accuracy across bullish, bearish and neutral predictions, with at least 100 unseen predictions, at least 15% coverage, and at least 80% precision for each predicted class. Binary directional precision is reported separately and is not a substitute.",
             "Confidence is an engine score, not a calibrated probability. The selective gates require further calibration and independent validation.",
             "No fees, funding, spread or slippage are modeled.",
         ],
