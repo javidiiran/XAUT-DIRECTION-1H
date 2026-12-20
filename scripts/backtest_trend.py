@@ -173,13 +173,21 @@ def main() -> None:
     results, ablation_results, failures = [], [], []
     variants = {
         "full": set(),
-        "without_15m": {"15m"},
-        "without_30m": {"30m"},
+        "15m_only": {"30m"},
+        "30m_only": {"15m"},
         "without_volume_pressure": {"volume"},
-        "without_structure_bos": {"structure", "bos"},
+        "without_structure": {"structure"},
+        "without_bos": {"bos"},
+        "without_structure_and_bos": {"structure", "bos"},
         "without_smc_displacement": {"smc"},
         "without_fvg": {"fvg"},
-        "without_bos_only": {"bos"},
+        "without_all_smc": {"smc", "fvg"},
+        "without_momentum": {"momentum"},
+        "without_price_impulse": {"price_impulse"},
+        "without_trend_alignment": {"trend_alignment"},
+        "momentum_only": {"price_impulse", "trend_alignment", "volume", "structure", "smc", "fvg"},
+        "price_impulse_only": {"trend_alignment", "momentum", "volume", "structure", "smc", "fvg"},
+        "structure_only": {"price_impulse", "trend_alignment", "momentum", "volume", "smc", "fvg"},
     }
     for symbol in symbols:
         try:
@@ -208,6 +216,7 @@ def main() -> None:
         "failures": failures, "results": results, "ablation_results": ablation_results,
         "ablation_variants": list(variants),
         "inactive_features": {"ob": "Order-block proxy is currently calculated but does not affect the fused score or trigger; no-OB ablation is therefore intentionally not presented as a meaningful model comparison."},
+        "variant_design": "Full model plus isolated timeframe, indicator-family, structure, SMC and single-group variants. Each variant is evaluated on the same closed-candle timestamps and forward labels.",
         "limitations": [
             "Research evaluation only; fees, funding, spread and slippage are not modeled.",
             "The 6h return label is a proxy, not a universal trend ground truth.",
@@ -242,7 +251,12 @@ def main() -> None:
             "early_signals": x["stage_metrics"]["early"]["signals"],
             "early_followthrough": x["stage_metrics"]["early"]["forward_followthrough_rate"],
             "late_signals": x["stage_metrics"]["late"]["signals"],
-            "late_opposite_move_rate": x["stage_metrics"]["late"]["opposite_move_rate_6h"]}
+            "late_opposite_move_rate": x["stage_metrics"]["late"]["opposite_move_rate_6h"],
+            "weekly_folds": [{"fold": fold["fold"],
+                "accuracy": fold["candidate"]["accuracy"],
+                "directional_precision": fold["candidate"]["directional_precision"],
+                "directional_coverage": fold["candidate"]["directional_coverage"]}
+                for fold in x["walk_forward_folds"]]}
             for x in ablation_results]}, ensure_ascii=False, indent=2))
 
 
