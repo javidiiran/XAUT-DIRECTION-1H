@@ -105,25 +105,58 @@ def _structure(candles: list[dict[str, Any]], wing: int = 2) -> dict[str, Any]:
 
 
 def _smc_boxes(candles: list[dict[str, Any]], atr: float | None) -> dict[str, Any]:
-    """Detect simple three-candle FVG boxes and displacement; deterministic SMC proxies."""
+    """Find recent unmitigated FVG/OB proxies and displacement on closed candles."""
     if len(candles) < 3 or not atr:
-        return {"bullish_fvg": False, "bearish_fvg": False, "displacement": 0.0}
-    a, b, c = candles[-3], candles[-2], candles[-1]
-    bullish_gap = float(c["low"]) > float(a["high"])
-    bearish_gap = float(c["high"]) < float(a["low"])
-    body = abs(float(b["close"]) - float(b["open"]))
+        return {"bullish_fvg": False, "bearish_fvg": False, "bullish_ob": False,
+                "bearish_ob": False, "displacement": 0.0, "displacement_direction": 0}
+    close = float(candles[-1]["close"])
+    bullish_gap = bearish_gap = False
+    bullish_box = bearish_box = None
+    # Search a short recent window rather than requiring the gap to form on
+    # the immediately preceding three candles.
+    for i in range(len(candles) - 1, max(1, len(candles) - 13), -1):
+        left, right = candles[i - 2], candles[i]
+        if float(right["low"]) > float(left["high"]):
+            box = (float(left["high"]), float(right["low"]))
+            if close >= box[0]:
+                bullish_gap, bullish_box = True, box
+                break
+        if float(right["high"]) < float(left["low"]):
+            box = (float(right["high"]), float(left["low"]))
+            if close <= box[1]:
+                bearish_gap, bearish_box = True, box
+                break
+    displacement_candle = candles[-1]
+    body = abs(float(displacement_candle["close"]) - float(displacement_candle["open"]))
     displacement = body / atr
-    bull_box = (float(a["high"]), float(c["low"])) if bullish_gap else None
-    bear_box = (float(c["high"]), float(a["low"])) if bearish_gap else None
+    displacement_direction = (
+        1 if float(displacement_candle["close"]) > float(displacement_candle["open"])
+        else -1 if float(displacement_candle["close"]) < float(displacement_candle["open"]) else 0
+    )
+    # A lightweight order-block proxy: last opposing candle before a strong
+    # displacement candle. It is not labelled a validated institutional order block.
+    bullish_ob = bearish_ob = False
+    bullish_ob_box = bearish_ob_box = None
+    if displacement >= 0.75 and displacement_direction:
+        for row in reversed(candles[-8:-1]):
+            row_up = float(row["close"]) > float(row["open"])
+            row_down = float(row["close"]) < float(row["open"])
+            if displacement_direction > 0 and row_down:
+                bullish_ob = True
+                bullish_ob_box = (float(row["low"]), float(row["open"]))
+                break
+            if displacement_direction < 0 and row_up:
+                bearish_ob = True
+                bearish_ob_box = (float(row["open"]), float(row["high"]))
+                break
     return {
-        "bullish_fvg": bullish_gap,
-        "bearish_fvg": bearish_gap,
-        "bullish_fvg_box": bull_box,
-        "bearish_fvg_box": bear_box,
+        "bullish_fvg": bullish_gap, "bearish_fvg": bearish_gap,
+        "bullish_fvg_box": bullish_box, "bearish_fvg_box": bearish_box,
+        "bullish_ob": bullish_ob, "bearish_ob": bearish_ob,
+        "bullish_ob_box": bullish_ob_box, "bearish_ob_box": bearish_ob_box,
         "displacement": round(displacement, 3),
-        "displacement_direction": 1 if float(b["close"]) > float(b["open"]) else -1 if float(b["close"]) < float(b["open"]) else 0,
+        "displacement_direction": displacement_direction,
     }
-
 
 def _tf_evidence(candles: list[dict[str, Any]]) -> dict[str, Any]:
     if len(candles) < 35:
