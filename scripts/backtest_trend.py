@@ -833,7 +833,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         "machine_learning_walk_forward": _nested_logistic_walk_forward(rows) if compute_selective else None,
         "tree_architectures": {kind: _nested_tree_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective and compute_architectures else None,
         "rule_architectures": {kind: _nested_rule_walk_forward(rows, kind) for kind in ("variable_ma", "range_breakout", "volume_volatility_momentum", "momentum_reversal_switch")} if compute_selective and compute_architectures else None,
-        "three_direction_architectures": {kind: _nested_multiclass_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective and compute_multiclass else None,
+        "three_direction_architectures": {kind: _nested_multiclass_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_multiclass else None,
     }
 
 
@@ -936,6 +936,21 @@ def main() -> None:
                 "machine_learning_walk_forward": first_passage["machine_learning_walk_forward"],
                 "three_direction_architectures": first_passage["three_direction_architectures"],
             }
+            threshold_sweep = []
+            for threshold in (0.25, 0.50, 1.00, 1.25, 1.50):
+                if abs(threshold - args.label_atr_threshold) < 1e-9:
+                    continue
+                threshold_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
+                    args.horizon_bars, baseline_cache=baseline_cache, compute_selective=False,
+                    compute_architectures=False, compute_multiclass=True,
+                    label_atr_threshold=threshold, label_mode="close_return")
+                threshold_sweep.append({
+                    "atr_threshold": threshold,
+                    "candidate_accuracy": threshold_result["candidate"]["accuracy"],
+                    "candidate_classes": threshold_result["candidate"]["classes"],
+                    "three_direction_architectures": threshold_result["three_direction_architectures"],
+                })
+            results[-1]["label_threshold_sweep"] = threshold_sweep
             for variant, disabled in variants.items():
                 if variant == "full":
                     continue
