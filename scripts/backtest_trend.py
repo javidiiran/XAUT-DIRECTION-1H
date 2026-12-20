@@ -400,11 +400,11 @@ def _fit_sklearn_model(train: list[dict[str, Any]], kind: str):
     """Fit a fold-local tree architecture; sklearn is a research-only dependency."""
     try:
         from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import StandardScaler
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.svm import SVC
-    from sklearn.neural_network import MLPClassifier
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.svm import SVC
+        from sklearn.neural_network import MLPClassifier
     except ImportError as exc:
         raise RuntimeError("scikit-learn is required for tree architecture research") from exc
     labeled=[r for r in train if r["actual"] in ("bullish","bearish")]
