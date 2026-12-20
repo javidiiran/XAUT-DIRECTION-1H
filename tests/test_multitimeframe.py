@@ -10,7 +10,7 @@ def candles(count=100, direction=1, step=0.12, base=100.0):
         close = base + direction * step * i
         open_price = previous
         rows.append({
-            "time": i * 300000,
+            "time": i * 900000,
             "open": open_price,
             "high": max(open_price, close) + 0.12,
             "low": min(open_price, close) - 0.12,
@@ -23,20 +23,17 @@ def candles(count=100, direction=1, step=0.12, base=100.0):
 
 class MultiTimeframeTests(unittest.TestCase):
     def setUp(self):
-        # A tight 1H base range puts the latest close near its recent support.
         self.hourly = candles(100, direction=0, step=0.0, base=100.0)
         self.lower_up = {
-            "5m": candles(80, direction=1, step=0.035),
             "15m": candles(80, direction=1, step=0.10),
             "30m": candles(80, direction=1, step=0.18),
         }
         self.lower_down = {
-            "5m": candles(80, direction=-1, step=0.035),
             "15m": candles(80, direction=-1, step=0.10),
             "30m": candles(80, direction=-1, step=0.18),
         }
 
-    def test_lower_timeframes_can_detect_early_reversal_at_hourly_support(self):
+    def test_lower_timeframes_detect_early_reversal_at_hourly_support(self):
         base = {
             "status": "ok", "direction": "bearish", "direction_fa": "نزولی",
             "trend_score": -40.0, "stage": "transition", "stage_fa": "گذار",
@@ -45,7 +42,7 @@ class MultiTimeframeTests(unittest.TestCase):
         result = fuse_lower_timeframes(self.hourly, base, self.lower_up)
         self.assertEqual(result["direction"], "bullish")
         self.assertEqual(result["stage"], "early")
-        self.assertGreaterEqual(result["trend_score"], 25)
+        self.assertGreaterEqual(result["trend_score"], 22)
         self.assertEqual(result["lower_timeframe_confirmation"], "bullish")
 
     def test_lower_timeframes_do_not_overrule_strong_opposing_hourly_structure(self):
@@ -79,24 +76,36 @@ class MultiTimeframeTests(unittest.TestCase):
         self.assertEqual(result["direction"], "neutral")
         self.assertEqual(result["stage"], "range")
 
+    def test_five_minute_data_is_ignored(self):
+        base = {
+            "status": "ok", "direction": "neutral", "direction_fa": "خنثی",
+            "trend_score": 0.0, "stage": "range", "stage_fa": "رنج",
+            "confidence": 40.0,
+        }
+        result = fuse_lower_timeframes(
+            self.hourly, base, {"5m": candles(100, direction=1)}
+        )
+        self.assertEqual(result["direction"], "neutral")
+        self.assertEqual(result["multi_timeframe"]["status"], "unavailable")
 
     def test_normalizer_exposes_only_the_seven_agreed_states(self):
         cases = (
-            ('bullish', 'early', 'شروع روند صعودی'),
-            ('bullish', 'middle', 'ادامه روند صعودی'),
-            ('bullish', 'late', 'خستگی روند صعودی'),
-            ('bearish', 'early', 'شروع روند نزولی'),
-            ('bearish', 'middle', 'ادامه روند نزولی'),
-            ('bearish', 'late', 'خستگی روند نزولی'),
-            ('neutral', 'transition', 'خنثی / رنج'),
+            ("bullish", "early", "شروع روند صعودی"),
+            ("bullish", "middle", "ادامه روند صعودی"),
+            ("bullish", "late", "خستگی روند صعودی"),
+            ("bearish", "early", "شروع روند نزولی"),
+            ("bearish", "middle", "ادامه روند نزولی"),
+            ("bearish", "late", "خستگی روند نزولی"),
+            ("neutral", "transition", "خنثی / رنج"),
         )
         for direction, stage, expected in cases:
             result = normalize_seven_state({
-                'direction': direction, 'stage': stage,
-                'trend_score': 40, 'confidence': 80,
+                "direction": direction, "stage": stage,
+                "trend_score": 40, "confidence": 80,
             })
-            self.assertEqual(result['stage_fa'], expected)
-            self.assertNotEqual(result['stage'], 'transition')
+            self.assertEqual(result["stage_fa"], expected)
+            self.assertNotEqual(result["stage"], "transition")
+
 
 if __name__ == "__main__":
     unittest.main()
