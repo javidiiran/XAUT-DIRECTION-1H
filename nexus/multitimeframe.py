@@ -165,8 +165,12 @@ def fuse_lower_timeframes(
     elif base_direction in ("bullish", "bearish"):
         aligned = lower_direction == base_direction
         if result.get("stage") == "transition":
-            result["stage"] = "middle" if aligned and abs(lower_score) >= 25 else "early"
-            result["stage_fa"] = "ادامه روند صعودی" if base_direction == "bullish" else "ادامه روند نزولی"
+            if aligned and abs(lower_score) >= 25:
+                result["stage"] = "middle"
+                result["stage_fa"] = "ادامه روند صعودی" if base_direction == "bullish" else "ادامه روند نزولی"
+            else:
+                result["stage"] = "early"
+                result["stage_fa"] = "شروع روند صعودی" if base_direction == "bullish" else "شروع روند نزولی"
         elif result.get("stage") == "early":
             result["stage_fa"] = "شروع روند صعودی" if base_direction == "bullish" else "شروع روند نزولی"
         elif result.get("stage") == "middle":
@@ -181,19 +185,28 @@ def fuse_lower_timeframes(
 
     if result.get("stage") == "range":
         result["stage_fa"] = "خنثی / رنج"
-    result["trend_score"] = round(0.78 * base_score + 0.22 * lower_score, 1)
+    fused_score = round(0.78 * base_score + 0.22 * lower_score, 1)
+    if result.get("early_reversal_context") == "support_or_1h_momentum" and result.get("direction") == "bullish":
+        fused_score = max(25.0, fused_score)
+    elif result.get("early_reversal_context") == "resistance_or_1h_momentum" and result.get("direction") == "bearish":
+        fused_score = min(-25.0, fused_score)
+    result["hourly_trend_score"] = round(base_score, 1)
+    result["trend_score"] = fused_score
     result["lower_timeframe_score"] = round(lower_score, 1)
     result["lower_timeframe_direction"] = lower_direction
     result["lower_timeframe_confirmation"] = "bullish" if confirmed_up else "bearish" if confirmed_down else "mixed"
     result["lower_timeframe_conflict"] = (
-        base_direction in ("bullish", "bearish")
+        result.get("direction") in ("bullish", "bearish")
         and lower_direction in ("bullish", "bearish")
-        and base_direction != lower_direction
+        and result.get("direction") != lower_direction
     )
     result["early_reversal_context"] = result.get("early_reversal_context") or (
         "near_support" if early_up else "near_resistance" if early_down else None
     )
     result["multi_timeframe"] = {"status": "ok", "timeframes": scores, "levels": levels}
     if result.get("direction") in ("bullish", "bearish"):
-        result["confidence"] = round(min(99.0, max(0.0, float(result.get("confidence") or 0.0) + (6.0 if lower_direction == result["direction"] else -5.0 if result["lower_timeframe_conflict"] else 0.0))), 1)
+        confidence_delta = 7.0 if result.get("early_reversal_context") in ("support_or_1h_momentum", "resistance_or_1h_momentum") else (
+            6.0 if lower_direction == result["direction"] else -5.0 if result["lower_timeframe_conflict"] else 0.0
+        )
+        result["confidence"] = round(min(99.0, max(0.0, float(result.get("confidence") or 0.0) + confidence_delta)), 1)
     return result
