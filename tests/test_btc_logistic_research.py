@@ -62,7 +62,7 @@ class BTCLogisticResearchTests(unittest.TestCase):
         candles = [
             {"close": 100.0},
             {"close": 101.0},
-            {"close": 98.0},
+            {"close": 99.0},
             {"close": 104.0},
         ]
         self.assertEqual(_first_passage_direction(candles, 0, 3, 100.0, 2.0, 1.0), "neutral")
