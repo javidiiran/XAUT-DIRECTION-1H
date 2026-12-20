@@ -1,7 +1,7 @@
 import unittest
 
 from scripts.backtest_trend import (FEATURE_KEYS, _fit_logistic, _logistic_probability,
-    _binary_metrics, _rule_probability, _multiclass_metrics)
+    _binary_metrics, _rule_probability, _multiclass_metrics, _first_passage_direction)
 
 
 class BTCLogisticResearchTests(unittest.TestCase):
@@ -56,6 +56,18 @@ class BTCLogisticResearchTests(unittest.TestCase):
         self.assertEqual(metric["signals"], 4)
         self.assertEqual(metric["accuracy"], 0.75)
         self.assertEqual(metric["by_class"]["neutral"]["precision"], 1.0)
+
+
+    def test_first_passage_label_uses_first_closed_hourly_barrier(self):
+        candles = [
+            {"close": 100.0},
+            {"close": 101.0},
+            {"close": 98.0},
+            {"close": 104.0},
+        ]
+        self.assertEqual(_first_passage_direction(candles, 0, 3, 100.0, 2.0, 1.0), "neutral")
+        candles[1]["close"] = 103.0
+        self.assertEqual(_first_passage_direction(candles, 0, 3, 100.0, 2.0, 1.0), "bullish")
 
     def test_feature_vector_schema_is_fixed(self):
         self.assertEqual(len(FEATURE_KEYS), 27)
