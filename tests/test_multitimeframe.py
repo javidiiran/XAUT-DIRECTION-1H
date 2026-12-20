@@ -130,6 +130,32 @@ class MultiTimeframeTests(unittest.TestCase):
         self.assertNotIn("trend_alignment", no_trend["evidence_groups"])
         self.assertTrue(no_momentum["available"] and no_impulse["available"] and no_trend["available"])
 
+    def test_cached_lower_evidence_matches_direct_ablation_calculation(self):
+        from nexus.multitimeframe import _tf_evidence
+
+        cache = {
+            tf: _tf_evidence(rows)["_raw_features"]
+            for tf, rows in self.lower_up.items()
+        }
+        direct = fuse_lower_timeframes(
+            self.hourly,
+            {"status": "ok", "direction": "bullish", "trend_score": 35.0,
+             "stage": "middle", "confidence": 70.0},
+            self.lower_up,
+            ablation={"volume"},
+        )
+        cached = fuse_lower_timeframes(
+            self.hourly,
+            {"status": "ok", "direction": "bullish", "trend_score": 35.0,
+             "stage": "middle", "confidence": 70.0},
+            self.lower_up,
+            ablation={"volume"},
+            evidence_cache=cache,
+        )
+        self.assertEqual(cached["lower_timeframe_score"], direct["lower_timeframe_score"])
+        self.assertEqual(cached["direction"], direct["direction"])
+        self.assertEqual(cached["stage"], direct["stage"])
+
     def test_recent_fvg_box_is_detected_without_requiring_last_three_only(self):
         from nexus.multitimeframe import _smc_boxes
 
