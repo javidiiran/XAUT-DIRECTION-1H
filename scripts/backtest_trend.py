@@ -85,7 +85,7 @@ def _stage_metrics(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
 
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
                     candles_15m: list[dict[str, Any]], sample_step: int = 1,
-                    horizon_bars: int = 6) -> dict[str, Any]:
+                    horizon_bars: int = 6, ablation: set[str] | None = None) -> dict[str, Any]:
     rows = []
     cursor15 = cursor30 = 0
     warmup = 220
@@ -105,7 +105,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         if baseline_raw.get("status") != "ok":
             continue
         baseline = normalize_seven_state(baseline_raw)
-        candidate = fuse_lower_timeframes(h1, baseline_raw, lower)
+        candidate = fuse_lower_timeframes(h1, baseline_raw, lower, ablation=ablation)
         if candidate.get("multi_timeframe", {}).get("status") != "ok":
             continue
         atr_values = _atr_series(h1, 14)
@@ -145,7 +145,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         folds.append({"fold": fold, "baseline": _confusion_metrics(fold_rows, "baseline"),
                       "candidate": _confusion_metrics(fold_rows, "candidate")})
     return {
-        "symbol": symbol, "samples": len(rows),
+        "symbol": symbol, "ablation": sorted(ablation or set()), "samples": len(rows),
         "period": {"from": datetime.fromtimestamp(rows[0]["timestamp"] / 1000, tz=timezone.utc).isoformat(),
                    "to": datetime.fromtimestamp(rows[-1]["timestamp"] / 1000, tz=timezone.utc).isoformat()},
         "baseline": _confusion_metrics(rows, "baseline"),
@@ -170,7 +170,17 @@ def main() -> None:
     symbols = [x.strip().upper() for x in args.symbols.split(",") if x.strip()]
     client = KrakenPublicClient(timeout=25, workers=4)
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    results, failures = [], []
+    results, ablation_results, failures = [], [], []
+    variants = {
+        "full": set(),
+        "without_15m": {"15m"},
+        "without_30m": {"30m"},
+        "without_volume_pressure": {"volume"},
+        "without_structure_bos": {"structure", "bos"},
+        "without_smc_displacement": {"smc"},
+        "without_fvg": {"fvg"},
+        "without_bos_only": {"bos"},
+    }
     for symbol in symbols:
         try:
             hours = args.days * 24 + 24
@@ -178,6 +188,12 @@ def main() -> None:
             m30 = closed_rows(client.get_candles(symbol, "30m", hours), INTERVAL_MS["30m"], now_ms)
             m15 = closed_rows(client.get_candles(symbol, "15m", hours), INTERVAL_MS["15m"], now_ms)
             results.append(evaluate_symbol(symbol, hourly, m30, m15, args.sample_step, args.horizon_bars))
+            for variant, disabled in variants.items():
+                if variant == "full":
+                    continue
+                evaluated = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step, args.horizon_bars, disabled)
+                evaluated["variant"] = variant
+                ablation_results.append(evaluated)
         except Exception as exc:
             failures.append({"symbol": symbol, "error": f"{type(exc).__name__}: {exc}"})
     if not results:
@@ -189,7 +205,7 @@ def main() -> None:
             "bearish": "6h forward close return <= -0.50 ATR",
             "neutral": "absolute 6h forward close return < 0.50 ATR"},
         "symbols_requested": symbols, "symbols_evaluated": len(results),
-        "failures": failures, "results": results,
+        "failures": failures, "results": results, "ablation_results": ablation_results,\n        "ablation_variants": list(variants),\n        "inactive_features": {"ob": "Order-block proxy is currently calculated but does not affect the fused score or trigger; no-OB ablation is therefore intentionally not presented as a meaningful model comparison."},
         "limitations": [
             "Research evaluation only; fees, funding, spread and slippage are not modeled.",
             "The 6h return label is a proxy, not a universal trend ground truth.",
@@ -216,7 +232,16 @@ def main() -> None:
                 "baseline_directional_precision": fold["baseline"]["directional_precision"],
                 "candidate_directional_precision": fold["candidate"]["directional_precision"]}
                 for fold in x["walk_forward_folds"]]}
-            for x in results]}, ensure_ascii=False, indent=2))
+            for x in results],
+        "ablation_summary": [{"symbol": x["symbol"], "variant": x["variant"], "samples": x["samples"],
+            "accuracy": x["candidate"]["accuracy"],
+            "directional_precision": x["candidate"]["directional_precision"],
+            "directional_coverage": x["candidate"]["directional_coverage"],
+            "early_signals": x["stage_metrics"]["early"]["signals"],
+            "early_followthrough": x["stage_metrics"]["early"]["forward_followthrough_rate"],
+            "late_signals": x["stage_metrics"]["late"]["signals"],
+            "late_opposite_move_rate": x["stage_metrics"]["late"]["opposite_move_rate_6h"]}
+            for x in ablation_results]}, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
