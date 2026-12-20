@@ -582,14 +582,16 @@ def main() -> None:
                     continue
                 horizon_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                                                   horizon, baseline_cache=baseline_cache,
-                                                  compute_selective=False)
+                                                  compute_selective=True)
                 horizon_checks.append({
                     "horizon_hours": horizon,
                     "samples": horizon_result["samples"],
+                    "baseline_accuracy": horizon_result["baseline"]["accuracy"],
                     "accuracy": horizon_result["candidate"]["accuracy"],
                     "directional_precision": horizon_result["candidate"]["directional_precision"],
                     "directional_coverage": horizon_result["candidate"]["directional_coverage"],
-                    "selective_walk_forward": None,
+                    "selective_walk_forward": horizon_result["selective_walk_forward"],
+                    "machine_learning_walk_forward": horizon_result["machine_learning_walk_forward"],
                 })
             results[-1]["horizon_robustness"] = horizon_checks
             for variant, disabled in variants.items():
