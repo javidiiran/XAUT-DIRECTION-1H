@@ -14,7 +14,7 @@ from typing import Any
 
 from nexus.market_data import KrakenPublicClient
 from nexus.btc_regime import _atr_series, _classify_timeframe
-from nexus.multitimeframe import fuse_lower_timeframes, normalize_seven_state
+from nexus.multitimeframe import fuse_lower_timeframes, normalize_seven_state, _tf_evidence
 
 INTERVAL_MS = {"1h": 3_600_000, "30m": 1_800_000, "15m": 900_000}
 
@@ -154,8 +154,11 @@ def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]
     reports = []
     for index in range(2, len(folds)):
         train_folds, test_fold = folds[:index], folds[index]
-        train = [row for row in rows if row["fold"] in train_folds]
         test = [row for row in rows if row["fold"] == test_fold]
+        test_start = min((row["timestamp"] for row in test), default=0)
+        # Purge training labels whose forward horizon overlaps the unseen test fold.
+        train = [row for row in rows if row["fold"] in train_folds
+                 and row.get("label_end_timestamp", row["timestamp"]) < test_start]
         candidates = []
         for confidence_floor in confidence_grid:
             for score_floor in score_grid:
@@ -219,8 +222,12 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         while cursor30 < len(candles_30m) and candles_30m[cursor30]["time"] + INTERVAL_MS["30m"] <= end_ms:
             cursor30 += 1
         h1 = hourly[:i + 1]
-        lower = {"15m": candles_15m[max(0, cursor15 - 48):cursor15],
-                 "30m": candles_30m[max(0, cursor30 - 72):cursor30]}
+        cached_lower = (baseline_cache or {}).get(i, {})
+        lower = cached_lower.get("lower") or {
+            "15m": candles_15m[max(0, cursor15 - 48):cursor15],
+            "30m": candles_30m[max(0, cursor30 - 72):cursor30],
+        }
+        evidence_cache = cached_lower.get("evidence")
         if len(lower["15m"]) < 35 or len(lower["30m"]) < 35:
             continue
         cached = (baseline_cache or {}).get(i)
@@ -235,7 +242,8 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
             baseline_raw = cached["raw"]
             baseline = cached["normalized"]
             atr = cached["atr"]
-        candidate = fuse_lower_timeframes(h1, baseline_raw, lower, ablation=ablation)
+        candidate = fuse_lower_timeframes(h1, baseline_raw, lower, ablation=ablation,
+                                          evidence_cache=evidence_cache)
         if candidate.get("multi_timeframe", {}).get("status") != "ok":
             continue
         if not atr or not math.isfinite(float(atr)) or float(atr) <= 0:
@@ -245,6 +253,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         actual = "bullish" if forward_atr >= 0.50 else "bearish" if forward_atr <= -0.50 else "neutral"
         rows.append({
             "timestamp": int(current["time"]),
+            "label_end_timestamp": int(hourly[i + horizon_bars]["time"]) + INTERVAL_MS["1h"],
             "fold": datetime.fromtimestamp(current["time"] / 1000, tz=timezone.utc).strftime("%Y-W%W"),
             "actual": actual, "forward_atr": round(forward_atr, 4),
             "baseline": baseline["direction"], "baseline_stage": baseline["stage"],
@@ -335,11 +344,24 @@ def main() -> None:
             # identical historical timestamps and labels.
             baseline_cache = {}
             atr_series = _atr_series(hourly, 14)
+            cursor15 = cursor30 = 0
             for i in range(220, len(hourly) - min(3, args.horizon_bars), args.sample_step):
+                end_ms = int(hourly[i]["time"]) + INTERVAL_MS["1h"]
+                while cursor15 < len(m15) and m15[cursor15]["time"] + INTERVAL_MS["15m"] <= end_ms:
+                    cursor15 += 1
+                while cursor30 < len(m30) and m30[cursor30]["time"] + INTERVAL_MS["30m"] <= end_ms:
+                    cursor30 += 1
+                lower = {"15m": m15[max(0, cursor15 - 48):cursor15],
+                         "30m": m30[max(0, cursor30 - 72):cursor30]}
                 raw = _classify_timeframe(hourly[:i + 1])
-                if raw.get("status") == "ok":
+                if raw.get("status") == "ok" and len(lower["15m"]) >= 35 and len(lower["30m"]) >= 35:
                     atr_value = atr_series[i] if i < len(atr_series) else None
-                    baseline_cache[i] = {"raw": raw, "normalized": normalize_seven_state(raw), "atr": atr_value}
+                    baseline_cache[i] = {
+                        "raw": raw, "normalized": normalize_seven_state(raw), "atr": atr_value,
+                        "lower": lower,
+                        "evidence": {tf: _tf_evidence(candles).get("_raw_features")
+                                     for tf, candles in lower.items()},
+                    }
             results.append(evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                                            args.horizon_bars, baseline_cache=baseline_cache))
             horizon_checks = []
@@ -402,6 +424,7 @@ def main() -> None:
             "candidate_early_lead_hours": x["candidate_early_lead_time"]["mean_hours_before_baseline"],
             "candidate_early_false_start_count": x["candidate_early_false_start_count"],
             "stage_metrics": x["stage_metrics"],
+            "horizon_robustness": x.get("horizon_robustness", []),
             "weekly_folds": [{"fold": fold["fold"],
                 "baseline_accuracy": fold["baseline"]["accuracy"],
                 "candidate_accuracy": fold["candidate"]["accuracy"],
