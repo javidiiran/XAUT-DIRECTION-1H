@@ -1,8 +1,8 @@
-"""Causal lower-timeframe confirmation for the 1H DIRECTION regime.
+"""Research-informed 1H trend lifecycle fusion using closed 1H/30m/15m candles.
 
-The 1H classifier remains the structural anchor. Closed 5m/15m/30m candles
-provide an earlier momentum/reversal read, but cannot independently overrule
-strong opposing 1H structure.
+The 1H structure is the anchor. 30m contributes structural/volume confirmation;
+15m contributes early reversal evidence. 5m is intentionally excluded.
+Candle-derived pressure is a proxy, not true aggressor-side order-flow data.
 """
 from __future__ import annotations
 
@@ -10,104 +10,186 @@ from math import isfinite
 from typing import Any
 
 
-def _ema(values: list[float], period: int) -> list[float]:
+def _ema(values: list[float], period: int) -> list[float | None]:
     if len(values) < period:
         return []
     alpha = 2.0 / (period + 1.0)
     current = sum(values[:period]) / period
-    result = [None] * (period - 1) + [current]
+    result: list[float | None] = [None] * (period - 1) + [current]
     for value in values[period:]:
         current = alpha * value + (1.0 - alpha) * current
         result.append(current)
     return result
 
 
-def _rsi(values: list[float], period: int = 14) -> float | None:
-    if len(values) <= period:
-        return None
-    changes = [values[i] - values[i - 1] for i in range(1, len(values))]
-    gains = sum(max(x, 0.0) for x in changes[:period]) / period
-    losses = sum(max(-x, 0.0) for x in changes[:period]) / period
-    for change in changes[period:]:
-        gains = (gains * (period - 1) + max(change, 0.0)) / period
-        losses = (losses * (period - 1) + max(-change, 0.0)) / period
-    if losses == 0:
-        return 100.0 if gains else 50.0
-    return 100.0 - 100.0 / (1.0 + gains / losses)
-
-
 def _atr(candles: list[dict[str, Any]], period: int = 14) -> float | None:
     if len(candles) <= period:
         return None
-    true_ranges = []
+    tr = []
     for i in range(1, len(candles)):
         cur, prev = candles[i], candles[i - 1]
-        true_ranges.append(max(
+        tr.append(max(
             float(cur["high"]) - float(cur["low"]),
             abs(float(cur["high"]) - float(prev["close"])),
             abs(float(cur["low"]) - float(prev["close"])),
         ))
-    window = true_ranges[-period:]
-    value = sum(window) / len(window)
+    value = sum(tr[-period:]) / period
     return value if value > 0 and isfinite(value) else None
 
 
-def _timeframe_score(candles: list[dict[str, Any]]) -> dict[str, Any]:
+def _rsi(values: list[float], period: int = 14) -> float | None:
+    if len(values) <= period:
+        return None
+    changes = [values[i] - values[i - 1] for i in range(1, len(values))]
+    gain = sum(max(x, 0.0) for x in changes[:period]) / period
+    loss = sum(max(-x, 0.0) for x in changes[:period]) / period
+    for change in changes[period:]:
+        gain = (gain * (period - 1) + max(change, 0.0)) / period
+        loss = (loss * (period - 1) + max(-change, 0.0)) / period
+    if loss == 0:
+        return 100.0 if gain else 50.0
+    return 100.0 - 100.0 / (1.0 + gain / loss)
+
+
+def _signed(value: float, scale: float) -> float:
+    return max(-1.0, min(1.0, value / scale)) if scale > 0 else 0.0
+
+
+def _volume_pressure(candles: list[dict[str, Any]], window: int = 20) -> dict[str, float | None]:
+    """Estimate signed candle-volume pressure; not a substitute for trade-side OFI."""
+    recent = candles[-window:]
+    if len(recent) < min(10, window) or not all(row.get("volume") is not None for row in recent):
+        return {"pressure": None, "relative_volume": None}
+    signed, total = 0.0, 0.0
+    volumes = []
+    for row in recent:
+        volume = max(0.0, float(row.get("volume") or 0.0))
+        spread = max(float(row["high"]) - float(row["low"]), 1e-12)
+        close_location = max(-1.0, min(1.0, (2.0 * float(row["close"]) - float(row["high"]) - float(row["low"])) / spread))
+        body_bias = max(-1.0, min(1.0, (float(row["close"]) - float(row["open"])) / spread))
+        signed += volume * (0.65 * close_location + 0.35 * body_bias)
+        total += volume
+        volumes.append(volume)
+    baseline = sum(volumes[:-1]) / max(1, len(volumes) - 1)
+    relative = volumes[-1] / baseline if baseline > 0 else 0.0
+    return {"pressure": signed / total if total else 0.0, "relative_volume": relative}
+
+
+def _structure(candles: list[dict[str, Any]], wing: int = 2) -> dict[str, Any]:
+    """Confirmed swing structure and close-confirmed BOS; no future candle leakage."""
+    highs: list[tuple[int, float]] = []
+    lows: list[tuple[int, float]] = []
+    for i in range(wing, len(candles) - wing):
+        high, low = float(candles[i]["high"]), float(candles[i]["low"])
+        if all(high > float(candles[j]["high"]) for j in range(i-wing, i)) and all(
+            high >= float(candles[j]["high"]) for j in range(i+1, i+wing+1)
+        ):
+            highs.append((i, high))
+        if all(low < float(candles[j]["low"]) for j in range(i-wing, i)) and all(
+            low <= float(candles[j]["low"]) for j in range(i+1, i+wing+1)
+        ):
+            lows.append((i, low))
+    direction = 0
+    if len(highs) >= 2 and len(lows) >= 2:
+        hh, hl = highs[-1][1] > highs[-2][1], lows[-1][1] > lows[-2][1]
+        lh, ll = highs[-1][1] < highs[-2][1], lows[-1][1] < lows[-2][1]
+        direction = 1 if hh and hl else -1 if lh and ll else 0
+    close = float(candles[-1]["close"]) if candles else 0.0
+    bos = 1 if highs and close > highs[-1][1] else -1 if lows and close < lows[-1][1] else 0
+    return {
+        "direction": direction, "bos": bos,
+        "last_swing_high": highs[-1][1] if highs else None,
+        "last_swing_low": lows[-1][1] if lows else None,
+        "highs": highs, "lows": lows,
+    }
+
+
+def _smc_boxes(candles: list[dict[str, Any]], atr: float | None) -> dict[str, Any]:
+    """Detect simple three-candle FVG boxes and displacement; deterministic SMC proxies."""
+    if len(candles) < 3 or not atr:
+        return {"bullish_fvg": False, "bearish_fvg": False, "displacement": 0.0}
+    a, b, c = candles[-3], candles[-2], candles[-1]
+    bullish_gap = float(c["low"]) > float(a["high"])
+    bearish_gap = float(c["high"]) < float(a["low"])
+    body = abs(float(b["close"]) - float(b["open"]))
+    displacement = body / atr
+    bull_box = (float(a["high"]), float(c["low"])) if bullish_gap else None
+    bear_box = (float(c["high"]), float(a["low"])) if bearish_gap else None
+    return {
+        "bullish_fvg": bullish_gap,
+        "bearish_fvg": bearish_gap,
+        "bullish_fvg_box": bull_box,
+        "bearish_fvg_box": bear_box,
+        "displacement": round(displacement, 3),
+        "displacement_direction": 1 if float(b["close"]) > float(b["open"]) else -1 if float(b["close"]) < float(b["open"]) else 0,
+    }
+
+
+def _tf_evidence(candles: list[dict[str, Any]]) -> dict[str, Any]:
     if len(candles) < 35:
         return {"available": False, "score": 0.0, "direction": "unknown", "bars": len(candles)}
     closes = [float(row["close"]) for row in candles]
     atr = _atr(candles)
-    ema9, ema21 = _ema(closes, 9), _ema(closes, 21)
+    e9, e21 = _ema(closes, 9), _ema(closes, 21)
     rsi = _rsi(closes)
-    if not atr or not ema9 or not ema21 or rsi is None:
+    if atr is None or not e9 or not e21 or rsi is None:
         return {"available": False, "score": 0.0, "direction": "unknown", "bars": len(candles)}
-
-    # Four independent evidence groups; correlated oscillators are not counted
-    # as separate votes. All terms are normalized to comparable [-1, +1] bands.
-    impulse = max(-1.0, min(1.0, (closes[-1] - closes[-4]) / (2.0 * atr)))
-    ema_spread = max(-1.0, min(1.0, (ema9[-1] - ema21[-1]) / (0.8 * atr)))
-    rsi_component = max(-1.0, min(1.0, (rsi - 50.0) / 20.0))
+    impulse = _signed(closes[-1] - closes[-4], 2.0 * atr)
+    ema_spread = _signed(float(e9[-1]) - float(e21[-1]), 0.8 * atr)
+    rsi_momentum = _signed(rsi - 50.0, 20.0)
     macd_fast, macd_slow = _ema(closes, 12), _ema(closes, 26)
-    macd_component = 0.0
-    if macd_fast and macd_slow:
-        hist_now = macd_fast[-1] - macd_slow[-1]
-        hist_prev = macd_fast[-4] - macd_slow[-4]
-        macd_component = max(-1.0, min(1.0, ((hist_now * 0.65) + ((hist_now - hist_prev) * 0.35)) / (0.9 * atr)))
-    score = 100.0 * (
-        0.35 * impulse + 0.25 * ema_spread
-        + 0.20 * rsi_component + 0.20 * macd_component
-    )
+    macd = 0.0
+    if macd_fast and macd_slow and macd_fast[-4] is not None and macd_slow[-4] is not None:
+        now = float(macd_fast[-1]) - float(macd_slow[-1])
+        prior = float(macd_fast[-4]) - float(macd_slow[-4])
+        macd = _signed(0.65 * now + 0.35 * (now-prior), 0.9 * atr)
+    pressure = _volume_pressure(candles)
+    flow = _signed(float(pressure["pressure"] or 0.0), 0.35)
+    relative_volume = float(pressure["relative_volume"] or 0.0)
+    structure = _structure(candles)
+    smc = _smc_boxes(candles, atr)
+    structure_component = float(structure["direction"] or structure["bos"])
+    smc_component = float(smc["displacement_direction"]) if smc["displacement"] >= 0.75 else 0.0
+    # Group weights avoid counting correlated oscillators as independent votes.
+    groups = {
+        "price_impulse": 0.30 * impulse,
+        "trend_alignment": 0.20 * ema_spread,
+        "momentum": 0.15 * (0.55 * rsi_momentum + 0.45 * macd),
+        "signed_volume_pressure": 0.20 * flow,
+        "structure_and_smc": 0.15 * max(-1.0, min(1.0, 0.7 * structure_component + 0.3 * smc_component)),
+    }
+    score = 100.0 * sum(groups.values())
     direction = "bullish" if score >= 18 else "bearish" if score <= -18 else "neutral"
     return {
-        "available": True,
-        "score": round(score, 1),
-        "direction": direction,
-        "rsi": round(rsi, 2),
-        "ema9": round(ema9[-1], 8),
-        "ema21": round(ema21[-1], 8),
+        "available": True, "score": round(score, 1), "direction": direction,
+        "rsi": round(rsi, 2), "atr": atr, "relative_volume": round(relative_volume, 3),
+        "volume_pressure": round(float(pressure["pressure"] or 0.0), 4),
+        "structure_direction": structure["direction"], "bos": structure["bos"],
+        "smc": smc, "evidence_groups": {k: round(v, 4) for k, v in groups.items()},
         "bars": len(candles),
     }
 
 
-def _level_context(hourly: list[dict[str, Any]], base_result: dict[str, Any]) -> dict[str, bool]:
-    """Detect proximity to recent 1H extremes using ATR-scaled distances."""
+def _hourly_levels(hourly: list[dict[str, Any]], base_result: dict[str, Any]) -> dict[str, Any]:
     if len(hourly) < 30:
-        return {"near_support": False, "near_resistance": False}
+        return {"near_support": False, "near_resistance": False, "support": None, "resistance": None}
     atr = base_result.get("atr14") or _atr(hourly)
-    if atr is None:
-        # Fallback only when true-range history is unavailable.
-        recent = hourly[-30:]
-        ranges = [float(row["high"]) - float(row["low"]) for row in recent]
-        atr = sum(ranges[-14:]) / min(14, len(ranges))
-    if not atr or atr <= 0:
-        return {"near_support": False, "near_resistance": False}
-    recent = hourly[-48:]
+    if not atr:
+        return {"near_support": False, "near_resistance": False, "support": None, "resistance": None}
+    swing = _structure(hourly[-100:])
     close = float(hourly[-1]["close"])
-    support = min(float(row["low"]) for row in recent)
-    resistance = max(float(row["high"]) for row in recent)
+    supports = [price for _, price in swing["lows"] if price <= close]
+    resistances = [price for _, price in swing["highs"] if price >= close]
+    support = max(supports) if supports else min(float(x["low"]) for x in hourly[-24:])
+    resistance = min(resistances) if resistances else max(float(x["high"]) for x in hourly[-24:])
+    support_distance = max(0.0, (close - support) / float(atr))
+    resistance_distance = max(0.0, (resistance - close) / float(atr))
     return {
-        "near_support": (close - support) <= 1.0 * float(atr),
-        "near_resistance": (resistance - close) <= 1.0 * float(atr),
+        "near_support": support_distance <= 0.85,
+        "near_resistance": resistance_distance <= 0.85,
+        "support": support, "resistance": resistance,
+        "support_distance_atr": round(support_distance, 3),
+        "resistance_distance_atr": round(resistance_distance, 3),
     }
 
 
@@ -116,83 +198,65 @@ def fuse_lower_timeframes(
     base_result: dict[str, Any],
     lower_candles: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
-    """Fuse closed 5m/15m/30m evidence into the developing 1H trend assessment."""
+    """Fuse only closed 15m/30m evidence into the 1H lifecycle classification."""
     result = dict(base_result)
-    scores = {tf: _timeframe_score(lower_candles.get(tf, [])) for tf in ("5m", "15m", "30m")}
-    weights = {"5m": 0.20, "15m": 0.40, "30m": 0.40}
+    scores = {tf: _tf_evidence(lower_candles.get(tf, [])) for tf in ("15m", "30m")}
     usable = [(tf, item) for tf, item in scores.items() if item["available"]]
-    if not usable:
+    if len(usable) < 2:
         result["multi_timeframe"] = {"status": "unavailable", "timeframes": scores}
         return normalize_seven_state(result)
 
-    weight_sum = sum(weights[tf] for tf, _ in usable)
-    lower_score = sum(weights[tf] * item["score"] for tf, item in usable) / weight_sum
-    lower_direction = "bullish" if lower_score >= 22 else "bearish" if lower_score <= -22 else "neutral"
     score15, score30 = scores["15m"], scores["30m"]
-    confirmed_up = (
-        score15["available"] and score30["available"]
-        and score15["score"] >= 20 and score30["score"] >= 20
-    )
-    confirmed_down = (
-        score15["available"] and score30["available"]
-        and score15["score"] <= -20 and score30["score"] <= -20
-    )
-    levels = _level_context(hourly, result)
+    lower_score = 0.40 * float(score15["score"]) + 0.60 * float(score30["score"])
+    lower_direction = "bullish" if lower_score >= 20 else "bearish" if lower_score <= -20 else "neutral"
+    confirmed_up = score15["score"] >= 18 and score30["score"] >= 18
+    confirmed_down = score15["score"] <= -18 and score30["score"] <= -18
+    levels = _hourly_levels(hourly, result)
     base_direction = result.get("direction", "neutral")
     base_score = float(result.get("trend_score") or 0.0)
+    sign = 1 if base_direction == "bullish" else -1 if base_direction == "bearish" else 0
 
-    # Early reversal requires 15m+30m agreement and either a nearby 1H
-    # turning level or a 1H score that is no longer strongly opposed.
-    early_up = lower_score >= 32 and confirmed_up and (
-        levels["near_support"] or base_score >= -12
-    ) and base_score >= -58
-    early_down = lower_score <= -32 and confirmed_down and (
-        levels["near_resistance"] or base_score <= 12
-    ) and base_score <= 58
+    # Early reversal: both 15m and 30m agree, with independent price/flow evidence
+    # and a meaningful 1H turning area or a 1H score already losing opposition.
+    up_flow = min(float(score15.get("volume_pressure") or 0), float(score30.get("volume_pressure") or 0)) > 0.04
+    down_flow = max(float(score15.get("volume_pressure") or 0), float(score30.get("volume_pressure") or 0)) < -0.04
+    up_smc = score30["smc"].get("bullish_fvg") or (score30["bos"] == 1 and score30["smc"]["displacement"] >= 0.75)
+    down_smc = score30["smc"].get("bearish_fvg") or (score30["bos"] == -1 and score30["smc"]["displacement"] >= 0.75)
+    up_trigger = up_flow or up_smc
+    down_trigger = down_flow or down_smc
+    early_up = confirmed_up and lower_score >= 24 and up_trigger and (
+        levels["near_support"] or base_score >= -18
+    ) and base_score >= -68
+    early_down = confirmed_down and lower_score <= -24 and down_trigger and (
+        levels["near_resistance"] or base_score <= 18
+    ) and base_score <= 68
 
     if early_up and base_direction != "bullish":
-        result["direction"] = "bullish"
-        result["direction_fa"] = "صعودی"
-        result["stage"] = "early"
-        result["stage_fa"] = "شروع روند صعودی"
-        result["early_reversal_context"] = "support_or_1h_momentum"
+        result.update(direction="bullish", direction_fa="صعودی", stage="early", stage_fa="شروع روند صعودی")
+        result["early_reversal_context"] = "15m_30m_flow_or_smc_at_1h_support"
     elif early_down and base_direction != "bearish":
-        result["direction"] = "bearish"
-        result["direction_fa"] = "نزولی"
-        result["stage"] = "early"
-        result["stage_fa"] = "شروع روند نزولی"
-        result["early_reversal_context"] = "resistance_or_1h_momentum"
+        result.update(direction="bearish", direction_fa="نزولی", stage="early", stage_fa="شروع روند نزولی")
+        result["early_reversal_context"] = "15m_30m_flow_or_smc_at_1h_resistance"
     elif base_direction in ("bullish", "bearish"):
         aligned = lower_direction == base_direction
-        if result.get("stage") in ("transition", "range"):
-            if aligned and abs(lower_score) >= 25:
-                result["stage"] = "middle"
-                result["stage_fa"] = "ادامه روند صعودی" if base_direction == "bullish" else "ادامه روند نزولی"
-            else:
-                result["stage"] = "early"
-                result["stage_fa"] = "شروع روند صعودی" if base_direction == "bullish" else "شروع روند نزولی"
-        elif result.get("stage") == "early":
-            result["stage_fa"] = "شروع روند صعودی" if base_direction == "bullish" else "شروع روند نزولی"
-        elif result.get("stage") == "middle":
-            result["stage_fa"] = "ادامه روند صعودی" if base_direction == "bullish" else "ادامه روند نزولی"
-        elif result.get("stage") == "late":
-            result["stage_fa"] = "خستگی روند صعودی" if base_direction == "bullish" else "خستگی روند نزولی"
+        if result.get("exhaustion_confirmed"):
+            result["stage"] = "late"
+        elif aligned and abs(lower_score) >= 24:
+            if result.get("stage") in ("transition", "range", "early"):
+                result["stage"] = "middle" if base_score * (1 if base_direction == "bullish" else -1) >= 30 else "early"
+        elif result.get("stage") == "middle" and abs(lower_score) < 10:
+            result["stage"] = "early"
     else:
-        result["direction"] = "neutral"
-        result["direction_fa"] = "خنثی"
-        result["stage"] = "range"
-        result["stage_fa"] = "خنثی / رنج"
+        result.update(direction="neutral", direction_fa="خنثی", stage="range", stage_fa="خنثی / رنج")
 
-    if result.get("stage") == "range":
-        result["stage_fa"] = "خنثی / رنج"
-    fused_score = round(0.78 * base_score + 0.22 * lower_score, 1)
-    if result.get("early_reversal_context") == "support_or_1h_momentum" and result.get("direction") == "bullish":
-        fused_score = max(25.0, fused_score)
-    elif result.get("early_reversal_context") == "resistance_or_1h_momentum" and result.get("direction") == "bearish":
-        fused_score = min(-25.0, fused_score)
+    fused_score = round(0.82 * base_score + 0.18 * lower_score, 1)
+    if result.get("early_reversal_context") and result["direction"] == "bullish":
+        fused_score = max(22.0, fused_score)
+    elif result.get("early_reversal_context") and result["direction"] == "bearish":
+        fused_score = min(-22.0, fused_score)
     result["hourly_trend_score"] = round(base_score, 1)
-    result["trend_score"] = fused_score
     result["lower_timeframe_score"] = round(lower_score, 1)
+    result["trend_score"] = fused_score
     result["lower_timeframe_direction"] = lower_direction
     result["lower_timeframe_confirmation"] = "bullish" if confirmed_up else "bearish" if confirmed_down else "mixed"
     result["lower_timeframe_conflict"] = (
@@ -200,54 +264,36 @@ def fuse_lower_timeframes(
         and lower_direction in ("bullish", "bearish")
         and result.get("direction") != lower_direction
     )
-    result["early_reversal_context"] = result.get("early_reversal_context") or (
-        "near_support" if early_up else "near_resistance" if early_down else None
-    )
-    result["multi_timeframe"] = {"status": "ok", "timeframes": scores, "levels": levels}
+    result["multi_timeframe"] = {
+        "status": "ok", "timeframes": scores, "levels": levels,
+        "early_trigger": "flow_or_smc" if (up_trigger or down_trigger) else None,
+    }
     if result.get("direction") in ("bullish", "bearish"):
-        confidence_delta = 7.0 if result.get("early_reversal_context") in ("support_or_1h_momentum", "resistance_or_1h_momentum") else (
-            6.0 if lower_direction == result["direction"] else -5.0 if result["lower_timeframe_conflict"] else 0.0
-        )
-        result["confidence"] = round(min(99.0, max(0.0, float(result.get("confidence") or 0.0) + confidence_delta)), 1)
-    return result
-
+        delta = 6.0 if lower_direction == result["direction"] else -5.0 if result["lower_timeframe_conflict"] else 0.0
+        result["confidence"] = round(min(99.0, max(0.0, float(result.get("confidence") or 0.0) + delta)), 1)
+    return normalize_seven_state(result)
 
 
 def normalize_seven_state(result: dict[str, Any]) -> dict[str, Any]:
-    """Normalize any requested timeframe to BUY/SELL x 3 stages plus NEUTRAL."""
+    """Expose exactly six directional lifecycle stages plus one neutral/range state."""
     normalized = dict(result)
     direction = normalized.get("direction")
     if direction not in ("bullish", "bearish"):
-        normalized["direction"] = "neutral"
-        normalized["direction_fa"] = "خنثی"
-        normalized["stage"] = "range"
-        normalized["stage_fa"] = "خنثی / رنج"
+        normalized.update(direction="neutral", direction_fa="خنثی", stage="range", stage_fa="خنثی / رنج")
         return normalized
-
     stage = normalized.get("stage")
     if stage in ("transition", "range"):
         if abs(float(normalized.get("trend_score") or 0.0)) >= 25 and float(normalized.get("confidence") or 0.0) >= 50:
             stage = "early"
         else:
-            normalized["direction"] = "neutral"
-            normalized["direction_fa"] = "خنثی"
-            normalized["stage"] = "range"
-            normalized["stage_fa"] = "خنثی / رنج"
+            normalized.update(direction="neutral", direction_fa="خنثی", stage="range", stage_fa="خنثی / رنج")
             return normalized
     if stage not in ("early", "middle", "late"):
         stage = "early"
-    normalized["stage"] = stage
     labels = {
-        "bullish": {
-            "early": "شروع روند صعودی",
-            "middle": "ادامه روند صعودی",
-            "late": "خستگی روند صعودی",
-        },
-        "bearish": {
-            "early": "شروع روند نزولی",
-            "middle": "ادامه روند نزولی",
-            "late": "خستگی روند نزولی",
-        },
+        "bullish": {"early": "شروع روند صعودی", "middle": "ادامه روند صعودی", "late": "خستگی روند صعودی"},
+        "bearish": {"early": "شروع روند نزولی", "middle": "ادامه روند نزولی", "late": "خستگی روند نزولی"},
     }
+    normalized["stage"] = stage
     normalized["stage_fa"] = labels[direction][stage]
     return normalized
