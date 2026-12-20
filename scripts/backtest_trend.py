@@ -181,12 +181,12 @@ def main() -> None:
         "without_structure_and_bos": {"structure", "bos"},
         "without_smc_displacement": {"smc"},
         "without_fvg": {"fvg"},
-        "without_all_smc": {"smc", "fvg"},
+        "without_smc_displacement_and_fvg": {"smc", "fvg"},
         "without_momentum": {"momentum"},
         "without_price_impulse": {"price_impulse"},
         "without_trend_alignment": {"trend_alignment"},
-        "momentum_only": {"price_impulse", "trend_alignment", "volume", "structure", "smc", "fvg"},
-        "price_impulse_only": {"trend_alignment", "momentum", "volume", "structure", "smc", "fvg"},
+        "momentum_only": {"price_impulse", "trend_alignment", "volume", "structure", "bos", "smc", "fvg"},
+        "price_impulse_only": {"trend_alignment", "momentum", "volume", "structure", "bos", "smc", "fvg"},
         "structure_only": {"price_impulse", "trend_alignment", "momentum", "volume", "smc", "fvg"},
     }
     for symbol in symbols:
