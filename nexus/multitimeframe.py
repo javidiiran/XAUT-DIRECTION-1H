@@ -158,9 +158,10 @@ def _smc_boxes(candles: list[dict[str, Any]], atr: float | None) -> dict[str, An
         "displacement_direction": displacement_direction,
     }
 
-def _tf_evidence(candles: list[dict[str, Any]]) -> dict[str, Any]:
+def _tf_evidence(candles: list[dict[str, Any]], disabled_features: set[str] | None = None) -> dict[str, Any]:
     if len(candles) < 35:
         return {"available": False, "score": 0.0, "direction": "unknown", "bars": len(candles)}
+    disabled = disabled_features or set()
     closes = [float(row["close"]) for row in candles]
     atr = _atr(candles)
     e9, e21 = _ema(closes, 9), _ema(closes, 21)
@@ -181,16 +182,33 @@ def _tf_evidence(candles: list[dict[str, Any]]) -> dict[str, Any]:
     relative_volume = float(pressure["relative_volume"] or 0.0)
     structure = _structure(candles)
     smc = _smc_boxes(candles, atr)
-    structure_component = float(structure["direction"] or structure["bos"])
-    smc_component = float(smc["displacement_direction"]) if smc["displacement"] >= 0.75 else 0.0
-    # Group weights avoid counting correlated oscillators as independent votes.
-    groups = {
-        "price_impulse": 0.30 * impulse,
-        "trend_alignment": 0.20 * ema_spread,
-        "momentum": 0.15 * (0.55 * rsi_momentum + 0.45 * macd),
-        "signed_volume_pressure": 0.20 * flow,
-        "structure_and_smc": 0.15 * max(-1.0, min(1.0, 0.7 * structure_component + 0.3 * smc_component)),
+    if "fvg" in disabled:
+        smc["bullish_fvg"] = smc["bearish_fvg"] = False
+    if "ob" in disabled:
+        smc["bullish_ob"] = smc["bearish_ob"] = False
+    structure_component = 0.0 if "structure" in disabled else float(
+        structure["direction"] or (0 if "bos" in disabled else structure["bos"])
+    )
+    smc_component = (
+        float(smc["displacement_direction"])
+        if "smc" not in disabled and smc["displacement"] >= 0.75 else 0.0
+    )
+    if "bos" in disabled and structure_component == float(structure["bos"]):
+        structure_component = 0.0
+    active_groups = {
+        "price_impulse": (0.30, impulse),
+        "trend_alignment": (0.20, ema_spread),
+        "momentum": (0.15, 0.55 * rsi_momentum + 0.45 * macd),
+        "signed_volume_pressure": (0.20, 0.0 if "volume" in disabled else flow),
+        "structure_and_smc": (0.15, max(-1.0, min(1.0, 0.7 * structure_component + 0.3 * smc_component))),
     }
+    if "volume" in disabled:
+        active_groups.pop("signed_volume_pressure")
+    if "structure" in disabled and "smc" in disabled:
+        active_groups.pop("structure_and_smc")
+    weight_total = sum(weight for weight, _ in active_groups.values())
+    groups = {name: round(weight / weight_total * value, 4)
+              for name, (weight, value) in active_groups.items()} if weight_total else {}
     score = 100.0 * sum(groups.values())
     direction = "bullish" if score >= 18 else "bearish" if score <= -18 else "neutral"
     return {
@@ -230,20 +248,29 @@ def fuse_lower_timeframes(
     hourly: list[dict[str, Any]],
     base_result: dict[str, Any],
     lower_candles: dict[str, list[dict[str, Any]]],
+    ablation: set[str] | None = None,
 ) -> dict[str, Any]:
     """Fuse only closed 15m/30m evidence into the 1H lifecycle classification."""
     result = dict(base_result)
-    scores = {tf: _tf_evidence(lower_candles.get(tf, [])) for tf in ("15m", "30m")}
+    disabled = ablation or set()
+    scores = {
+        tf: _tf_evidence(lower_candles.get(tf, []), disabled)
+        if tf not in disabled else {"available": False, "score": 0.0, "direction": "disabled", "bars": 0}
+        for tf in ("15m", "30m")
+    }
     usable = [(tf, item) for tf, item in scores.items() if item["available"]]
-    if len(usable) < 2:
-        result["multi_timeframe"] = {"status": "unavailable", "timeframes": scores}
+    if not usable:
+        result["multi_timeframe"] = {"status": "unavailable", "timeframes": scores, "ablation": sorted(disabled)}
         return normalize_seven_state(result)
 
     score15, score30 = scores["15m"], scores["30m"]
-    lower_score = 0.40 * float(score15["score"]) + 0.60 * float(score30["score"])
+    weights = {"15m": 0.40, "30m": 0.60}
+    weight_total = sum(weights[tf] for tf, _ in usable)
+    lower_score = sum(weights[tf] * float(item["score"]) for tf, item in usable) / weight_total
+    both_available = score15["available"] and score30["available"]
     lower_direction = "bullish" if lower_score >= 20 else "bearish" if lower_score <= -20 else "neutral"
-    confirmed_up = score15["score"] >= 18 and score30["score"] >= 18
-    confirmed_down = score15["score"] <= -18 and score30["score"] <= -18
+    confirmed_up = both_available and score15["score"] >= 18 and score30["score"] >= 18
+    confirmed_down = both_available and score15["score"] <= -18 and score30["score"] <= -18
     levels = _hourly_levels(hourly, result)
     base_direction = result.get("direction", "neutral")
     base_score = float(result.get("trend_score") or 0.0)
@@ -251,10 +278,12 @@ def fuse_lower_timeframes(
 
     # Early reversal: both 15m and 30m agree, with independent price/flow evidence
     # and a meaningful 1H turning area or a 1H score already losing opposition.
-    up_flow = min(float(score15.get("volume_pressure") or 0), float(score30.get("volume_pressure") or 0)) > 0.04
-    down_flow = max(float(score15.get("volume_pressure") or 0), float(score30.get("volume_pressure") or 0)) < -0.04
-    up_smc = score30["smc"].get("bullish_fvg") or (score30["bos"] == 1 and score30["smc"]["displacement"] >= 0.75)
-    down_smc = score30["smc"].get("bearish_fvg") or (score30["bos"] == -1 and score30["smc"]["displacement"] >= 0.75)
+    up_flow = "volume" not in disabled and both_available and min(float(score15.get("volume_pressure") or 0), float(score30.get("volume_pressure") or 0)) > 0.04
+    down_flow = "volume" not in disabled and both_available and max(float(score15.get("volume_pressure") or 0), float(score30.get("volume_pressure") or 0)) < -0.04
+    up_smc = "fvg" not in disabled and score30.get("smc", {}).get("bullish_fvg", False)
+    down_smc = "fvg" not in disabled and score30.get("smc", {}).get("bearish_fvg", False)
+    up_smc = up_smc or ("bos" not in disabled and score30.get("bos") == 1 and score30.get("smc", {}).get("displacement", 0) >= 0.75)
+    down_smc = down_smc or ("bos" not in disabled and score30.get("bos") == -1 and score30.get("smc", {}).get("displacement", 0) >= 0.75)
     up_trigger = up_flow or up_smc
     down_trigger = down_flow or down_smc
     early_up = confirmed_up and lower_score >= 24 and up_trigger and (
@@ -300,6 +329,7 @@ def fuse_lower_timeframes(
     result["multi_timeframe"] = {
         "status": "ok", "timeframes": scores, "levels": levels,
         "early_trigger": "flow_or_smc" if (up_trigger or down_trigger) else None,
+        "ablation": sorted(disabled),
     }
     if result.get("direction") in ("bullish", "bearish"):
         delta = 6.0 if lower_direction == result["direction"] else -5.0 if result["lower_timeframe_conflict"] else 0.0
