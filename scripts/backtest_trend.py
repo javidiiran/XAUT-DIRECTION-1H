@@ -400,6 +400,11 @@ def _fit_sklearn_model(train: list[dict[str, Any]], kind: str):
     """Fit a fold-local tree architecture; sklearn is a research-only dependency."""
     try:
         from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.svm import SVC
+    from sklearn.neural_network import MLPClassifier
     except ImportError as exc:
         raise RuntimeError("scikit-learn is required for tree architecture research") from exc
     labeled=[r for r in train if r["actual"] in ("bullish","bearish")]
@@ -616,17 +621,44 @@ def _fit_multiclass_tree(train: list[dict[str, Any]], kind: str):
     if kind=="random_forest":
         model=RandomForestClassifier(n_estimators=100,max_depth=6,min_samples_leaf=14,
             max_features="sqrt",class_weight="balanced_subsample",random_state=47,n_jobs=1)
-    else:
+    elif kind=="gradient_boosting":
         model=HistGradientBoostingClassifier(max_iter=100,max_leaf_nodes=7,
             learning_rate=0.04,l2_regularization=2.0,min_samples_leaf=20,random_state=47)
-    model.fit(x,y)
+        counts={label:y.count(label) for label in set(y)}
+        weights=[len(y)/(3.0*counts[label]) for label in y]
+        model.fit(x,y,sample_weight=weights)
+    elif kind=="multinomial_logistic":
+        model=make_pipeline(StandardScaler(),LogisticRegression(C=0.15,max_iter=700,
+            class_weight="balanced",solver="lbfgs",random_state=47))
+        model.fit(x,y)
+    elif kind=="svm_rbf":
+        model=make_pipeline(StandardScaler(),SVC(C=1.0,kernel="rbf",gamma="scale",
+            class_weight="balanced",probability=False,decision_function_shape="ovr",
+            random_state=47))
+        model.fit(x,y)
+    elif kind=="mlp":
+        model=make_pipeline(StandardScaler(),MLPClassifier(hidden_layer_sizes=(64,32),
+            activation="relu",alpha=0.01,learning_rate_init=0.0007,
+            max_iter=250,early_stopping=True,n_iter_no_change=15,
+            random_state=47))
+        model.fit(x,y)
+    else:
+        model.fit(x,y)
     return model
 
 
 def _multiclass_predict(model, row: dict[str, Any]) -> dict[str, float]:
-    probs=model.predict_proba([[float(v) for v in row["features"]]])[0]
+    features=[[float(v) for v in row["features"]]]
+    classes=model.classes_
+    if hasattr(model,"predict_proba"):
+        probs=model.predict_proba(features)[0]
+    else:
+        import numpy as np
+        scores=np.asarray(model.decision_function(features)).reshape(1,-1)[0]
+        scores=scores-scores.max()
+        probs=np.exp(scores)/np.exp(scores).sum()
     names={0:"bearish",1:"neutral",2:"bullish"}
-    return {names[int(cls)]:float(prob) for cls,prob in zip(model.classes_,probs)}
+    return {names[int(cls)]:float(prob) for cls,prob in zip(classes,probs)}
 
 
 def _nested_multiclass_walk_forward(rows: list[dict[str, Any]], kind: str) -> dict[str, Any]:
@@ -688,14 +720,17 @@ def _nested_multiclass_walk_forward(rows: list[dict[str, Any]], kind: str) -> di
 
 
 def _first_passage_direction(hourly: list[dict[str, Any]], index: int, horizon: int,
-                             reference: float, atr: float, threshold: float) -> str:
+                             reference: float, atr: float, threshold: float,
+                             efficiency_floor: float = 0.30) -> str:
     """Close-confirmed first touch of symmetric ATR barriers; otherwise neutral."""
     upper=reference+threshold*atr
     lower=reference-threshold*atr
-    for future in hourly[index+1:index+horizon+1]:
-        close=float(future["close"])
-        if close>=upper: return "bullish"
-        if close<=lower: return "bearish"
+    path=[float(hourly[index]["close"])] + [float(x["close"]) for x in hourly[index+1:index+horizon+1]]
+    net=path[-1]-reference
+    travel=sum(abs(path[i]-path[i-1]) for i in range(1,len(path)))
+    efficiency=abs(net)/travel if travel else 0.0
+    if net>=threshold*atr and efficiency>=efficiency_floor: return "bullish"
+    if net<=-threshold*atr and efficiency>=efficiency_floor: return "bearish"
     return "neutral"
 
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
@@ -706,7 +741,8 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
                     label_atr_threshold: float = 0.50,
                     compute_architectures: bool = True,
                     label_mode: str = "close_return",
-                    compute_multiclass: bool = True) -> dict[str, Any]:
+                    compute_multiclass: bool = True,
+                    label_efficiency_floor: float = 0.30) -> dict[str, Any]:
     rows = []
     cursor15 = cursor30 = 0
     warmup = 220
@@ -748,7 +784,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         forward_atr = (future_close - float(current["close"])) / float(atr)
         if label_mode == "first_passage":
             actual = _first_passage_direction(hourly, i, horizon_bars,
-                float(current["close"]), float(atr), label_atr_threshold)
+                float(current["close"]), float(atr), label_atr_threshold, label_efficiency_floor)
         elif label_mode == "close_return":
             actual = ("bullish" if forward_atr >= label_atr_threshold else
                       "bearish" if forward_atr <= -label_atr_threshold else "neutral")
@@ -929,13 +965,22 @@ def main() -> None:
                 label_atr_threshold=args.label_atr_threshold, label_mode="first_passage",
                 compute_multiclass=True)
             results[-1]["first_passage_comparison"] = {
-                "label_definition": "first future 1H close to cross +/- ATR barrier within horizon; neutral if neither barrier is crossed",
+                "label_definition": "first-passage directional efficiency: forward close return crosses +/- ATR threshold and path efficiency meets minimum; otherwise neutral",
                 "samples": first_passage["samples"],
                 "baseline": first_passage["baseline"],
                 "candidate": first_passage["candidate"],
                 "selective_walk_forward": first_passage["selective_walk_forward"],
                 "machine_learning_walk_forward": first_passage["machine_learning_walk_forward"],
                 "three_direction_architectures": first_passage["three_direction_architectures"],
+            }
+            directional_efficiency = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
+                args.horizon_bars, baseline_cache=baseline_cache, compute_selective=False,
+                compute_architectures=False, compute_multiclass=True,
+                label_atr_threshold=args.label_atr_threshold, label_mode="first_passage",
+                label_efficiency_floor=0.30)
+            results[-1]["directional_efficiency_label_comparison"] = {
+                "label_definition": "bullish/bearish only when 12h net move crosses ATR barrier and path efficiency >= 0.30; all other paths neutral",
+                "three_direction_architectures": directional_efficiency["three_direction_architectures"],
             }
             threshold_sweep = []
             for threshold in (0.25, 0.50, 1.00, 1.25, 1.50):
