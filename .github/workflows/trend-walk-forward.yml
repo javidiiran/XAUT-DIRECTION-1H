@@ -1,6 +1,14 @@
 name: DIRECTION - Trend Walk Forward Research
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/trend-walk-forward.yml'
+      - 'scripts/backtest_trend.py'
+      - 'nexus/btc_regime.py'
+      - 'nexus/multitimeframe.py'
+      - 'nexus/market_data.py'
   workflow_dispatch:
     inputs:
       symbols:
