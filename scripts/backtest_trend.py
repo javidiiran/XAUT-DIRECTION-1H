@@ -239,7 +239,8 @@ def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
                     candles_15m: list[dict[str, Any]], sample_step: int = 1,
                     horizon_bars: int = 6, ablation: set[str] | None = None,
-                    baseline_cache: dict[int, dict[str, Any]] | None = None) -> dict[str, Any]:
+                    baseline_cache: dict[int, dict[str, Any]] | None = None,
+                    compute_selective: bool = True) -> dict[str, Any]:
     rows = []
     cursor15 = cursor30 = 0
     warmup = 220
@@ -327,7 +328,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         "candidate_early_lead_time": {"matched_events": len(leads),
             "mean_hours_before_baseline": round(mean(leads), 2) if leads else None, "lead_hours": leads},
         "candidate_early_false_start_count": false_starts, "walk_forward_folds": folds,
-        "selective_walk_forward": _nested_selective_walk_forward(rows),
+        "selective_walk_forward": _nested_selective_walk_forward(rows) if compute_selective else None,
     }
 
 
@@ -398,23 +399,27 @@ def main() -> None:
                 if horizon == args.horizon_bars:
                     continue
                 horizon_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
-                                                  horizon, baseline_cache=baseline_cache)
+                                                  horizon, baseline_cache=baseline_cache,
+                                                  compute_selective=False)
                 horizon_checks.append({
                     "horizon_hours": horizon,
                     "samples": horizon_result["samples"],
                     "accuracy": horizon_result["candidate"]["accuracy"],
                     "directional_precision": horizon_result["candidate"]["directional_precision"],
                     "directional_coverage": horizon_result["candidate"]["directional_coverage"],
-                    "selective_walk_forward": horizon_result["selective_walk_forward"],
+                    "selective_walk_forward": None,
                 })
             results[-1]["horizon_robustness"] = horizon_checks
             for variant, disabled in variants.items():
                 if variant == "full":
                     continue
                 evaluated = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step, args.horizon_bars,
-                                            disabled, baseline_cache=baseline_cache)
+                                            disabled, baseline_cache=baseline_cache,
+                                            compute_selective=False)
                 evaluated["variant"] = variant
                 ablation_results.append(evaluated)
+            print(f"completed {symbol}: {len(variants)-1} ablations, {results[-1]['samples']} samples",
+                  flush=True)
         except Exception as exc:
             failures.append({"symbol": symbol, "error": f"{type(exc).__name__}: {exc}"})
     if not results:
