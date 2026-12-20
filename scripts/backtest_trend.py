@@ -683,7 +683,7 @@ def _nested_multiclass_walk_forward(rows: list[dict[str, Any]], kind: str) -> di
         and all(per_class[d]["predicted"]>=20 for d in ("bullish","bearish","neutral")))
     return {"architecture":kind,"out_of_sample":{"test_samples":tested_samples,
         "signals":len(chosen),"coverage":round(coverage,4),"accuracy":metric["accuracy"],
-        "by_class":per_class,"confusion_matrix":metric["confusion_matrix"],
+        "macro_recall":metric["macro_recall"],"by_class":per_class,"confusion_matrix":metric["confusion_matrix"],
         "target_reached":bool(target)},"folds":reports}
 
 
