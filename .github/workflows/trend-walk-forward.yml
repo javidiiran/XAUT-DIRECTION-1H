@@ -18,7 +18,7 @@ on:
       days:
         description: "Historical lookback days (minimum 20)"
         required: false
-        default: "45"
+        default: "90"
       sample_step:
         description: "Evaluate every Nth hourly candle"
         required: false
@@ -32,7 +32,7 @@ permissions:
 jobs:
   walk-forward:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
