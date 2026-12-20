@@ -1,6 +1,7 @@
 import unittest
 
-from scripts.backtest_trend import FEATURE_KEYS, _fit_logistic, _logistic_probability, _binary_metrics
+from scripts.backtest_trend import (FEATURE_KEYS, _fit_logistic, _logistic_probability,
+    _binary_metrics, _rule_probability)
 
 
 class BTCLogisticResearchTests(unittest.TestCase):
@@ -31,6 +32,17 @@ class BTCLogisticResearchTests(unittest.TestCase):
         self.assertEqual(metric["by_direction"]["bullish"]["signals"], 2)
         self.assertEqual(metric["by_direction"]["bearish"]["signals"], 1)
         self.assertAlmostEqual(metric["precision"], 2 / 3, places=4)
+
+
+    def test_published_rule_architectures_return_bounded_probabilities(self):
+        row = {"features": [0.1, 0.6, 25.0, 8.0, 0.5, 5.0, 0.2, 1.0, 1.0,
+                            1.0, 0.2, 0.4, 0.1, 0.3, 0.2, 0.4, 0.1, 0.2,
+                            1.2, 1.4, 0.3, 0.6, 1.0, 1.5, 1.2, 0.5, 0.8]}
+        for architecture in ("variable_ma", "range_breakout",
+                             "volume_volatility_momentum", "momentum_reversal_switch"):
+            probability = _rule_probability(row, architecture, 0.5)
+            self.assertGreaterEqual(probability, 0.0)
+            self.assertLessEqual(probability, 1.0)
 
     def test_feature_vector_schema_is_fixed(self):
         self.assertEqual(len(FEATURE_KEYS), 27)
