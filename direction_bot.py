@@ -1,5 +1,6 @@
 """DIRECTION: independent Kraken Futures trend/stage monitor and Telegram UI."""
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import base64
 import json
