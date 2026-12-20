@@ -22,7 +22,7 @@ on:
       days:
         description: "Historical lookback days (minimum 20)"
         required: false
-        default: "90"
+        default: "365"
       sample_step:
         description: "Evaluate every Nth hourly candle"
         required: false
@@ -48,7 +48,7 @@ jobs:
         run: >-
           python scripts/backtest_trend.py
           --symbols "${{ inputs.symbols || 'PF_XBTUSD' }}"
-          --days "${{ inputs.days || '90' }}"
+          --days "${{ inputs.days || '365' }}"
           --sample-step "${{ inputs.sample_step || '1' }}"
           --output artifacts/trend_walk_forward.json
       - name: Upload research report
