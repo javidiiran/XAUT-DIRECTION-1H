@@ -613,6 +613,11 @@ def _multiclass_metrics(rows: list[dict[str, Any]], threshold: float = 0.0) -> d
 
 def _fit_multiclass_tree(train: list[dict[str, Any]], kind: str):
     from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.svm import SVC
+    from sklearn.neural_network import MLPClassifier
     labeled=[r for r in train if r["actual"] in ("bullish","bearish","neutral")]
     if len(labeled)<180 or len({r["actual"] for r in labeled})<3:
         return None
@@ -621,6 +626,7 @@ def _fit_multiclass_tree(train: list[dict[str, Any]], kind: str):
     if kind=="random_forest":
         model=RandomForestClassifier(n_estimators=100,max_depth=6,min_samples_leaf=14,
             max_features="sqrt",class_weight="balanced_subsample",random_state=47,n_jobs=1)
+        model.fit(x,y)
     elif kind=="gradient_boosting":
         model=HistGradientBoostingClassifier(max_iter=100,max_leaf_nodes=7,
             learning_rate=0.04,l2_regularization=2.0,min_samples_leaf=20,random_state=47)
