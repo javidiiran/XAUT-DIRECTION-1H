@@ -4,7 +4,6 @@
     "PF_XBTUSD",
     "PF_UNIUSD"
   ],
-  "timeframe": "1h",
   "recent_symbols": [
     "PF_UNIUSD",
     "PF_XBTUSD",
@@ -15,8 +14,12 @@
     "PF_XBTUSD": {},
     "PF_UNIUSD": {}
   },
-  "telegram_offset": 618574119,
-  "pending": {
-    "action": "waiting_asset"
-  }
+  "telegram_offset": 618574120,
+  "pending": null,
+  "selected_timeframes": {
+    "PF_XAUTUSD": "1h",
+    "PF_XBTUSD": "1h",
+    "PF_UNIUSD": "1h"
+  },
+  "asset_enabled": {}
 }
