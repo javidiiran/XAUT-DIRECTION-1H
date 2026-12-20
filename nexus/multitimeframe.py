@@ -123,7 +123,7 @@ def fuse_lower_timeframes(
     usable = [(tf, item) for tf, item in scores.items() if item["available"]]
     if not usable:
         result["multi_timeframe"] = {"status": "unavailable", "timeframes": scores}
-        return result
+        return normalize_seven_state(result)
 
     weight_sum = sum(weights[tf] for tf, _ in usable)
     lower_score = sum(weights[tf] * item["score"] for tf, item in usable) / weight_sum
