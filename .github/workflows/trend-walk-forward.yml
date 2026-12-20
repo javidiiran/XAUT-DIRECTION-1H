@@ -48,7 +48,7 @@ jobs:
         run: >-
           python scripts/backtest_trend.py
           --symbols "${{ inputs.symbols || 'PF_XBTUSD,PF_ETHUSD,PF_SOLUSD,PF_XAUTUSD' }}"
-          --days "${{ inputs.days || '45' }}"
+          --days "${{ inputs.days || '90' }}"
           --sample-step "${{ inputs.sample_step || '1' }}"
           --output artifacts/trend_walk_forward.json
       - name: Upload research report
