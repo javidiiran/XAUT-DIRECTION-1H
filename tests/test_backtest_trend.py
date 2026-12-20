@@ -1,5 +1,5 @@
 import unittest
-from scripts.backtest_trend import _confusion_metrics, _stage_metrics, closed_rows
+from scripts.backtest_trend import (_confusion_metrics, _stage_metrics, _selective_metrics, _nested_selective_walk_forward, closed_rows)
 
 
 class BacktestTrendTests(unittest.TestCase):
@@ -20,6 +20,32 @@ class BacktestTrendTests(unittest.TestCase):
         self.assertEqual(result["samples"], 3)
         self.assertAlmostEqual(result["directional_precision"], .5)
         self.assertAlmostEqual(result["directional_coverage"], 2 / 3, places=3)
+
+    def test_selective_metrics_applies_confidence_and_score_abstention(self):
+        rows = [
+            {"candidate": "bullish", "actual": "bullish", "candidate_confidence": 90, "candidate_score": 65},
+            {"candidate": "bearish", "actual": "bullish", "candidate_confidence": 55, "candidate_score": -25},
+            {"candidate": "neutral", "actual": "neutral", "candidate_confidence": 99, "candidate_score": 80},
+        ]
+        result = _selective_metrics(rows, 80, 50)
+        self.assertEqual(result["signals"], 1)
+        self.assertEqual(result["precision"], 1.0)
+        self.assertAlmostEqual(result["coverage"], 1 / 3, places=3)
+
+    def test_nested_selective_validation_uses_later_folds_as_unseen_tests(self):
+        rows = []
+        for fold_index in range(4):
+            fold = f"2026-W{fold_index:02d}"
+            for i in range(30):
+                rows.append({
+                    "fold": fold, "candidate": "bullish" if i % 2 == 0 else "bearish",
+                    "actual": "bullish" if i % 2 == 0 else "bearish",
+                    "candidate_confidence": 90, "candidate_score": 70,
+                })
+        result = _nested_selective_walk_forward(rows)
+        self.assertEqual(result["out_of_sample"]["signals"], 60)
+        self.assertEqual(result["out_of_sample"]["precision"], 1.0)
+        self.assertTrue(all(item["status"] == "tested" for item in result["folds"]))
 
     def test_stage_metrics_uses_forward_outcome_proxies(self):
         rows = [{"pred_stage": "early", "pred": "bullish", "forward_atr": .8},
