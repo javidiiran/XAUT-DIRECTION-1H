@@ -720,11 +720,21 @@ def _nested_multiclass_walk_forward(rows: list[dict[str, Any]], kind: str) -> di
 
 
 def _first_passage_direction(hourly: list[dict[str, Any]], index: int, horizon: int,
-                             reference: float, atr: float, threshold: float,
-                             efficiency_floor: float = 0.30) -> str:
-    """Close-confirmed first touch of symmetric ATR barriers; otherwise neutral."""
+                             reference: float, atr: float, threshold: float) -> str:
+    """Return the first direction whose closed 1H close crosses an ATR barrier."""
     upper=reference+threshold*atr
     lower=reference-threshold*atr
+    for future in hourly[index+1:index+horizon+1]:
+        close=float(future["close"])
+        if close>=upper: return "bullish"
+        if close<=lower: return "bearish"
+    return "neutral"
+
+
+def _directional_efficiency_label(hourly: list[dict[str, Any]], index: int, horizon: int,
+                                  reference: float, atr: float, threshold: float,
+                                  efficiency_floor: float) -> str:
+    """Require both a material net move and directional path efficiency."""
     path=[float(hourly[index]["close"])] + [float(x["close"]) for x in hourly[index+1:index+horizon+1]]
     net=path[-1]-reference
     travel=sum(abs(path[i]-path[i-1]) for i in range(1,len(path)))
@@ -732,6 +742,7 @@ def _first_passage_direction(hourly: list[dict[str, Any]], index: int, horizon: 
     if net>=threshold*atr and efficiency>=efficiency_floor: return "bullish"
     if net<=-threshold*atr and efficiency>=efficiency_floor: return "bearish"
     return "neutral"
+
 
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
                     candles_15m: list[dict[str, Any]], sample_step: int = 1,
@@ -784,6 +795,9 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         forward_atr = (future_close - float(current["close"])) / float(atr)
         if label_mode == "first_passage":
             actual = _first_passage_direction(hourly, i, horizon_bars,
+                float(current["close"]), float(atr), label_atr_threshold)
+        elif label_mode == "directional_efficiency":
+            actual = _directional_efficiency_label(hourly, i, horizon_bars,
                 float(current["close"]), float(atr), label_atr_threshold, label_efficiency_floor)
         elif label_mode == "close_return":
             actual = ("bullish" if forward_atr >= label_atr_threshold else
@@ -965,7 +979,7 @@ def main() -> None:
                 label_atr_threshold=args.label_atr_threshold, label_mode="first_passage",
                 compute_multiclass=True)
             results[-1]["first_passage_comparison"] = {
-                "label_definition": "first-passage directional efficiency: forward close return crosses +/- ATR threshold and path efficiency meets minimum; otherwise neutral",
+                "label_definition": "first future closed 1H candle crossing +/- ATR barrier within horizon; neutral if neither side is crossed",
                 "samples": first_passage["samples"],
                 "baseline": first_passage["baseline"],
                 "candidate": first_passage["candidate"],
@@ -976,7 +990,7 @@ def main() -> None:
             directional_efficiency = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                 args.horizon_bars, baseline_cache=baseline_cache, compute_selective=False,
                 compute_architectures=False, compute_multiclass=True,
-                label_atr_threshold=args.label_atr_threshold, label_mode="first_passage",
+                label_atr_threshold=args.label_atr_threshold, label_mode="directional_efficiency",
                 label_efficiency_floor=0.30)
             results[-1]["directional_efficiency_label_comparison"] = {
                 "label_definition": "bullish/bearish only when 12h net move crosses ATR barrier and path efficiency >= 0.30; all other paths neutral",
