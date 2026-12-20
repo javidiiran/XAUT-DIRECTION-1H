@@ -43,6 +43,7 @@ class BacktestTrendTests(unittest.TestCase):
         result = _selective_metrics(rows, 80, 50)
         self.assertEqual(result["signals"], 1)
         self.assertEqual(result["precision"], 1.0)
+        self.assertEqual(result["by_direction"]["bullish"]["signals"], 1)
         self.assertAlmostEqual(result["coverage"], 1 / 3, places=3)
 
     def test_nested_selective_validation_uses_later_folds_as_unseen_tests(self):
@@ -71,8 +72,9 @@ class BacktestTrendTests(unittest.TestCase):
                 stamp = fold_index * 10000 + i * 10
                 rows.append({
                     "fold": fold, "timestamp": stamp, "label_end_timestamp": stamp + 1,
-                    "candidate": "bullish", "actual": "bullish",
-                    "candidate_confidence": 90, "candidate_score": 70,
+                    "candidate": "bullish" if i % 2 == 0 else "bearish",
+                    "actual": "bullish" if i % 2 == 0 else "bearish",
+                    "candidate_confidence": 90, "candidate_score": 70 if i % 2 == 0 else -70,
                 })
         result = _nested_selective_walk_forward(rows)
         self.assertEqual(result["out_of_sample"]["signals"], 100)
