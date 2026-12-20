@@ -200,13 +200,19 @@ def _tf_evidence(candles: list[dict[str, Any]], disabled_features: set[str] | No
         "price_impulse": (0.30, impulse),
         "trend_alignment": (0.20, ema_spread),
         "momentum": (0.15, 0.55 * rsi_momentum + 0.45 * macd),
-        "signed_volume_pressure": (0.20, 0.0 if "volume" in disabled else flow),
+        "signed_volume_pressure": (0.20, flow),
         "structure_and_smc": (0.15, max(-1.0, min(1.0, 0.7 * structure_component + 0.3 * smc_component))),
     }
-    if "volume" in disabled:
-        active_groups.pop("signed_volume_pressure")
+    for feature in ("price_impulse", "trend_alignment", "momentum", "volume"):
+        if feature in disabled:
+            active_groups.pop({
+                "price_impulse": "price_impulse",
+                "trend_alignment": "trend_alignment",
+                "momentum": "momentum",
+                "volume": "signed_volume_pressure",
+            }[feature], None)
     if "structure" in disabled and "smc" in disabled:
-        active_groups.pop("structure_and_smc")
+        active_groups.pop("structure_and_smc", None)
     weight_total = sum(weight for weight, _ in active_groups.values())
     groups = {name: round(weight / weight_total * value, 4)
               for name, (weight, value) in active_groups.items()} if weight_total else {}
