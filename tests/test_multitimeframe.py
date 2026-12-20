@@ -88,6 +88,24 @@ class MultiTimeframeTests(unittest.TestCase):
         self.assertEqual(result["direction"], "neutral")
         self.assertEqual(result["multi_timeframe"]["status"], "unavailable")
 
+    def test_recent_fvg_box_is_detected_without_requiring_last_three_only(self):
+        from nexus.multitimeframe import _smc_boxes
+
+        rows = []
+        for i in range(12):
+            rows.append({
+                "open": 100.0, "high": 101.0, "low": 99.0,
+                "close": 100.0, "volume": 1000.0,
+            })
+        # A bullish three-candle imbalance formed several bars before the end.
+        rows[6] = {"open": 100.2, "high": 101.0, "low": 100.0, "close": 100.5, "volume": 1000.0}
+        rows[7] = {"open": 100.5, "high": 101.2, "low": 100.4, "close": 101.0, "volume": 1000.0}
+        rows[8] = {"open": 102.2, "high": 103.0, "low": 102.0, "close": 102.8, "volume": 1800.0}
+        rows[-1] = {"open": 102.4, "high": 103.2, "low": 102.1, "close": 102.9, "volume": 1200.0}
+        result = _smc_boxes(rows, 1.0)
+        self.assertTrue(result["bullish_fvg"])
+        self.assertIsNotNone(result["bullish_fvg_box"])
+
     def test_normalizer_exposes_only_the_seven_agreed_states(self):
         cases = (
             ("bullish", "early", "شروع روند صعودی"),
