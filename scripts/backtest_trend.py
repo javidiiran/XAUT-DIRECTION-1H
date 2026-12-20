@@ -278,13 +278,28 @@ def main() -> None:
             # identical historical timestamps and labels.
             baseline_cache = {}
             atr_series = _atr_series(hourly, 14)
-            for i in range(220, len(hourly) - args.horizon_bars, args.sample_step):
+            for i in range(220, len(hourly) - min(3, args.horizon_bars), args.sample_step):
                 raw = _classify_timeframe(hourly[:i + 1])
                 if raw.get("status") == "ok":
                     atr_value = atr_series[i] if i < len(atr_series) else None
                     baseline_cache[i] = {"raw": raw, "normalized": normalize_seven_state(raw), "atr": atr_value}
             results.append(evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                                            args.horizon_bars, baseline_cache=baseline_cache))
+            horizon_checks = []
+            for horizon in (3, 12):
+                if horizon == args.horizon_bars:
+                    continue
+                horizon_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
+                                                  horizon, baseline_cache=baseline_cache)
+                horizon_checks.append({
+                    "horizon_hours": horizon,
+                    "samples": horizon_result["samples"],
+                    "accuracy": horizon_result["candidate"]["accuracy"],
+                    "directional_precision": horizon_result["candidate"]["directional_precision"],
+                    "directional_coverage": horizon_result["candidate"]["directional_coverage"],
+                    "selective_walk_forward": horizon_result["selective_walk_forward"],
+                })
+            results[-1]["horizon_robustness"] = horizon_checks
             for variant, disabled in variants.items():
                 if variant == "full":
                     continue
