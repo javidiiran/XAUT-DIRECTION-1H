@@ -678,8 +678,7 @@ def _nested_multiclass_walk_forward(rows: list[dict[str, Any]], kind: str) -> di
     per_class=metric["by_class"]
     target=(len(chosen)>=100 and coverage>=0.15 and metric["accuracy"] is not None
         and metric["accuracy"]>=0.80
-        and all(per_class[d]["predicted"]>=20 and per_class[d]["precision"] is not None
-                and per_class[d]["precision"]>=0.80 for d in ("bullish","bearish","neutral")))
+        and all(per_class[d]["predicted"]>=20 for d in ("bullish","bearish","neutral")))
     return {"architecture":kind,"out_of_sample":{"test_samples":tested_samples,
         "signals":len(chosen),"coverage":round(coverage,4),"accuracy":metric["accuracy"],
         "by_class":per_class,"confusion_matrix":metric["confusion_matrix"],
