@@ -56,6 +56,9 @@ def _rank_liquid_symbols(tickers: list[dict[str, Any]], limit: int) -> list[dict
 
 
 def _resolve_universe(client: KrakenPublicClient, requested: str) -> tuple[list[str], dict[str, Any]]:
+    # Research is intentionally restricted to BTC perpetual, 1H lifecycle.
+    if requested.upper() not in ("PF_XBTUSD", "BTC", "XBTUSD"):
+        raise ValueError("This research run is BTC-only: use PF_XBTUSD.")
     if not requested.upper().startswith("AUTO_TOP_"):
         symbols = [item.strip().upper() for item in requested.split(",") if item.strip()]
         return symbols, {"mode": "explicit", "symbols": symbols}
@@ -334,7 +337,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--symbols", default="AUTO_TOP_8")
+    parser.add_argument("--symbols", default="PF_XBTUSD")
     parser.add_argument("--days", type=int, default=90)
     parser.add_argument("--sample-step", type=int, default=1)
     parser.add_argument("--horizon-bars", type=int, default=6)
@@ -430,6 +433,9 @@ def main() -> None:
         "label_definition": {"bullish": "6h forward close return >= +0.50 ATR",
             "bearish": "6h forward close return <= -0.50 ATR",
             "neutral": "absolute 6h forward close return < 0.50 ATR"},
+        "research_scope": {"asset": "Bitcoin", "symbol": "PF_XBTUSD", "primary_timeframe": "1h",
+            "auxiliary_evidence_timeframes": ["30m", "15m"], "excluded_timeframes": ["5m"],
+            "other_assets_tested": False},
         "symbols_requested": symbols, "symbols_evaluated": len(results),
         "universe_selection": universe_selection,
         "failures": failures, "results": results, "ablation_results": ablation_results,
