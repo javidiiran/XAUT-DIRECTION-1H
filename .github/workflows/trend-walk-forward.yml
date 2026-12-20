@@ -1,0 +1,48 @@
+name: DIRECTION - Trend Walk Forward Research
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbols:
+        description: "Comma-separated Kraken Futures perpetual symbols"
+        required: false
+        default: "PF_XBTUSD,PF_ETHUSD,PF_SOLUSD,PF_XAUTUSD"
+      days:
+        description: "Historical lookback days (minimum 20)"
+        required: false
+        default: "45"
+      sample_step:
+        description: "Evaluate every Nth hourly candle"
+        required: false
+        default: "1"
+  schedule:
+    - cron: "30 2 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  walk-forward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run historical walk-forward evaluation
+        run: >-
+          python scripts/backtest_trend.py
+          --symbols "${{ inputs.symbols || 'PF_XBTUSD,PF_ETHUSD,PF_SOLUSD,PF_XAUTUSD' }}"
+          --days "${{ inputs.days || '45' }}"
+          --sample-step "${{ inputs.sample_step || '1' }}"
+          --output artifacts/trend_walk_forward.json
+      - name: Upload research report
+        uses: actions/upload-artifact@v4
+        with:
+          name: direction-trend-walk-forward
+          path: artifacts/trend_walk_forward.json
+          if-no-files-found: error
+          retention-days: 30
