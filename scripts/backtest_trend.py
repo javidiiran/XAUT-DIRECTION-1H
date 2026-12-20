@@ -890,7 +890,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         "machine_learning_walk_forward": _nested_logistic_walk_forward(rows) if compute_selective else None,
         "tree_architectures": {kind: _nested_tree_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective and compute_architectures else None,
         "rule_architectures": {kind: _nested_rule_walk_forward(rows, kind) for kind in ("variable_ma", "range_breakout", "volume_volatility_momentum", "momentum_reversal_switch")} if compute_selective and compute_architectures else None,
-        "three_direction_architectures": {kind: _nested_multiclass_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_multiclass else None,
+        "three_direction_architectures": {kind: _nested_multiclass_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting", "multinomial_logistic", "svm_rbf", "mlp")} if compute_multiclass else None,
     }
 
 
