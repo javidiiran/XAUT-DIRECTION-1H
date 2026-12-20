@@ -395,6 +395,97 @@ def _nested_logistic_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "precision":precision,"coverage":round(coverage,4),"by_direction":by_direction,
         "target_reached":bool(target)}, "fixed_threshold_sweep":fixed_sweep, "folds":reports}
 
+
+def _fit_sklearn_model(train: list[dict[str, Any]], kind: str):
+    """Fit a fold-local tree architecture; sklearn is a research-only dependency."""
+    try:
+        from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
+    except ImportError as exc:
+        raise RuntimeError("scikit-learn is required for tree architecture research") from exc
+    labeled=[r for r in train if r["actual"] in ("bullish","bearish")]
+    if len(labeled)<100 or len({r["actual"] for r in labeled})<2:
+        return None
+    x=[[float(v) for v in r["features"]] for r in labeled]
+    y=[1 if r["actual"]=="bullish" else 0 for r in labeled]
+    if kind=="random_forest":
+        model=RandomForestClassifier(n_estimators=180,max_depth=5,min_samples_leaf=12,
+            max_features="sqrt",class_weight="balanced_subsample",random_state=41,n_jobs=1)
+    elif kind=="gradient_boosting":
+        model=HistGradientBoostingClassifier(max_iter=120,max_leaf_nodes=7,
+            learning_rate=0.045,l2_regularization=1.5,min_samples_leaf=18,
+            random_state=41)
+    else:
+        raise ValueError(f"unknown research model: {kind}")
+    model.fit(x,y)
+    return model
+
+
+def _model_probability(model, row: dict[str, Any]) -> float:
+    return float(model.predict_proba([[float(v) for v in row["features"]]])[0][1])
+
+
+def _nested_tree_walk_forward(rows: list[dict[str, Any]], kind: str) -> dict[str, Any]:
+    folds=sorted({r["fold"] for r in rows})
+    reports=[]; all_test=[]
+    for index in range(3,len(folds)):
+        fold=folds[index]
+        test=[r.copy() for r in rows if r["fold"]==fold]
+        if not test: continue
+        test_start=min(r["timestamp"] for r in test)
+        history=[r for r in rows if r["fold"] in folds[:index]
+                 and r.get("label_end_timestamp",r["timestamp"])<test_start]
+        if len(history)<220: 
+            reports.append({"test_fold":fold,"status":"insufficient_history"}); continue
+        split=max(120,int(len(history)*0.8))
+        validation_start=history[split]["timestamp"] if split<len(history) else test_start
+        fit_rows=[r for r in history[:split]
+                  if r.get("label_end_timestamp",r["timestamp"])<validation_start]
+        validation=history[split:]
+        model=_fit_sklearn_model(fit_rows,kind)
+        if model is None or len(validation)<20:
+            reports.append({"test_fold":fold,"status":"insufficient_validation"}); continue
+        val=[dict(r,ml_probability=_model_probability(model,r)) for r in validation]
+        candidates=[]
+        for threshold in (0.55,0.60,0.65,0.70,0.75,0.80,0.85,0.90):
+            m=_binary_metrics(val,threshold)
+            if (m["signals"]>=max(12,int(len(validation)*0.15)) and m["coverage"]>=0.15
+                and all(m["by_direction"][d]["signals"]>=4 for d in ("bullish","bearish"))):
+                candidates.append((m["precision"],m["coverage"],threshold,m))
+        if not candidates:
+            reports.append({"test_fold":fold,"status":"no_valid_threshold"}); continue
+        _,_,threshold,val_metric=max(candidates,key=lambda x:(x[0],x[1]))
+        final=_fit_sklearn_model(history,kind)
+        if final is None: continue
+        for row in test: row["ml_probability"]=_model_probability(final,row)
+        all_test.extend(test)
+        reports.append({"test_fold":fold,"status":"tested","threshold":threshold,
+            "validation":val_metric,"out_of_sample":_binary_metrics(test,threshold),
+            "test_samples":len(test)})
+    aggregate={}
+    for threshold in (0.55,0.60,0.65,0.70,0.75,0.80,0.85,0.90,0.95):
+        aggregate[str(threshold)]=_binary_metrics(all_test,threshold)
+    eligible=[r for r in reports if r.get("status")=="tested"]
+    # Aggregate per-fold selected thresholds by retaining each fold's own threshold.
+    selected=[]
+    for report in eligible:
+        fold_rows=[r for r in all_test if r["fold"]==report["test_fold"]]
+        selected.extend((r["ml_probability"],r["actual"],report["threshold"]) for r in fold_rows)
+    chosen=[(p,a) for p,a,t in selected if max(p,1-p)>=t]
+    correct=sum((p>=0.5 and a=="bullish") or (p<0.5 and a=="bearish") for p,a in chosen)
+    by={}
+    for direction in ("bullish","bearish"):
+        items=[(p,a) for p,a in chosen if (p>=0.5 and direction=="bullish") or (p<0.5 and direction=="bearish")]
+        hits=sum((p>=0.5 and a=="bullish") or (p<0.5 and a=="bearish") for p,a in items)
+        by[direction]={"signals":len(items),"correct":hits,"precision":round(hits/len(items),4) if items else None}
+    signals=len(chosen); samples=sum(r.get("test_samples",0) for r in eligible)
+    precision=round(correct/signals,4) if signals else None
+    coverage=signals/samples if samples else 0.0
+    target=(signals>=100 and coverage>=0.15 and precision is not None and precision>=0.80
+        and all(by[d]["signals"]>=30 and by[d]["precision"] is not None and by[d]["precision"]>=0.80 for d in by))
+    return {"architecture":kind,"out_of_sample":{"test_samples":samples,"signals":signals,
+        "precision":precision,"coverage":round(coverage,4),"by_direction":by,"target_reached":bool(target)},
+        "fixed_threshold_sweep":aggregate,"folds":reports}
+
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
                     candles_15m: list[dict[str, Any]], sample_step: int = 1,
                     horizon_bars: int = 6, ablation: set[str] | None = None,
@@ -520,6 +611,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         "candidate_early_false_start_count": false_starts, "walk_forward_folds": folds,
         "selective_walk_forward": _nested_selective_walk_forward(rows) if compute_selective else None,
         "machine_learning_walk_forward": _nested_logistic_walk_forward(rows) if compute_selective else None,
+        "tree_architectures": {kind: _nested_tree_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective else None,
     }
 
 
@@ -641,6 +733,7 @@ def main() -> None:
         "inactive_features": {"ob": "Order-block proxy is currently calculated but does not affect the fused score or trigger; no-OB ablation is therefore intentionally not presented as a meaningful model comparison."},
         "variant_design": "Full model plus isolated timeframe, indicator-family, structure, SMC and single-group variants. Each variant is evaluated on the same closed-candle timestamps and forward labels. Confidence/score thresholds are selected only on prior folds and tested on the next unseen fold.",
         "machine_learning_design": "Regularized logistic regression on 27 BTC-only hourly and auxiliary 15m/30m features. Each weekly test fold is unseen; feature scaling and model fitting use prior rows only; confidence threshold is selected on a purged later validation slice before the test fold. Neutral labels are excluded from binary directional training.",
+        "tree_architecture_design": "BTC-only Random Forest and Histogram Gradient Boosting, fit independently inside each expanding weekly fold. Model and threshold selection use purged earlier training/validation data only; the next fold remains unseen.",
         "limitations": [
             "Research evaluation only; fees, funding, spread and slippage are not modeled.",
             "The 6h return label is a proxy, not a universal trend ground truth.",
