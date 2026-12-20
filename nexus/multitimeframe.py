@@ -158,30 +158,44 @@ def _smc_boxes(candles: list[dict[str, Any]], atr: float | None) -> dict[str, An
         "displacement_direction": displacement_direction,
     }
 
-def _tf_evidence(candles: list[dict[str, Any]], disabled_features: set[str] | None = None) -> dict[str, Any]:
+def _tf_evidence(candles: list[dict[str, Any]], disabled_features: set[str] | None = None,
+                 precomputed: dict[str, Any] | None = None) -> dict[str, Any]:
     if len(candles) < 35:
         return {"available": False, "score": 0.0, "direction": "unknown", "bars": len(candles)}
     disabled = disabled_features or set()
-    closes = [float(row["close"]) for row in candles]
-    atr = _atr(candles)
-    e9, e21 = _ema(closes, 9), _ema(closes, 21)
-    rsi = _rsi(closes)
-    if atr is None or not e9 or not e21 or rsi is None:
-        return {"available": False, "score": 0.0, "direction": "unknown", "bars": len(candles)}
-    impulse = _signed(closes[-1] - closes[-4], 2.0 * atr)
-    ema_spread = _signed(float(e9[-1]) - float(e21[-1]), 0.8 * atr)
-    rsi_momentum = _signed(rsi - 50.0, 20.0)
-    macd_fast, macd_slow = _ema(closes, 12), _ema(closes, 26)
-    macd = 0.0
-    if macd_fast and macd_slow and macd_fast[-4] is not None and macd_slow[-4] is not None:
-        now = float(macd_fast[-1]) - float(macd_slow[-1])
-        prior = float(macd_fast[-4]) - float(macd_slow[-4])
-        macd = _signed(0.65 * now + 0.35 * (now-prior), 0.9 * atr)
-    pressure = _volume_pressure(candles)
-    flow = _signed(float(pressure["pressure"] or 0.0), 0.35)
-    relative_volume = float(pressure["relative_volume"] or 0.0)
-    structure = _structure(candles)
-    smc = _smc_boxes(candles, atr)
+    if precomputed is None:
+        closes = [float(row["close"]) for row in candles]
+        atr = _atr(candles)
+        e9, e21 = _ema(closes, 9), _ema(closes, 21)
+        rsi = _rsi(closes)
+        if atr is None or not e9 or not e21 or rsi is None:
+            return {"available": False, "score": 0.0, "direction": "unknown", "bars": len(candles)}
+        impulse = _signed(closes[-1] - closes[-4], 2.0 * atr)
+        ema_spread = _signed(float(e9[-1]) - float(e21[-1]), 0.8 * atr)
+        rsi_momentum = _signed(rsi - 50.0, 20.0)
+        macd_fast, macd_slow = _ema(closes, 12), _ema(closes, 26)
+        macd = 0.0
+        if macd_fast and macd_slow and macd_fast[-4] is not None and macd_slow[-4] is not None:
+            now = float(macd_fast[-1]) - float(macd_slow[-1])
+            prior = float(macd_fast[-4]) - float(macd_slow[-4])
+            macd = _signed(0.65 * now + 0.35 * (now-prior), 0.9 * atr)
+        pressure = _volume_pressure(candles)
+        flow = _signed(float(pressure["pressure"] or 0.0), 0.35)
+        relative_volume = float(pressure["relative_volume"] or 0.0)
+        structure = _structure(candles)
+        smc = _smc_boxes(candles, atr)
+    else:
+        atr = precomputed["atr"]
+        rsi = precomputed["rsi"]
+        impulse = precomputed["impulse"]
+        ema_spread = precomputed["ema_spread"]
+        rsi_momentum = precomputed["rsi_momentum"]
+        macd = precomputed["macd"]
+        pressure = dict(precomputed["pressure"])
+        flow = precomputed["flow"]
+        relative_volume = precomputed["relative_volume"]
+        structure = dict(precomputed["structure"])
+        smc = dict(precomputed["smc"])
     if "fvg" in disabled:
         smc["bullish_fvg"] = smc["bearish_fvg"] = False
     if "ob" in disabled:
@@ -224,6 +238,12 @@ def _tf_evidence(candles: list[dict[str, Any]], disabled_features: set[str] | No
         "volume_pressure": round(float(pressure["pressure"] or 0.0), 4),
         "structure_direction": structure["direction"], "bos": structure["bos"],
         "smc": smc, "evidence_groups": {k: round(v, 4) for k, v in groups.items()},
+        "_raw_features": {
+            "atr": atr, "rsi": rsi, "impulse": impulse, "ema_spread": ema_spread,
+            "rsi_momentum": rsi_momentum, "macd": macd, "pressure": dict(pressure),
+            "flow": flow, "relative_volume": relative_volume,
+            "structure": dict(structure), "smc": dict(precomputed["smc"] if precomputed else smc),
+        },
         "bars": len(candles),
     }
 
@@ -256,12 +276,14 @@ def fuse_lower_timeframes(
     base_result: dict[str, Any],
     lower_candles: dict[str, list[dict[str, Any]]],
     ablation: set[str] | None = None,
+    evidence_cache: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Fuse only closed 15m/30m evidence into the 1H lifecycle classification."""
     result = dict(base_result)
     disabled = ablation or set()
     scores = {
-        tf: _tf_evidence(lower_candles.get(tf, []), disabled)
+        tf: _tf_evidence(lower_candles.get(tf, []), disabled,
+                         (evidence_cache or {}).get(tf))
         if tf not in disabled else {"available": False, "score": 0.0, "direction": "disabled", "bars": 0}
         for tf in ("15m", "30m")
     }
