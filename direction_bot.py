@@ -16,7 +16,7 @@ import requests
 
 from nexus.market_data import KrakenPublicClient
 from nexus.btc_regime import _classify_timeframe
-from nexus.multitimeframe import fuse_lower_timeframes
+from nexus.multitimeframe import fuse_lower_timeframes, normalize_seven_state
 from nexus.telegram_charts import fetch_direction_charts
 from nexus.report_indicators import build_extended_report
 
@@ -609,6 +609,8 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
                 tf, interval = jobs[job]
                 lower_raw[tf] = closed_candles(job.result(), interval)
         result = fuse_lower_timeframes(candles, result, lower_raw)
+    else:
+        result = normalize_seven_state(result)
 
     result["last_closed_candle_time"] = candles[-1]["time"]
     return result
