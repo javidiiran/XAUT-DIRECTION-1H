@@ -18,7 +18,7 @@ on:
       symbols:
         description: "Comma-separated Kraken Futures perpetual symbols"
         required: false
-        default: "AUTO_TOP_8"
+        default: "PF_XBTUSD"
       days:
         description: "Historical lookback days (minimum 20)"
         required: false
@@ -47,7 +47,7 @@ jobs:
       - name: Run historical walk-forward evaluation
         run: >-
           python scripts/backtest_trend.py
-          --symbols "${{ inputs.symbols || 'AUTO_TOP_8' }}"
+          --symbols "${{ inputs.symbols || 'PF_XBTUSD' }}"
           --days "${{ inputs.days || '90' }}"
           --sample-step "${{ inputs.sample_step || '1' }}"
           --output artifacts/trend_walk_forward.json
