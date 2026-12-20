@@ -1,7 +1,7 @@
 import unittest
 
 from scripts.backtest_trend import (FEATURE_KEYS, _fit_logistic, _logistic_probability,
-    _binary_metrics, _rule_probability)
+    _binary_metrics, _rule_probability, _multiclass_metrics)
 
 
 class BTCLogisticResearchTests(unittest.TestCase):
@@ -43,6 +43,19 @@ class BTCLogisticResearchTests(unittest.TestCase):
             probability = _rule_probability(row, architecture, 0.5)
             self.assertGreaterEqual(probability, 0.0)
             self.assertLessEqual(probability, 1.0)
+
+
+    def test_three_direction_metrics_scores_bull_bear_neutral(self):
+        rows = [
+            {"actual": "bullish", "class_probabilities": {"bullish": .9, "bearish": .05, "neutral": .05}},
+            {"actual": "bearish", "class_probabilities": {"bullish": .05, "bearish": .9, "neutral": .05}},
+            {"actual": "neutral", "class_probabilities": {"bullish": .1, "bearish": .1, "neutral": .8}},
+            {"actual": "bullish", "class_probabilities": {"bullish": .2, "bearish": .7, "neutral": .1}},
+        ]
+        metric = _multiclass_metrics(rows, 0.0)
+        self.assertEqual(metric["signals"], 4)
+        self.assertEqual(metric["accuracy"], 0.75)
+        self.assertEqual(metric["by_class"]["neutral"]["precision"], 1.0)
 
     def test_feature_vector_schema_is_fixed(self):
         self.assertEqual(len(FEATURE_KEYS), 27)
