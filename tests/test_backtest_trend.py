@@ -3,6 +3,12 @@ from scripts.backtest_trend import (_confusion_metrics, _stage_metrics, _selecti
 
 
 class BacktestTrendTests(unittest.TestCase):
+    def test_research_universe_is_strictly_bitcoin_only(self):
+        from scripts.backtest_trend import _resolve_universe
+        self.assertEqual(_resolve_universe(None, "PF_XBTUSD")[0], ["PF_XBTUSD"])
+        with self.assertRaises(ValueError):
+            _resolve_universe(None, "PF_ETHUSD")
+
     def test_closed_rows_normalizes_epoch_seconds_and_excludes_active_candle(self):
         rows = [
             {"time": 1_800_000_000, "open": 1, "high": 2, "low": .5, "close": 1.5, "volume": 10},
