@@ -57,7 +57,7 @@ def _rank_liquid_symbols(tickers: list[dict[str, Any]], limit: int) -> list[dict
 
 def _resolve_universe(client: KrakenPublicClient, requested: str) -> tuple[list[str], dict[str, Any]]:
     # Research is intentionally restricted to BTC perpetual, 1H lifecycle.
-    if requested.upper() not in ("PF_XBTUSD", "BTC", "XBTUSD"):
+    if requested.upper() != "PF_XBTUSD":
         raise ValueError("This research run is BTC-only: use PF_XBTUSD.")
     if not requested.upper().startswith("AUTO_TOP_"):
         symbols = [item.strip().upper() for item in requested.split(",") if item.strip()]
