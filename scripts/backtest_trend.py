@@ -581,6 +581,110 @@ def _nested_rule_walk_forward(rows: list[dict[str, Any]], architecture: str) -> 
         "precision":precision,"coverage":round(coverage,4),"by_direction":by,"target_reached":bool(target)},
         "folds":reports}
 
+
+def _multiclass_metrics(rows: list[dict[str, Any]], threshold: float = 0.0) -> dict[str, Any]:
+    labels=("bullish","bearish","neutral")
+    selected=[r for r in rows if max(r["class_probabilities"].values())>=threshold]
+    matrix={actual:{pred:0 for pred in labels} for actual in labels}
+    for row in selected:
+        pred=max(row["class_probabilities"],key=row["class_probabilities"].get)
+        if row["actual"] in matrix:
+            matrix[row["actual"]][pred]+=1
+    total=len(selected)
+    correct=sum(matrix[k][k] for k in labels)
+    by={}
+    for label in labels:
+        predicted=sum(matrix[a][label] for a in labels)
+        actual=sum(matrix[label].values())
+        by[label]={"support":actual,"predicted":predicted,
+            "precision":round(matrix[label][label]/predicted,4) if predicted else None,
+            "recall":round(matrix[label][label]/actual,4) if actual else None}
+    return {"samples":len(rows),"signals":total,"coverage":round(total/len(rows),4) if rows else 0.0,
+        "accuracy":round(correct/total,4) if total else None,
+        "by_class":by,"confusion_matrix":matrix}
+
+
+def _fit_multiclass_tree(train: list[dict[str, Any]], kind: str):
+    from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
+    labeled=[r for r in train if r["actual"] in ("bullish","bearish","neutral")]
+    if len(labeled)<180 or len({r["actual"] for r in labeled})<3:
+        return None
+    x=[[float(v) for v in r["features"]] for r in labeled]
+    y=[{"bearish":0,"neutral":1,"bullish":2}[r["actual"]] for r in labeled]
+    if kind=="random_forest":
+        model=RandomForestClassifier(n_estimators=100,max_depth=6,min_samples_leaf=14,
+            max_features="sqrt",class_weight="balanced_subsample",random_state=47,n_jobs=1)
+    else:
+        model=HistGradientBoostingClassifier(max_iter=100,max_leaf_nodes=7,
+            learning_rate=0.04,l2_regularization=2.0,min_samples_leaf=20,random_state=47)
+    model.fit(x,y)
+    return model
+
+
+def _multiclass_predict(model, row: dict[str, Any]) -> dict[str, float]:
+    probs=model.predict_proba([[float(v) for v in row["features"]]])[0]
+    names={0:"bearish",1:"neutral",2:"bullish"}
+    return {names[int(cls)]:float(prob) for cls,prob in zip(model.classes_,probs)}
+
+
+def _nested_multiclass_walk_forward(rows: list[dict[str, Any]], kind: str) -> dict[str, Any]:
+    folds=sorted({r["fold"] for r in rows})
+    reports=[]; selected=[]
+    for index in range(3,len(folds)):
+        fold=folds[index]
+        test=[r.copy() for r in rows if r["fold"]==fold]
+        if not test: continue
+        test_start=min(r["timestamp"] for r in test)
+        history=[r for r in rows if r["fold"] in folds[:index]
+                 and r.get("label_end_timestamp",r["timestamp"])<test_start]
+        if len(history)<300:
+            reports.append({"test_fold":fold,"status":"insufficient_history"}); continue
+        split=max(180,int(len(history)*0.8))
+        validation_start=history[split]["timestamp"] if split<len(history) else test_start
+        fit=[r for r in history[:split] if r.get("label_end_timestamp",r["timestamp"])<validation_start]
+        validation=history[split:]
+        model=_fit_multiclass_tree(fit,kind)
+        if model is None or len(validation)<30:
+            reports.append({"test_fold":fold,"status":"insufficient_validation"}); continue
+        val=[dict(r,class_probabilities=_multiclass_predict(model,r)) for r in validation]
+        candidates=[]
+        for threshold in (0.0,0.40,0.45,0.50,0.55,0.60,0.65,0.70):
+            metric=_multiclass_metrics(val,threshold)
+            if metric["signals"]>=max(15,int(len(validation)*0.15)) and metric["coverage"]>=0.15:
+                candidates.append((metric["accuracy"],metric["coverage"],threshold,metric))
+        if not candidates:
+            reports.append({"test_fold":fold,"status":"no_valid_threshold"}); continue
+        _,_,threshold,val_metric=max(candidates,key=lambda x:(x[0],x[1]))
+        final=_fit_multiclass_tree(history,kind)
+        if final is None: continue
+        tested=[]
+        for row in test:
+            row["class_probabilities"]=_multiclass_predict(final,row)
+            selected.append((fold,row,threshold))
+            tested.append(row)
+        reports.append({"test_fold":fold,"status":"tested","threshold":threshold,
+            "validation":val_metric,"out_of_sample":_multiclass_metrics(tested,threshold),
+            "test_samples":len(test)})
+    all_test=[r for _,r,_ in selected]
+    # Apply each fold's threshold only to that fold's unseen rows.
+    chosen=[]
+    for _,row,threshold in selected:
+        if max(row["class_probabilities"].values())>=threshold:
+            chosen.append(row)
+    metric=_multiclass_metrics(chosen,0.0)
+    # metric computed on already-selected rows; retain original OOS coverage denominator.
+    tested_samples=sum(r.get("test_samples",0) for r in reports if r.get("status")=="tested")
+    coverage=len(chosen)/tested_samples if tested_samples else 0.0
+    per_class=metric["by_class"]
+    target=(len(chosen)>=100 and coverage>=0.15 and metric["accuracy"] is not None
+        and metric["accuracy"]>=0.80
+        and all(per_class[d]["predicted"]>=20 and per_class[d]["precision"] is not None
+                and per_class[d]["precision"]>=0.80 for d in ("bullish","bearish","neutral")))
+    return {"architecture":kind,"out_of_sample":{"test_samples":tested_samples,
+        "signals":len(chosen),"coverage":round(coverage,4),"accuracy":metric["accuracy"],
+        "by_class":per_class,"confusion_matrix":metric["confusion_matrix"],
+        "target_reached":bool(target)},"folds":reports}
+
 def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list[dict[str, Any]],
                     candles_15m: list[dict[str, Any]], sample_step: int = 1,
                     horizon_bars: int = 6, ablation: set[str] | None = None,
@@ -709,6 +813,7 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
         "machine_learning_walk_forward": _nested_logistic_walk_forward(rows) if compute_selective else None,
         "tree_architectures": {kind: _nested_tree_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective and compute_architectures else None,
         "rule_architectures": {kind: _nested_rule_walk_forward(rows, kind) for kind in ("variable_ma", "range_breakout", "volume_volatility_momentum", "momentum_reversal_switch")} if compute_selective and compute_architectures else None,
+        "three_direction_architectures": {kind: _nested_multiclass_walk_forward(rows, kind) for kind in ("random_forest", "gradient_boosting")} if compute_selective and compute_architectures else None,
     }
 
 
