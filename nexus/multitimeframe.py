@@ -164,7 +164,7 @@ def fuse_lower_timeframes(
         result["early_reversal_context"] = "resistance_or_1h_momentum"
     elif base_direction in ("bullish", "bearish"):
         aligned = lower_direction == base_direction
-        if result.get("stage") == "transition":
+        if result.get("stage") in ("transition", "range"):
             if aligned and abs(lower_score) >= 25:
                 result["stage"] = "middle"
                 result["stage_fa"] = "ادامه روند صعودی" if base_direction == "bullish" else "ادامه روند نزولی"
@@ -210,3 +210,44 @@ def fuse_lower_timeframes(
         )
         result["confidence"] = round(min(99.0, max(0.0, float(result.get("confidence") or 0.0) + confidence_delta)), 1)
     return result
+
+
+
+def normalize_seven_state(result: dict[str, Any]) -> dict[str, Any]:
+    """Normalize any requested timeframe to BUY/SELL x 3 stages plus NEUTRAL."""
+    normalized = dict(result)
+    direction = normalized.get("direction")
+    if direction not in ("bullish", "bearish"):
+        normalized["direction"] = "neutral"
+        normalized["direction_fa"] = "خنثی"
+        normalized["stage"] = "range"
+        normalized["stage_fa"] = "خنثی / رنج"
+        return normalized
+
+    stage = normalized.get("stage")
+    if stage in ("transition", "range"):
+        if abs(float(normalized.get("trend_score") or 0.0)) >= 25 and float(normalized.get("confidence") or 0.0) >= 50:
+            stage = "early"
+        else:
+            normalized["direction"] = "neutral"
+            normalized["direction_fa"] = "خنثی"
+            normalized["stage"] = "range"
+            normalized["stage_fa"] = "خنثی / رنج"
+            return normalized
+    if stage not in ("early", "middle", "late"):
+        stage = "early"
+    normalized["stage"] = stage
+    labels = {
+        "bullish": {
+            "early": "شروع روند صعودی",
+            "middle": "ادامه روند صعودی",
+            "late": "خستگی روند صعودی",
+        },
+        "bearish": {
+            "early": "شروع روند نزولی",
+            "middle": "ادامه روند نزولی",
+            "late": "خستگی روند نزولی",
+        },
+    }
+    normalized["stage_fa"] = labels[direction][stage]
+    return normalized
