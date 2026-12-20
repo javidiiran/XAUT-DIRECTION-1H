@@ -206,7 +206,16 @@ def main() -> None:
             "baseline_accuracy": x["baseline"]["accuracy"], "candidate_accuracy": x["candidate"]["accuracy"],
             "baseline_directional_precision": x["baseline"]["directional_precision"],
             "candidate_directional_precision": x["candidate"]["directional_precision"],
-            "candidate_early_lead_hours": x["candidate_early_lead_time"]["mean_hours_before_baseline"]}
+            "candidate_directional_coverage": x["candidate"]["directional_coverage"],
+            "candidate_early_lead_hours": x["candidate_early_lead_time"]["mean_hours_before_baseline"],
+            "candidate_early_false_start_count": x["candidate_early_false_start_count"],
+            "stage_metrics": x["stage_metrics"],
+            "weekly_folds": [{"fold": fold["fold"],
+                "baseline_accuracy": fold["baseline"]["accuracy"],
+                "candidate_accuracy": fold["candidate"]["accuracy"],
+                "baseline_directional_precision": fold["baseline"]["directional_precision"],
+                "candidate_directional_precision": fold["candidate"]["directional_precision"]}
+                for fold in x["walk_forward_folds"]]}
             for x in results]}, ensure_ascii=False, indent=2))
 
 
