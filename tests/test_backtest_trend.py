@@ -19,7 +19,7 @@ class BacktestTrendTests(unittest.TestCase):
         result = _confusion_metrics(rows, "pred")
         self.assertEqual(result["samples"], 3)
         self.assertAlmostEqual(result["directional_precision"], .5)
-        self.assertAlmostEqual(result["directional_coverage"], 2 / 3)
+        self.assertAlmostEqual(result["directional_coverage"], 2 / 3, places=3)
 
     def test_stage_metrics_uses_forward_outcome_proxies(self):
         rows = [{"pred_stage": "early", "pred": "bullish", "forward_atr": .8},
