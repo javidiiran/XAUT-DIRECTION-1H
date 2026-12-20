@@ -1,0 +1,41 @@
+import unittest
+
+from scripts.backtest_trend import FEATURE_KEYS, _fit_logistic, _logistic_probability, _binary_metrics
+
+
+class BTCLogisticResearchTests(unittest.TestCase):
+    def test_logistic_fit_learns_separable_direction_features(self):
+        rows = []
+        for i in range(120):
+            bullish = i % 2 == 0
+            features = [0.0] * len(FEATURE_KEYS)
+            features[0] = 2.0 if bullish else -2.0
+            features[1] = 1.0
+            rows.append({"actual": "bullish" if bullish else "bearish", "features": features})
+        model = _fit_logistic(rows)
+        self.assertIsNotNone(model)
+        p_up = _logistic_probability(model, rows[0]["features"])
+        p_down = _logistic_probability(model, rows[1]["features"])
+        self.assertGreater(p_up, 0.75)
+        self.assertLess(p_down, 0.25)
+
+    def test_binary_metrics_reports_buy_and_sell_separately(self):
+        rows = [
+            {"actual": "bullish", "ml_probability": 0.9},
+            {"actual": "bearish", "ml_probability": 0.1},
+            {"actual": "bearish", "ml_probability": 0.8},
+            {"actual": "bullish", "ml_probability": 0.55},
+        ]
+        metric = _binary_metrics(rows, 0.7)
+        self.assertEqual(metric["signals"], 3)
+        self.assertEqual(metric["by_direction"]["bullish"]["signals"], 2)
+        self.assertEqual(metric["by_direction"]["bearish"]["signals"], 1)
+        self.assertAlmostEqual(metric["precision"], 2 / 3, places=4)
+
+    def test_feature_vector_schema_is_fixed(self):
+        self.assertEqual(len(FEATURE_KEYS), 27)
+        self.assertEqual(len(set(FEATURE_KEYS)), 27)
+
+
+if __name__ == "__main__":
+    unittest.main()
