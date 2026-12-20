@@ -978,9 +978,10 @@ def main() -> None:
                     continue
                 horizon_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                                                   horizon, baseline_cache=baseline_cache,
-                                                  compute_selective=True,
+                                                  compute_selective=False,
                                                   label_atr_threshold=args.label_atr_threshold,
-                                                  compute_architectures=False)
+                                                  compute_architectures=False,
+                                                  compute_multiclass=False)
                 horizon_checks.append({
                     "horizon_hours": horizon,
                     "samples": horizon_result["samples"],
