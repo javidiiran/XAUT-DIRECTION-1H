@@ -18,11 +18,11 @@ class BacktestTrendTests(unittest.TestCase):
         tickers = [
             {"symbol": "PF_XBTUSD", "vol24h": "10", "last": "50000"},
             {"symbol": "PF_ETHUSD", "vol24h": "100", "last": "2000"},
-            {"symbol": "PF_TEST", "vol24hQuote": "999999"},
+            {"symbol": "PF_TEST", "vol24hQuote": "100000"},
             {"symbol": "PI_FAKE", "vol24h": "1000", "last": "100"},
         ]
-        result = _rank_liquid_symbols(tickers, 2)
-        self.assertEqual([item["symbol"] for item in result], ["PF_XBTUSD", "PF_ETHUSD"])
+        result = _rank_liquid_symbols(tickers, 3)
+        self.assertEqual([item["symbol"] for item in result], ["PF_XBTUSD", "PF_ETHUSD", "PF_TEST"])
         self.assertEqual(result[0]["volume_24h_notional_estimate"], 500000)
 
     def test_confusion_metrics_reports_precision_and_coverage(self):
