@@ -1,5 +1,9 @@
 name: DIRECTION - Trend Walk Forward Research
 
+concurrency:
+  group: direction-trend-research
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main]
