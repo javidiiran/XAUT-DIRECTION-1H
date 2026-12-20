@@ -84,11 +84,17 @@ def _stage_metrics(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
 
 
 def _selective_metrics(rows: list[dict[str, Any]], confidence_floor: float,
-                       score_floor: float) -> dict[str, Any]:
+                       score_floor: float, require_lower_alignment: bool = False,
+                       adx_floor: float = 0.0, stage_filter: str | None = None,
+                       efficiency_floor: float = 0.0) -> dict[str, Any]:
     eligible = [row for row in rows
                 if row.get("candidate") in ("bullish", "bearish")
                 and float(row.get("candidate_confidence", 0.0)) >= confidence_floor
-                and abs(float(row.get("candidate_score", 0.0))) >= score_floor]
+                and abs(float(row.get("candidate_score", 0.0))) >= score_floor
+                and (not require_lower_alignment or row.get("candidate_lower_aligned"))
+                and float(row.get("candidate_adx", 0.0)) >= adx_floor
+                and (stage_filter is None or row.get("candidate_stage") == stage_filter)
+                and float(row.get("candidate_efficiency", 0.0)) >= efficiency_floor]
     correct = sum(row["candidate"] == row["actual"] for row in eligible)
     return {
         "signals": len(eligible),
@@ -96,14 +102,22 @@ def _selective_metrics(rows: list[dict[str, Any]], confidence_floor: float,
         "coverage": round(len(eligible) / len(rows), 4) if rows else 0.0,
         "confidence_floor": confidence_floor,
         "absolute_score_floor": score_floor,
+        "require_lower_alignment": require_lower_alignment,
+        "adx_floor": adx_floor,
+        "stage_filter": stage_filter,
+        "efficiency_floor": efficiency_floor,
     }
 
 
 def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Choose confidence/score gates on past folds only, then test on the next fold."""
     folds = sorted({row["fold"] for row in rows})
-    confidence_grid = (50, 55, 60, 65, 70, 75, 80, 85, 90)
-    score_grid = (20, 25, 30, 35, 40, 45, 50, 55, 60, 65)
+    confidence_grid = (55, 65, 75, 85)
+    score_grid = (20, 35, 50, 65)
+    alignment_grid = (False, True)
+    adx_grid = (0, 20, 25)
+    stage_grid = (None, "middle")
+    efficiency_grid = (0.0, 0.20)
     reports = []
     for index in range(2, len(folds)):
         train_folds, test_fold = folds[:index], folds[index]
@@ -112,21 +126,28 @@ def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]
         candidates = []
         for confidence_floor in confidence_grid:
             for score_floor in score_grid:
-                metric = _selective_metrics(train, confidence_floor, score_floor)
-                if metric["signals"] >= max(20, int(len(train) * 0.08)) and metric["coverage"] >= 0.08:
-                    candidates.append(metric)
+                for require_alignment in alignment_grid:
+                    for adx_floor in adx_grid:
+                        for stage_filter in stage_grid:
+                            for efficiency_floor in efficiency_grid:
+                                metric = _selective_metrics(train, confidence_floor, score_floor,
+                                    require_alignment, adx_floor, stage_filter, efficiency_floor)
+                                if metric["signals"] >= max(20, int(len(train) * 0.08)) and metric["coverage"] >= 0.08:
+                                    candidates.append(metric)
         if not candidates:
             reports.append({"test_fold": test_fold, "status": "insufficient_training_signals",
                              "train_samples": len(train), "test_samples": len(test)})
             continue
         # Maximize historical precision, then coverage; the selected gates never see test labels.
         chosen = max(candidates, key=lambda item: (item["precision"], item["coverage"], item["signals"]))
-        tested = _selective_metrics(test, chosen["confidence_floor"], chosen["absolute_score_floor"])
+        tested = _selective_metrics(test, chosen["confidence_floor"], chosen["absolute_score_floor"],
+            chosen["require_lower_alignment"], chosen["adx_floor"], chosen["stage_filter"],
+            chosen["efficiency_floor"])
         reports.append({
             "test_fold": test_fold, "status": "tested",
             "train_samples": len(train), "test_samples": len(test),
-            "selected_gates": {"confidence_floor": chosen["confidence_floor"],
-                               "absolute_score_floor": chosen["absolute_score_floor"]},
+            "selected_gates": {key: chosen[key] for key in ("confidence_floor", "absolute_score_floor",
+                "require_lower_alignment", "adx_floor", "stage_filter", "efficiency_floor")},
             "training_precision": chosen["precision"], "training_coverage": chosen["coverage"],
             "out_of_sample": tested,
         })
@@ -199,6 +220,9 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
             "candidate_score": float(candidate.get("trend_score") or 0.0),
             "hourly_score": float(candidate.get("hourly_trend_score", candidate.get("trend_score") or 0.0)),
             "lower_score": float(candidate.get("lower_timeframe_score") or 0.0),
+            "candidate_lower_aligned": candidate.get("lower_timeframe_direction") == candidate.get("direction"),
+            "candidate_adx": float(candidate.get("adx14") or 0.0),
+            "candidate_efficiency": float(candidate.get("efficiency_ratio_14") or 0.0),
         })
     if not rows:
         raise RuntimeError(f"{symbol}: no evaluable samples; check history depth and candle availability")
@@ -286,7 +310,7 @@ def main() -> None:
             results.append(evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                                            args.horizon_bars, baseline_cache=baseline_cache))
             horizon_checks = []
-            for horizon in (3, 12):
+            for horizon in (3, 12, 24):
                 if horizon == args.horizon_bars:
                     continue
                 horizon_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
