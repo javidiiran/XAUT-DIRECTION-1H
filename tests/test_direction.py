@@ -34,7 +34,7 @@ def directional_candles(count=260, step=3600000, direction=1):
     rows = []
     previous = 100.0
     for i in range(count):
-        close = 100.0 + direction * 0.18 * i + math.sin(i * 0.31)
+        close = 100.0 + direction * 0.4 * i + math.sin(i * 0.31)
         open_price = previous
         rows.append({
             "time": i * step,
