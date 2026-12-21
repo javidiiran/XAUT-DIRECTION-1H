@@ -179,7 +179,8 @@ def _classify_timeframe(candles: list[dict], higher_direction: str | None = None
     hist = _macd_histogram_series(closes)
     st_direction = _supertrend_direction(candles, 10, 3.0)
     atr = atrs[-1]
-    ema20, ema50, ema200 = ema20s[-1], ema50s[-1], ema200s[-1]
+    ema20, ema50 = ema20s[-1], ema50s[-1]
+    ema200 = ema200s[-1] if ema200s else None
     if atr is None or ema20 is None or ema50 is None:
         return {"status": "insufficient_indicators", "direction": "unknown",
                 "stage": "unknown", "stage_fa": "نامشخص",
