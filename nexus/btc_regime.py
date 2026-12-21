@@ -296,9 +296,25 @@ def _classify_timeframe(candles: list[dict], higher_direction: str | None = None
           and abs(score) >= 30 and (adx_now is None or adx_now < 35)):
         stage, stage_fa = "early", "ابتدای روند"
     elif structure_aligned and ema_aligned and adx_now is not None and adx_now >= 18 and abs(score) >= 40:
-        stage, stage_fa = "middle", "وسط روند"
+        stage, stage_fa = "middle", "میانهٔ روند"
     else:
-        stage, stage_fa = "range", "رنج"
+        # A directional, non-noisy market must be assigned to its nearest lifecycle phase.
+        recent_breakout = (
+            breakout_dir == sign and bars_since_breakout is not None
+            and bars_since_breakout <= 8 and abs(score) >= 25
+        )
+        late_evidence = sum((
+            extension is not None and extension >= 1.6,
+            macd_fading,
+            adx_rolling_over,
+            opposite_breakout,
+        ))
+        if recent_breakout:
+            stage, stage_fa = "early", "ابتدای روند"
+        elif late_evidence >= 2:
+            stage, stage_fa = "late", "انتهای روند"
+        else:
+            stage, stage_fa = "middle", "میانهٔ روند"
 
     if stage == "range":
         direction = "neutral"
