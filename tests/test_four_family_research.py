@@ -1,8 +1,10 @@
 import unittest
+import numpy as np
 from scripts.four_family_research import (
     _vpin_series, build_features, closed_candles, label_trend_onset, score_trend_onset, run_research,
     normalize_public_execution_events, merge_timestamped_context, apply_futures_context, _parse_timestamp_ms,
     parse_open_interest_analytics, add_open_interest_changes, estimate_vpin_bucket_volume,
+    _wilder_rsi, _wilder_dmi,
     walk_forward, evaluate_fixed_weighted_score, ONSET_LOOKAHEAD_HOURS, FAMILIES, suppress_repeated_onset,
 )
 
@@ -208,6 +210,19 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertIn("trade_imbalance_6", report["family_availability"]["feature_coverage"]["order_flow"]["field_rows"])
         # The test protects the external context from future-data leakage.
         self.assertEqual(report["scope"]["primary_timeframe"], "1h")
+
+    def test_wilder_rsi_and_dmi_have_expected_directional_behavior(self):
+        rising = np.linspace(100.0, 140.0, 50)
+        falling = rising[::-1].copy()
+        self.assertAlmostEqual(float(_wilder_rsi(rising)[-1]), 100.0)
+        self.assertAlmostEqual(float(_wilder_rsi(falling)[-1]), 0.0)
+        highs = rising + 1.0
+        lows = rising - 1.0
+        tr = np.full(len(rising), 2.0)
+        plus_di, minus_di, adx, atr = _wilder_dmi(highs, lows, tr)
+        self.assertGreater(float(plus_di[-1]), float(minus_di[-1]))
+        self.assertGreater(float(adx[-1]), 0.0)
+        self.assertAlmostEqual(float(atr[-1]), 2.0)
 
     def test_momentum_efficiency_is_bounded(self):
         features = build_features(self.make_candles(180))
