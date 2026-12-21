@@ -41,5 +41,8 @@ GITHUB_TOKEN توسط GitHub Actions تأمین می‌شود. Workflow اسکن
 تشخیص باکس SMC و فرمت تصویر: nexus/chart_reports.py و nexus/telegram_charts.py.
 این فایل‌ها در مخزن DIRECTION مستقل‌اند؛ هیچ فایلی در مخازن NEXUS ویرایش نمی‌شود.
 
+## ارزیابی تاریخی
+Workflow با نام `DIRECTION - Legacy MTF Walk Forward Research (manual only)` فقط برای بررسی نسخهٔ پژوهشی قبلی است و دیگر زمان‌بندی خودکار ندارد؛ خروجی آن معیار دقت موتور فعال NEXUS-aligned نیست. برای سنجش دقت موتور فعال باید بک‌تست مستقل مبتنی بر `nexus/nexus_direction_core.py` اجرا شود.
+
 ## تست
 python -m unittest discover -s tests -v
