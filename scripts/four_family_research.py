@@ -958,11 +958,22 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
                 scaler = StandardScaler()
                 X_train_scaled = scaler.fit_transform(imputer.fit_transform(X_train))
                 X_test_scaled = scaler.transform(imputer.transform(X_test))
-                indicator_count = (len(imputer.indicator_.features_)
-                                   if getattr(imputer, "indicator_", None) is not None else 0)
-                base_weights = [math.sqrt(max(float((feature_weights or {}).get(key, 1.0)), 0.01))
-                                for key in keys]
-                weights = np.asarray(base_weights + [1.0] * indicator_count, dtype=float)
+                indicator_features = (imputer.indicator_.features_
+                                       if getattr(imputer, "indicator_", None) is not None else [])
+                # SimpleImputer drops columns that are entirely missing in the
+                # training fold. Keep feature weights aligned with the columns
+                # that actually survive imputation, then append indicator weights.
+                kept_base_weights = [
+                    math.sqrt(max(float((feature_weights or {}).get(key, 1.0)), 0.01))
+                    for index, key in enumerate(keys)
+                    if index < len(imputer.statistics_) and _finite(imputer.statistics_[index]) is not None
+                ]
+                weights = np.asarray(kept_base_weights + [1.0] * len(indicator_features), dtype=float)
+                if weights.size != X_train_scaled.shape[1]:
+                    raise ValueError(
+                        f"feature-weight dimension mismatch: {weights.size} weights for "
+                        f"{X_train_scaled.shape[1]} imputed columns"
+                    )
                 X_train_scaled *= weights
                 X_test_scaled *= weights
                 model = LogisticRegression(max_iter=1500, class_weight=class_weight, C=0.5, random_state=17)
