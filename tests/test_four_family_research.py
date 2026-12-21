@@ -174,8 +174,8 @@ class FourFamilyResearchTests(unittest.TestCase):
         ] + [{"timestamp": end + 2 * 3_600_000, "side": "buy", "volume": 999.0}]
         features = build_features(candles, trades=trades, vpin_bucket_volume=10)
         last = features[-1]
-        self.assertIsNotNone(last["cvd_6"])
-        self.assertIsNotNone(last["trade_imbalance_6"])
+        self.assertEqual(last["cvd_6"], 20.0)
+        self.assertAlmostEqual(last["trade_imbalance_6"], 1.0 / 3.0)
         self.assertIsNotNone(last["vpin"])
 
     def test_futures_context_is_backward_asof_only(self):
