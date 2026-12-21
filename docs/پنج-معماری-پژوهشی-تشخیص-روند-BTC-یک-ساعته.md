@@ -1,5 +1,7 @@
 # Research architectures for BTC 1H trend direction
 
+> This is a research catalogue of candidate model families, not the implementation contract for motor_02. The current motor_02 scope is defined only in `docs/four-family-research-engine.md`: BTC Futures PF_XBTUSD, completed 1H candles, and three-class trend-onset detection. Its six-hour forward window is used only to define persistent onset labels, not as a second output timeframe.
+
 Scope is strictly PF_XBTUSD. The prediction target is the 1H BTC regime/direction. 30m and 15m may only provide auxiliary evidence; 5m and all other assets are excluded.
 
 ## Five research anchors
