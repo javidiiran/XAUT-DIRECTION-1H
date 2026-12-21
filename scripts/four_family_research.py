@@ -174,7 +174,7 @@ def fetch_historical_basis_context(client: KrakenPublicClient, symbol: str,
         candles = []
         cursor = start
         while cursor < now:
-            end = min(now, cursor + 600 * 3600)
+            end = min(now, cursor + 4_000 * 3600)
             payload = client._get(f"{CHARTS_BASE}/{tick_type}/{symbol}/1h", {"from": cursor, "to": end})
             candles.extend(payload.get("candles") or [])
             cursor = end + 1
