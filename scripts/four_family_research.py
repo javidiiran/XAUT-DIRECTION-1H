@@ -733,6 +733,7 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
                 baseline_predictions.extend((r["actual"], baseline_class) for r in test)
                 baseline_probabilities.extend([prior for _ in test])
                 folds.append({"train_samples": len(train), "test_samples": len(test),
+                              "max_train_label_end_timestamp": max(int(r["label_end_timestamp"]) for r in train),
                               "test_start": test_start, "test_end": int(test[-1]["timestamp"])})
         cursor += test_block
     if not predictions:
