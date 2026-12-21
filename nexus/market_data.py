@@ -96,7 +96,7 @@ class KrakenPublicClient:
             if str(ticker.get("symbol", "")).upper().startswith("PF_")
             and ticker.get("tag") == "perpetual"
             and not ticker.get("suspended", False)
-            and "isUnderlyingMarketClosed" not in ticker
+            and not ticker.get("isUnderlyingMarketClosed", False)
             and (base := self._perpetual_base_asset(ticker)) in crypto_assets
             and base not in FIAT_BASE_ASSETS
             and base not in STABLE_BASE_ASSETS
