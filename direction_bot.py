@@ -666,6 +666,8 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
     if symbol == "PF_XBTUSD":
         btc_1h_regime = (btc_regime.get("timeframes") or {}).get("1h") or {}
         if btc_1h_regime.get("status") == "ok":
+            result["direction"] = btc_1h_regime.get("direction", result.get("direction"))
+            result["direction_fa"] = btc_1h_regime.get("direction_fa", result.get("direction_fa"))
             result["stage"] = btc_1h_regime.get("stage", result.get("stage"))
             result["stage_fa"] = btc_1h_regime.get("stage_fa", result.get("stage_fa"))
     result["last_closed_candle_time"] = candles_1h[-1]["time"]
