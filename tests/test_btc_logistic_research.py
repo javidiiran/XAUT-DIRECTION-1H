@@ -2,7 +2,7 @@ import unittest
 
 from scripts.backtest_trend import (FEATURE_KEYS, _fit_logistic, _logistic_probability,
     _binary_metrics, _rule_probability, _multiclass_metrics, _first_passage_direction, _directional_efficiency_label,
-    _fit_multiclass_tree, _multiclass_predict)
+    _fit_multiclass_tree, _multiclass_predict, _ema_last)
 
 
 class BTCLogisticResearchTests(unittest.TestCase):
@@ -98,8 +98,13 @@ class BTCLogisticResearchTests(unittest.TestCase):
             self.assertAlmostEqual(sum(probabilities.values()), 1.0, places=5)
 
     def test_feature_vector_schema_is_fixed(self):
-        self.assertEqual(len(FEATURE_KEYS), 27)
-        self.assertEqual(len(set(FEATURE_KEYS)), 27)
+        self.assertEqual(len(FEATURE_KEYS), 36)
+        self.assertEqual(len(set(FEATURE_KEYS)), 36)
+
+    def test_ema_last_is_causal_and_returns_latest_value(self):
+        values = [float(x) for x in range(1, 101)]
+        self.assertGreater(_ema_last(values, 20), _ema_last(values[:-12], 20))
+        self.assertEqual(_ema_last([3.0, 5.0], 20), 4.0)
 
 
 if __name__ == "__main__":
