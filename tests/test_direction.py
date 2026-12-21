@@ -122,7 +122,7 @@ class DirectionTests(unittest.TestCase):
         with patch("direction_bot.read_latest_snapshot", return_value={"assets": {}}), patch("direction_bot.KrakenPublicClient"), patch("direction_bot.analyze_symbol", return_value=result) as analyze, patch("direction_bot.build_extended_report", return_value="گزارش"), patch("direction_bot.send_message"), patch("direction_bot.fetch_direction_charts", return_value=[("1h", b"a"), ("30m", b"b"), ("15m", b"c")]), patch("direction_bot.send_photo"), patch("direction_bot.write_latest_snapshot") as publish, patch("direction_bot.write_scan_state"):
             scan_selected_assets(state, scan_state)
         analyze.assert_called_once()
-        self.assertEqual(analyze.call_args.args[1:], ("PF_XBTUSD", "4h"))
+        self.assertEqual(analyze.call_args.args[1:], ("PF_XBTUSD", "1h"))
         self.assertEqual(scan_state["last_state"]["PF_XAUTUSD"]["1h"], paused_signature)
         self.assertEqual(publish.call_args.args[0]["selected_symbols"], ["PF_XBTUSD"])
 
@@ -166,8 +166,8 @@ class DirectionTests(unittest.TestCase):
             scan_selected_assets(state, scan_state)
         saved = publish.call_args.args[0]
         self.assertEqual(analyze.call_args_list[0].args[2], "1h")
-        self.assertEqual(analyze.call_args_list[1].args[2], "4h")
-        self.assertEqual(saved["timeframes"], {"PF_XAUTUSD": "1h", "PF_XBTUSD": "4h"})
+        self.assertEqual(analyze.call_args_list[1].args[2], "1h")
+        self.assertEqual(saved["timeframes"], {"PF_XAUTUSD": "1h", "PF_XBTUSD": "1h"})
         self.assertEqual(saved["selected_symbols"], symbols)
         self.assertEqual(set(saved["assets"]), set(symbols))
         self.assertTrue(all(saved["assets"][symbol]["status"] == "ok" for symbol in symbols))
