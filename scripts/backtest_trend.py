@@ -797,7 +797,8 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
             cursor15 += 1
         while cursor30 < len(candles_30m) and candles_30m[cursor30]["time"] + INTERVAL_MS["30m"] <= end_ms:
             cursor30 += 1
-        h1 = hourly[:i + 1]
+        # Match the 1H classifier's bounded 1000-candle history; avoid quadratic full-history copying.
+        h1 = hourly[max(0, i - 999):i + 1]
         cached_lower = (baseline_cache or {}).get(i, {})
         lower = cached_lower.get("lower") or {
             "15m": candles_15m[max(0, cursor15 - 48):cursor15],
