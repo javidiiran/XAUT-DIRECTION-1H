@@ -1,6 +1,14 @@
 name: DIRECTION BTC research tests
 
 on:
+  push:
+    branches:
+      - "direction-1h-research-update"
+    paths:
+      - "scripts/backtest_trend.py"
+      - "tests/**"
+      - "requirements.txt"
+      - ".github/workflows/direction-research-tests.yml"
   pull_request:
     paths:
       - "scripts/backtest_trend.py"
