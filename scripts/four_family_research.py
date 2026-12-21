@@ -767,7 +767,7 @@ def main() -> None:
                    "note": "Public execution events use takerOrder.direction as aggressor side; VPIN still requires --vpin-bucket-volume."},
         "historical_funding": {"status": funding_status},
         "historical_mark_spot_basis": {"status": basis_status},
-        "open_interest": {"status": "provided_timestamped_history" if report["family_availability"]["futures_context"]["fields"]["open_interest_change_6"] else "external_timestamped_history_required",
+        "open_interest": {"status": "provided_timestamped_history" if (report["family_availability"]["futures_context"]["fields"]["open_interest_change_6"] or report["family_availability"]["futures_context"]["fields"]["open_interest_change_24"]) else "external_timestamped_history_required",
                           "note": "Kraken current ticker openInterest is never backfilled into historical candles."},
         "vix_csv": {"status": "provided" if vix else "not_provided"},
         "btc_implied_vol_csv": {"status": "provided" if btc_iv else "not_provided"},
