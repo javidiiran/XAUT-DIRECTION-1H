@@ -8,6 +8,7 @@ from unittest.mock import patch
 from direction_bot import closed_candles, fetch_futures_contracts, inline_remove_symbols, main_menu, main_menu_keyboard, process_callback, remove_selected_symbol, report_current_status, resolve_contract, scan_selected_assets
 from nexus.market_data import KrakenPublicClient
 from nexus.btc_regime import _classify_timeframe
+from nexus.nexus_direction_core import analyze_asset, classify_asset_timeframe, _aggregate_15m_to_30m
 from nexus.telegram_charts import render_direction_chart
 
 
@@ -16,6 +17,24 @@ def sample_candles(count=260, step=3600000):
     previous = 100.0
     for i in range(count):
         close = 100.0 + 0.18 * i + math.sin(i * 0.31)
+        open_price = previous
+        rows.append({
+            "time": i * step,
+            "open": open_price,
+            "high": max(open_price, close) + 0.5,
+            "low": min(open_price, close) - 0.5,
+            "close": close,
+            "volume": 1000 + i,
+        })
+        previous = close
+    return rows
+
+
+def directional_candles(count=260, step=3600000, direction=1):
+    rows = []
+    previous = 100.0
+    for i in range(count):
+        close = 100.0 + direction * 0.18 * i + math.sin(i * 0.31)
         open_price = previous
         rows.append({
             "time": i * step,
@@ -61,6 +80,36 @@ class DirectionTests(unittest.TestCase):
              patch.object(client, "_spot_crypto_asset_names", return_value={"XAUT", "XBT", "ETH"}):
             tickers = client.get_perpetual_tickers()
         self.assertEqual([row["symbol"] for row in tickers], ["PF_XAUTUSD", "PF_ETHUSD"])
+
+    def test_nexus_engine1_asset_classifier_matches_expected_1h_direction(self):
+        result = classify_asset_timeframe(directional_candles())
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["direction"], "bullish")
+        self.assertIn(result["trend_stage"], ("strong_trend", "developing_trend", "weak_or_range", "mixed"))
+
+    def test_nexus_engine1_requires_4h_confirmation_and_btc_direction_gate(self):
+        h1 = directional_candles(260, 3600000, 1)
+        h4_aligned = directional_candles(100, 4 * 3600000, 1)
+        h4_opposed = directional_candles(100, 4 * 3600000, -1)
+        m15 = directional_candles(280, 15 * 60 * 1000, 1)
+        allowed = analyze_asset(h1, h4_aligned, m15, "bullish")
+        opposed_4h = analyze_asset(h1, h4_opposed, m15, "bullish")
+        opposed_btc = analyze_asset(h1, h4_aligned, m15, "bearish")
+        self.assertTrue(allowed["four_hour_confirmed"])
+        self.assertTrue(allowed["market_direction_allowed"])
+        self.assertEqual(allowed["scan_direction_4h"], "bullish")
+        self.assertFalse(opposed_4h["four_hour_confirmed"])
+        self.assertFalse(opposed_4h["market_direction_allowed"])
+        self.assertFalse(opposed_btc["market_direction_allowed"])
+        self.assertFalse(opposed_btc["start_15m_ready"])
+        self.assertFalse(opposed_btc["start_30m_ready"])
+
+    def test_nexus_30m_trigger_uses_only_complete_15m_pairs(self):
+        rows = directional_candles(101, 15 * 60 * 1000, 1)
+        aggregated = _aggregate_15m_to_30m(rows)
+        self.assertLessEqual(len(aggregated), len(rows) // 2 + 1)
+        self.assertTrue(all(row["time"] % (30 * 60 * 1000) == 0 for row in aggregated))
+        self.assertTrue(all(row["high"] >= row["low"] for row in aggregated))
 
     def test_exact_kraken_contract_resolves(self):
         self.assertEqual(resolve_contract("PF_XAUTUSD", self.contracts)["symbol"], "PF_XAUTUSD")
