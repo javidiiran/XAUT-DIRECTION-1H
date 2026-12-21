@@ -19,7 +19,10 @@ from sklearn.preprocessing import StandardScaler
 
 from nexus.market_data import CHARTS_BASE, REST_BASE, KrakenPublicClient
 
-HORIZONS = (6, 12, 24)
+ONSET_LOOKAHEAD_HOURS = 6
+ONSET_MIN_RETURN_ATR = 1.0
+ONSET_MIN_PATH_EFFICIENCY = 0.35
+ONSET_MIN_DIRECTIONAL_PERSISTENCE = 0.58
 CLASSES = ("bearish", "neutral", "bullish")
 FAMILIES = {
     "order_flow": ("vpin", "vpin_imbalance", "vpin_trend", "cvd_6", "cvd_24",
@@ -448,48 +451,83 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
     return output
 
 
-def label_future(candles: list[dict[str, float]], feature_rows: list[dict[str, Any]],
-                 horizon: int, threshold_atr: float = 0.75) -> list[dict[str, Any]]:
-    """Three-class future-return labels; threshold is known at prediction time."""
-    if horizon not in HORIZONS:
-        raise ValueError(f"horizon must be one of {HORIZONS}")
+def label_trend_onset(candles: list[dict[str, float]], feature_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Label the start of a new persistent trend after a quiet preceding 6h."""
     index_by_ts = {int(row["timestamp"]): i for i, row in enumerate(candles)}
     result = []
     for features in feature_rows:
         i = index_by_ts.get(int(features["timestamp"]))
-        if i is None:
+        if i is None or i < 6 or i + ONSET_LOOKAHEAD_HOURS >= len(candles):
             continue
-        target_timestamp = int(features["timestamp"]) + horizon * 3_600_000
-        target_i = index_by_ts.get(target_timestamp)
-        if target_i is None:
-            continue
-        current = float(candles[i]["close"])
-        future = float(candles[target_i]["close"])
+        target_i = i + ONSET_LOOKAHEAD_HOURS
+        current, future = float(candles[i]["close"]), float(candles[target_i]["close"])
         tr_window = []
         for j in range(max(1, i-13), i+1):
             previous = float(candles[j-1]["close"])
             tr_window.append(max(float(candles[j]["high"])-float(candles[j]["low"]),
                                  abs(float(candles[j]["high"])-previous),
                                  abs(float(candles[j]["low"])-previous)))
-        atr_pct = (sum(tr_window) / len(tr_window)) / current if tr_window else 0.0
-        forward_return = future / current - 1.0
-        barrier = max(0.001, threshold_atr * atr_pct * math.sqrt(horizon))
-        path_closes = np.asarray([float(candles[j]["close"]) for j in range(i, target_i + 1)], dtype=float)
-        path_returns = np.diff(np.log(path_closes))
-        directional_efficiency = abs(float(np.log(future / current))) / max(float(np.sum(np.abs(path_returns))), 1e-12)
-        if forward_return > 0:
-            persistence = float(np.mean(path_returns > 0)) if len(path_returns) else 0.0
-        elif forward_return < 0:
-            persistence = float(np.mean(path_returns < 0)) if len(path_returns) else 0.0
+        atr = sum(tr_window) / max(len(tr_window), 1)
+        prior_move_atr = abs(current-float(candles[i-6]["close"])) / max(atr*math.sqrt(6), 1e-12)
+        forward_return = future/current-1.0
+        barrier = max(0.001, ONSET_MIN_RETURN_ATR*(atr/current)*math.sqrt(ONSET_LOOKAHEAD_HOURS))
+        path = np.asarray([float(candles[j]["close"]) for j in range(i,target_i+1)])
+        path_returns = np.diff(np.log(path))
+        efficiency = abs(float(np.log(future/current))) / max(float(np.sum(np.abs(path_returns))),1e-12)
+        persistence = (float(np.mean(path_returns>0)) if forward_return>0 else
+                       float(np.mean(path_returns<0)) if forward_return<0 else 0.0)
+        if prior_move_atr <= 0.85 and forward_return >= barrier and efficiency >= ONSET_MIN_PATH_EFFICIENCY and persistence >= ONSET_MIN_DIRECTIONAL_PERSISTENCE:
+            label = "bullish"
+        elif prior_move_atr <= 0.85 and forward_return <= -barrier and efficiency >= ONSET_MIN_PATH_EFFICIENCY and persistence >= ONSET_MIN_DIRECTIONAL_PERSISTENCE:
+            label = "bearish"
         else:
-            persistence = 0.0
-        label = ("bullish" if forward_return >= barrier and directional_efficiency >= 0.30 and persistence >= 0.52
-                 else "bearish" if forward_return <= -barrier and directional_efficiency >= 0.30 and persistence >= 0.52
-                 else "neutral")
-        result.append({**features, "actual": label, "forward_return": forward_return,
-                       "path_efficiency": directional_efficiency, "directional_persistence": persistence,
-                       "label_barrier": barrier, "label_end_timestamp": int(candles[target_i]["timestamp"])})
+            label = "neutral"
+        result.append({**features,"actual":label,"forward_return":forward_return,
+                       "prior_move_atr":prior_move_atr,"path_efficiency":efficiency,
+                       "directional_persistence":persistence,"label_barrier":barrier,
+                       "label_end_timestamp":int(candles[target_i]["timestamp"])})
     return result
+
+
+def score_trend_onset(features: dict[str, Any]) -> dict[str, Any]:
+    """Transparent 0-100 weighted score for the beginning of a 1H BTC trend."""
+    components = {
+        "momentum": (25, [("tsmom_vol_scaled_6",1,2),("tsmom_slope_6",1,0.001),
+                         ("tsmom_efficiency_6",1,1)]),
+        "structure": (25, [("ema_spread_6_24",1,0.01),("macd_hist_atr",1,1),
+                          ("dmi_spread_14",1,50)]),
+        "order_flow": (20, [("trade_imbalance_6",1,1),("vpin_imbalance",1,1),("cmf_20",1,1)]),
+        "volatility_jump": (15, [("jump_signed_24",1,3),("relative_volume_24",1,3),
+                                ("volatility_ratio",1,2)]),
+        "futures": (10, [("funding_rate_change_6",-1,0.001),("open_interest_change_6",1,0.05),
+                         ("futures_basis_pct",-1,0.002)]),
+        "range_exhaustion": (5, [("bollinger_z_20",1,2),("stochastic_k_14",1,100)]),
+    }
+    weighted, available, detail = 0.0, 0.0, {}
+    for family,(weight,items) in components.items():
+        vals=[]
+        for key,direction,scale in items:
+            value=_finite(features.get(key))
+            if value is not None:
+                vals.append(max(-1.0,min(1.0,direction*value/max(scale,1e-12))))
+        if vals:
+            score=float(np.mean(vals))
+            weighted += weight*score
+            available += weight
+            detail[family]={"weight":weight,"directional_score":round(score,4),"feature_count":len(vals)}
+    if not available:
+        return {"bullish_score":0.0,"bearish_score":0.0,"alert":"no_data","families":detail}
+    signed=weighted/available
+    bullish,bearish=50+50*signed,50-50*signed
+    slope=_finite(features.get("tsmom_slope_6")) or 0.0
+    flow=_finite(features.get("trade_imbalance_6"))
+    participation=(_finite(features.get("relative_volume_24")) or 0.0)>=1.15
+    aligned_flow=flow is None or (flow>0 if signed>0 else flow<0)
+    alert=("bullish_start" if bullish>=70 and bullish-bearish>=20 and slope>0 and participation and aligned_flow
+           else "bearish_start" if bearish>=70 and bearish-bullish>=20 and slope<0 and participation and aligned_flow
+           else "watch")
+    return {"bullish_score":round(bullish,2),"bearish_score":round(bearish,2),
+            "available_weight_pct":round(available,2),"alert":alert,"families":detail}
 
 
 def _metrics(actual: list[str], predicted: list[str], probabilities: list[list[float]] | None = None) -> dict[str, Any]:
@@ -634,36 +672,26 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "vix_external_series": bool(vix),
         "btc_implied_vol_series": bool(btc_iv),
     }
-    for horizon in HORIZONS:
-        labeled = label_future(candles, features, horizon)
-        full = walk_forward(labeled, list(FAMILIES))
-        ablations = {}
-        for omitted in FAMILIES:
-            selected = [name for name in FAMILIES if name != omitted]
-            ablations[f"without_{omitted}"] = walk_forward(labeled, selected)
-        single_family = {name: walk_forward(labeled, [name]) for name in FAMILIES}
-        results[f"{horizon}h"] = {"samples": len(labeled), "combined": full,
-                                  "single_family": single_family, "ablation": ablations}
+    labeled = label_trend_onset(candles, features)
+    full = walk_forward(labeled, list(FAMILIES))
+    ablations = {f"without_{omitted}": walk_forward(labeled,[name for name in FAMILIES if name!=omitted]) for omitted in FAMILIES}
+    single_family = {name:walk_forward(labeled,[name]) for name in FAMILIES}
+    latest_score = score_trend_onset(features[-1]) if features else {"alert":"no_data"}
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-        "motor": {"id": "motor_02", "name": "Four-family research", "independent": True, "report_schema": "direction.motor.v1"},
-        "scope": {"symbol": "PF_XBTUSD", "primary_timeframe": "1h", "candle_interval_hours": 1, "feature_history_hours": 72, "horizons_hours": list(HORIZONS),
-                  "classes": list(CLASSES), "production_engine_modified": False},
+        "motor": {"id":"motor_02","name":"BTC 1H Trend-Onset Detector","independent":True,"report_schema":"direction.motor.v2"},
+        "scope": {"symbol":"PF_XBTUSD","primary_timeframe":"1h","objective":"detect beginning of bullish, bearish or neutral BTC trend on completed 1H candles only","classes":list(CLASSES),"production_engine_modified":False},
         "family_availability": availability,
-        "feature_timing": {"unit": "closed 1-hour candles", "lookbacks_hours": [1, 3, 6, 12, 24, 48, 72], "rule": "Each feature row is computed at the close of a 1H candle using its trailing hourly history; 6h/12h/24h are future target horizons, not the feature timeframe."},
-        "label": {"method": "future close return vs contemporaneous ATR-scaled barrier plus path efficiency and directional persistence",
-                  "threshold_atr": 0.75, "minimum_path_efficiency": 0.30,
-                  "minimum_directional_persistence": 0.52,
-                  "neutral": "inside barrier or insufficient directional persistence/path efficiency"},
-        "validation": {"method": "expanding walk-forward, chronological blocks, purged overlapping labels",
-                       "minimum_training_rows": 500, "test_block_hours": 168,
-                       "metrics": ["precision", "recall", "f1", "balanced_accuracy", "macro_f1", "matthews_correlation", "log_loss", "multiclass_brier_score", "class_coverage", "confusion_matrix"]},
-        "results": results,
+        "feature_timing":{"unit":"completed 1H candles","rule":"one signal decision at each completed hourly candle; no lower timeframe or other asset"},
+        "onset_definition":{"training_lookahead_hours":ONSET_LOOKAHEAD_HOURS,"prior_6h_move_atr_max":0.85,"future_return_atr_min":ONSET_MIN_RETURN_ATR,"path_efficiency_min":ONSET_MIN_PATH_EFFICIENCY,"directional_persistence_min":ONSET_MIN_DIRECTIONAL_PERSISTENCE},
+        "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_exhaustion":5},"alert_threshold":70,"minimum_directional_margin":20,"missing_families":"renormalize available weights"},
+        "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows":500,"test_block_hours":ONSET_LOOKAHEAD_HOURS,"metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
+        "results":{"trend_onset":{"samples":len(labeled),"combined":full,"single_family":single_family,"ablation":ablations},"latest_weighted_score":latest_score},
         "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
                         "VIX is an external risk proxy, not a BTC volatility index. BTC implied volatility is separately optional.",
                         "Missing external families are median-imputed with missingness indicators; their availability is explicitly reported.",
                         "Candle-derived volume indicators are contextual proxies and do not replace aggressor-side trade flow.",
-                        "80% performance is not assumed; it must be demonstrated by each horizon's unseen predictions.",
+                        "80% performance is not assumed; it must be demonstrated by unseen predictions for the single 1H trend-onset target.",
                         "This is research only; no order execution or production integration."],
     }
 
@@ -732,7 +760,7 @@ def main() -> None:
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"output": str(output), "candles": len(candles),
                       "family_availability": report["family_availability"],
-                      "horizons": {h: report["results"][h]["combined"]["oos"] for h in report["results"]}},
+                      "trend_onset_oos": report["results"]["trend_onset"]["combined"]["oos"], "latest_weighted_score": report["results"]["latest_weighted_score"]},
                      ensure_ascii=False, indent=2))
 
 
