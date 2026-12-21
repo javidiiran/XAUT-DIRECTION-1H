@@ -6,6 +6,7 @@ from scripts.four_family_research import (
     parse_open_interest_analytics, add_open_interest_changes, estimate_vpin_bucket_volume,
     _wilder_rsi, _wilder_dmi,
     walk_forward, evaluate_fixed_weighted_score, ONSET_LOOKAHEAD_HOURS, FAMILIES, suppress_repeated_onset,
+    CORE_FAMILIES, MODEL_VARIANTS, run_ten_model_experiment,
 )
 
 
@@ -59,6 +60,28 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertTrue(report["motor"]["independent"])
         for family in FAMILIES:
             self.assertTrue(FAMILIES[family])
+
+    def test_ten_variants_share_all_four_families_and_use_technical_addons(self):
+        self.assertEqual(len(MODEL_VARIANTS), 10)
+        rows = label_hourly_trend_state(self.make_candles(420), build_features(self.make_candles(420)))
+        report = run_ten_model_experiment(rows)
+        self.assertEqual(set(report["models"]), set(MODEL_VARIANTS))
+        for model in report["models"].values():
+            self.assertEqual(tuple(model["core_families_present"]), CORE_FAMILIES)
+            self.assertAlmostEqual(sum(model["family_weights_pct"].values()), 100.0)
+            self.assertGreater(model["feature_count"], 0)
+            self.assertIn("evaluation", model)
+
+    def test_new_technical_features_are_point_in_time_and_finite(self):
+        features = build_features(self.make_candles(180))
+        last = features[-1]
+        for key in ("rsi_7", "rsi_21", "macd_line_atr", "macd_signal_atr",
+                    "macd_hist_slope_3", "ema_spread_12_26", "stochastic_k_14",
+                    "stochastic_d_3", "cci_20", "supertrend_direction",
+                    "supertrend_distance_atr"):
+            self.assertIn(key, last)
+            self.assertTrue(np.isfinite(last[key]), key)
+        self.assertIn(last["supertrend_direction"], (-1.0, 1.0))
 
     def test_trend_onset_labels_are_three_class_and_hourly(self):
         candles = self.make_candles(420)
