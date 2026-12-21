@@ -963,12 +963,12 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     labeled = label_trend_onset(candles, features)
     full = walk_forward(labeled, list(FAMILIES))
     state_labeled = label_hourly_trend_state(candles, features)
-    state_all = walk_forward(state_labeled, list(FAMILIES), min_train=300, test_block=120)
+    state_all = walk_forward(state_labeled, list(FAMILIES), min_train=200, test_block=120)
     state_core_families = ["time_series_momentum", "trend_structure", "volatility", "volume_flow"]
-    state_core = walk_forward(state_labeled, state_core_families, min_train=300, test_block=120)
+    state_core = walk_forward(state_labeled, state_core_families, min_train=200, test_block=120)
     state_core_flow = walk_forward(
         state_labeled, state_core_families + ["order_flow", "price_jump"],
-        min_train=300, test_block=120
+        min_train=200, test_block=120
     )
     score_families = {"momentum", "structure", "order_flow", "volatility_jump", "futures", "range_breakout"}
     weighted_score = evaluate_fixed_weighted_score(labeled)
@@ -1001,7 +1001,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "feature_timing":{"unit":"completed 1H candles","rule":"one signal decision at each completed hourly candle; no lower timeframe or other asset"},
         "onset_definition":{"training_lookahead_hours":ONSET_LOOKAHEAD_HOURS,"prior_6h_move_atr_max":0.85,"future_return_atr_min":ONSET_MIN_RETURN_ATR,"path_efficiency_min":ONSET_MIN_PATH_EFFICIENCY,"directional_persistence_min":ONSET_MIN_DIRECTIONAL_PERSISTENCE},
         "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_breakout":5},"alert_threshold":70,"minimum_directional_margin":20,"repeat_alert_policy":"one alert only on transition; suppress same-direction condition already present on previous closed 1H candle","missing_families":"renormalize available weights"},
-        "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows_hourly_state":300,"test_block_hours_hourly_state":120,"purge":"all training labels ending at or after test start are excluded","metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
+        "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows_hourly_state":200,"test_block_hours_hourly_state":120,"purge":"all training labels ending at or after test start are excluded","metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
         "results":{"hourly_trend_state":{"samples":len(state_labeled),"label_definition":"6h primary direction with 12h/24h persistence confirmation; no quiet-period/onset requirement","combined_all_families":state_all,"trend_core_filter":state_core,"trend_core_plus_flow_filter":state_core_flow}, "trend_onset_legacy":{"samples":len(labeled),"combined":full,"class_weight_variants":weight_variants,"single_family":single_family,"ablation":ablations},
                    "weighted_score_backtest":{"combined":weighted_score,"single_family":weighted_score_single,"ablation":weighted_score_ablation},
                    "latest_weighted_score":latest_score},
@@ -1098,7 +1098,8 @@ def main() -> None:
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"output": str(output), "candles": len(candles),
                       "family_availability": report["family_availability"],
-                      "trend_onset_oos": report["results"]["trend_onset"]["combined"]["oos"], "weighted_score_backtest": report["results"]["weighted_score_backtest"]["combined"]["oos"], "latest_weighted_score": report["results"]["latest_weighted_score"]},
+                      "hourly_trend_state_oos": report["results"]["hourly_trend_state"]["combined_all_families"]["oos"],
+                      "hourly_trend_state_core_oos": report["results"]["hourly_trend_state"]["trend_core_filter"]["oos"], "weighted_score_backtest": report["results"]["weighted_score_backtest"]["combined"]["oos"], "latest_weighted_score": report["results"]["latest_weighted_score"]},
                      ensure_ascii=False, indent=2))
 
 
