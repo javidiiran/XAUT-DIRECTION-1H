@@ -69,6 +69,11 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertGreater(score["bullish_score"], score["bearish_score"])
         self.assertEqual(score["alert"], "bullish_start")
         self.assertAlmostEqual(score["bullish_score"] + score["bearish_score"], 100.0)
+        bearish_features = {key: -value for key, value in features.items()}
+        bearish_features["relative_volume_24"] = 2.0
+        bearish = score_trend_onset(bearish_features)
+        self.assertGreater(bearish["bearish_score"], bearish["bullish_score"])
+        self.assertEqual(bearish["alert"], "bearish_start")
 
 
     def test_walk_forward_never_trains_on_overlapping_forward_labels(self):
