@@ -759,7 +759,7 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
                 "last_success_at": previous.get("last_success_at") if isinstance(previous, dict) else None,
                 "direction": previous.get("direction") if isinstance(previous, dict) else None,
                 "stage": previous.get("stage") if isinstance(previous, dict) else None,
-                "engines": previous.get("engines") if isinstance(previous, dict) else {},
+                "engine": "NEXUS-1H",
                 "last_closed_candle_time": previous.get("last_closed_candle_time") if isinstance(previous, dict) else None,
                 "report_text": previous.get("report_text") if isinstance(previous, dict) else "",
             }
