@@ -40,6 +40,20 @@ class BacktestTrendTests(unittest.TestCase):
         self.assertAlmostEqual(result["directional_precision"], .5)
         self.assertAlmostEqual(result["directional_coverage"], 2 / 3, places=3)
 
+    def test_three_class_metrics_include_per_class_f1_and_balanced_accuracy(self):
+        rows = [
+            {"actual": "bullish", "pred": "bullish"},
+            {"actual": "bullish", "pred": "neutral"},
+            {"actual": "bearish", "pred": "bearish"},
+            {"actual": "neutral", "pred": "neutral"},
+        ]
+        result = _confusion_metrics(rows, "pred")
+        self.assertAlmostEqual(result["balanced_accuracy"], (0.5 + 1.0 + 1.0) / 3, places=4)
+        self.assertAlmostEqual(result["classes"]["bullish"]["f1"], 2 / 3, places=4)
+        self.assertAlmostEqual(result["classes"]["bearish"]["f1"], 1.0, places=4)
+        self.assertAlmostEqual(result["classes"]["neutral"]["f1"], 2 / 3, places=4)
+        self.assertIn("macro_f1", result)
+
     def test_selective_metrics_applies_confidence_and_score_abstention(self):
         rows = [
             {"candidate": "bullish", "actual": "bullish", "candidate_confidence": 90, "candidate_score": 65},
