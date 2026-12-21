@@ -10,21 +10,23 @@
       "1h": {
         "direction": "bearish",
         "stage": "middle",
-        "four_hour_confirmed": true,
-        "market_direction_allowed": true,
+        "four_hour_confirmed": false,
+        "market_direction_allowed": false,
         "start_15m_ready": false,
-        "start_30m_ready": true
+        "start_30m_ready": false
       }
     },
     "PF_UNIUSD": {
       "1h": {
-        "direction": "neutral",
-        "stage": "range",
+        "direction": "bearish",
+        "stage": "early",
         "four_hour_confirmed": false,
         "market_direction_allowed": false,
         "start_15m_ready": false,
         "start_30m_ready": false
       }
     }
-  }
+  },
+  "btc_lifecycle_1h_direction": "bearish",
+  "btc_lifecycle_1h_stage_key": "bearish:middle"
 }
