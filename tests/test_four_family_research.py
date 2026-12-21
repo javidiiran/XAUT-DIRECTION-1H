@@ -62,7 +62,7 @@ class FourFamilyResearchTests(unittest.TestCase):
             self.assertTrue(FAMILIES[family])
 
     def test_ten_variants_share_all_four_families_and_use_technical_addons(self):
-        self.assertEqual(len(MODEL_VARIANTS), 10)
+        self.assertEqual(len(MODEL_VARIANTS), 11)
         rows = label_hourly_trend_state(self.make_candles(420), build_features(self.make_candles(420)))
         report = run_ten_model_experiment(rows)
         self.assertEqual(set(report["models"]), set(MODEL_VARIANTS))
@@ -82,6 +82,12 @@ class FourFamilyResearchTests(unittest.TestCase):
             self.assertIn(key, last)
             self.assertTrue(np.isfinite(last[key]), key)
         self.assertIn(last["supertrend_direction"], (-1.0, 1.0))
+        for key in ("smc_bos_signed", "smc_liquidity_sweep_signed",
+                    "smc_order_block_distance_atr", "sqzmom_value_atr",
+                    "sqzmom_squeeze_on", "sqzmom_momentum_slope_3"):
+            self.assertIn(key, last)
+            self.assertTrue(np.isfinite(last[key]), key)
+        self.assertIn(last["sqzmom_squeeze_on"], (0.0, 1.0))
 
     def test_trend_onset_labels_are_three_class_and_hourly(self):
         candles = self.make_candles(420)
