@@ -129,6 +129,7 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertIn(result["status"], ("evaluated", "insufficient_history_or_class_coverage"))
         if result["status"] == "evaluated":
             for fold in result["folds"]:
+                self.assertLess(fold["max_train_label_end_timestamp"], fold["test_start"])
                 self.assertLess(fold["test_start"], fold["test_end"] + 1)
 
     def test_hourly_feature_history_rejects_missing_candle(self):
