@@ -49,5 +49,37 @@ class DirectionModel10Tests(unittest.TestCase):
         self.assertEqual(result["status"], "insufficient_history")
 
 
+    def test_classifier_fits_on_synthetic_three_class_history(self):
+        import math
+        import random
+
+        rng = random.Random(17)
+        price = 100.0
+        candles = []
+        for index in range(900):
+            phase = (index // 90) % 3
+            drift = (0.0025, -0.0025, 0.0)[phase]
+            change = drift + rng.gauss(0.0, 0.0015)
+            open_price = price
+            close_price = price * math.exp(change)
+            high = max(open_price, close_price) * 1.002
+            low = min(open_price, close_price) * 0.998
+            candles.append({
+                "time": 1_700_000_000_000 + index * 3_600_000,
+                "open": open_price,
+                "high": high,
+                "low": low,
+                "close": close_price,
+                "volume": 1000.0 + 100.0 * math.sin(index / 7.0),
+            })
+            price = close_price
+
+        result = classify_direction_model10(candles)
+        self.assertEqual(result["status"], "ok", result)
+        self.assertEqual(set(result["probabilities"]), {"bearish", "neutral", "bullish"})
+        self.assertAlmostEqual(sum(result["probabilities"].values()), 100.0, places=1)
+        self.assertGreaterEqual(result["training_samples"], 200)
+
+
 if __name__ == "__main__":
     unittest.main()
