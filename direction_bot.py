@@ -16,8 +16,7 @@ import requests
 
 from nexus.market_data import KrakenPublicClient
 from nexus.btc_regime import _classify_timeframe
-from direction_model10 import classify_direction_model10
-from nexus.multitimeframe import fuse_lower_timeframes, normalize_seven_state
+from nexus.multitimeframe import fuse_lower_timeframes
 from nexus.telegram_charts import fetch_direction_charts
 from nexus.report_indicators import build_extended_report
 
@@ -30,7 +29,7 @@ LISTENER_WORKFLOW = "direction-listener.yml"
 LISTENER_WINDOW_SECONDS = 5 * 60 * 60 + 40 * 60
 LONG_POLL_SECONDS = 15
 TELEGRAM_API = "https://api.telegram.org"
-TIMEFRAMES = {"1h": ("1h", 3600, 800), "4h": ("4h", 14400, 1040), "1d": ("1d", 86400, 6240)}
+TIMEFRAMES = {"1h": ("1h", 3600, 800)}
 TEHRAN = ZoneInfo("Asia/Tehran")
 HTTP = requests.Session()
 
@@ -105,9 +104,8 @@ def read_state() -> tuple[dict[str, Any], str | None]:
     state.setdefault("selected_timeframes", {})
     state.setdefault("asset_enabled", {})
     legacy_timeframe = state.pop("timeframe", None)
-    if legacy_timeframe in TIMEFRAMES:
-        for symbol in state["selected_symbols"]:
-            state["selected_timeframes"].setdefault(symbol, legacy_timeframe)
+    for symbol in state["selected_symbols"]:
+        state["selected_timeframes"][symbol] = "1h"
     state.setdefault("recent_symbols", [])
     state.setdefault("last_state", {})
     state.setdefault("telegram_offset", 0)
@@ -352,14 +350,10 @@ def inline_confirm_asset(symbol: str) -> dict[str, Any]:
 
 
 def inline_asset_timeframes(selected: str | None = None) -> dict[str, Any]:
-    rows = [[
-        {"text": ("✓ " if selected == tf else "") + label, "callback_data": f"asset_tf_pick:{tf}"}
-        for tf, label in (("1h", "۱ ساعته"), ("4h", "۴ ساعته"), ("1d", "۱ روزه"))
-    ]]
-    rows.append([{"text": "✅ افزودن ارز با این تایم‌فریم", "callback_data": "asset_tf_confirm"}])
+    rows = [[{"text": "✓ تایم‌فریم ثابت موتور NEXUS-1H", "callback_data": "asset_tf_pick:1h"}]]
+    rows.append([{"text": "✅ افزودن ارز با تایم‌فریم یک‌ساعته", "callback_data": "asset_tf_confirm"}])
     rows.append([{"text": "لغو", "callback_data": "asset_cancel"}])
     return {"inline_keyboard": rows}
-
 
 def _chat_id(update: dict[str, Any]) -> str:
     if update.get("message"):
@@ -567,141 +561,46 @@ def tehran_now() -> str:
 
 
 def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_report: str = "") -> str:
-    direction = result.get("direction_fa", "نامشخص")
-    nexus_engine = result.get("nexus_engine") or {}
-    stage = (
-        nexus_engine.get("stage_fa", "نامشخص")
-        if timeframe == "1h" and nexus_engine
-        else result.get("stage_fa", "نامشخص")
-    )
-    direction_label = (
-        "جهت Model 10" if timeframe == "1h" and result.get("model10_status") == "ok"
-        else "جهت NEXUS-1H (جایگزین در نبود Model 10)" if timeframe == "1h"
-        else "جهت روند"
-    )
-    stage_label = "مرحله NEXUS-1H" if timeframe == "1h" and nexus_engine else "مرحله روند"
-    confidence = result.get("confidence")
-    score = result.get("trend_score")
-    strength = result.get("trend_strength_fa", "نامشخص")
     return (
-        f"‏DIRECTION | تغییر وضعیت روند\n"
-        f"ارز: {symbol}\n"
-        f"تایم‌فریم پایش: {timeframe.upper()}\n"
-        f"{direction_label}: {direction}\n"
-        f"{stage_label}: {stage}\n"
-        f"قدرت روند: {strength}\n"
-        f"امتیاز جهت: {score if score is not None else '—'}\n"
-        f"اطمینان: {confidence if confidence is not None else '—'}٪\n"
-        f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
-        f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
+        f"‏DIRECTION | موتور فعال: NEXUS-1H\\n"
+        f"ارز: {symbol}\\n"
+        f"تایم‌فریم تشخیص: 1H\\n"
+        f"جهت: {result.get('direction_fa', 'نامشخص')}\\n"
+        f"مرحله: {result.get('stage_fa', 'نامشخص')}\\n"
+        f"قدرت روند: {result.get('trend_strength_fa', 'نامشخص')}\\n"
+        f"امتیاز جهت: {result.get('trend_score') if result.get('trend_score') is not None else '—'}\\n"
+        f"اطمینان: {result.get('confidence') if result.get('confidence') is not None else '—'}٪\\n"
+        f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\\n"
+        f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\\n"
         f"زمان تهران: {tehran_now()}"
-        + (
-            f"\n\nموتور مستقل NEXUS-1H:\n"
-            f"جهت: {nexus_engine.get('direction_fa', 'نامشخص')} | "
-            f"مرحله: {nexus_engine.get('stage_fa', 'نامشخص')}\n"
-            f"امتیاز جهت: {nexus_engine.get('trend_score', '—')} | "
-            f"اطمینان: {nexus_engine.get('confidence', '—')}٪"
-            if timeframe == "1h" and nexus_engine else ""
-        )
-        + (
-            f"\n\nموتور جهت: Motor 2 / Model 10 | آموزش: {result.get('model10_training_samples')} نمونه"
-            f" | ویژگی‌ها: {result.get('model10_feature_count')}\n"
-            f"احتمال‌ها: نزولی {result['model10_probabilities']['bearish']}٪ | "
-            f"خنثی {result['model10_probabilities']['neutral']}٪ | "
-            f"صعودی {result['model10_probabilities']['bullish']}٪"
-            if result.get("model10_probabilities") else
-            "\n\nمدل ۱۰ در دسترس نبود؛ جهت با موتور قبلی محاسبه شد."
-            if result.get("model10_status") else ""
-        )
-        + (f"\n\n{extended_report}" if extended_report else "")
+        + (f"\\n\\n{extended_report}" if extended_report else "")
     )
-
 
 def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> dict[str, Any]:
-    resolution, seconds, bars = TIMEFRAMES[timeframe]
+    if timeframe != "1h":
+        raise ValueError("DIRECTION runs only the copied NEXUS-1H engine.")
+    resolution, seconds, bars = TIMEFRAMES["1h"]
     raw = client.get_candles(symbol, resolution, bars * seconds // 3600 + 2)
     candles = closed_candles(raw, seconds)
     if len(candles) < 200:
         raise RuntimeError(f"داده بسته‌شده کافی نیست: {len(candles)} کندل از ۲۰۰ مورد لازم")
 
     result = _classify_timeframe(candles)
-    if timeframe == "1h":
-        # 30m supplies structural/volume confirmation; 15m supplies early
-        # reversal evidence. The 5m timeframe is intentionally excluded.
-        lower_specs = {"15m": (900, 48), "30m": (1800, 72)}
-        lower_raw: dict[str, list[dict[str, Any]]] = {}
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            jobs = {
-                pool.submit(client.get_candles, symbol, tf, lookback_hours): (tf, interval)
-                for tf, (interval, lookback_hours) in lower_specs.items()
-            }
-            for job in as_completed(jobs):
-                tf, interval = jobs[job]
-                lower_raw[tf] = closed_candles(job.result(), interval)
-        result = fuse_lower_timeframes(candles, result, lower_raw)
-        # Preserve the complete NEXUS 1H classifier output before Model 10
-        # supplies its independent direction; neither engine overwrites the other.
-        result["nexus_engine"] = {
-            "status": result.get("status"),
-            "direction": result.get("direction"),
-            "direction_fa": result.get("direction_fa"),
-            "stage": result.get("stage"),
-            "stage_fa": result.get("stage_fa"),
-            "trend_score": result.get("trend_score"),
-            "confidence": result.get("confidence"),
-            "trend_strength_fa": result.get("trend_strength_fa"),
-            "evidence_fa": result.get("evidence_fa") or [],
+    # NEXUS-1H lower-timeframe fusion: 30m confirmation and 15m early
+    # reversal evidence. No legacy classifier or Model 10 is called.
+    lower_specs = {"15m": (900, 48), "30m": (1800, 72)}
+    lower_raw: dict[str, list[dict[str, Any]]] = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = {
+            pool.submit(client.get_candles, symbol, tf, lookback_hours): (tf, interval)
+            for tf, (interval, lookback_hours) in lower_specs.items()
         }
-        model10 = classify_direction_model10(candles)
-        result["model10_status"] = model10.get("status")
-        if model10.get("status") == "ok":
-            legacy_direction = result.get("direction")
-            model_direction = model10["direction"]
-            result.update({
-                "direction": model_direction,
-                "direction_fa": (
-                    "صعودی" if model_direction == "bullish"
-                    else "نزولی" if model_direction == "bearish"
-                    else "خنثی"
-                ),
-                "trend_score": model10["trend_score"],
-                "confidence": model10["confidence"],
-                "confidence_label_fa": (
-                    "بسیار بالا" if model10["confidence"] >= 85
-                    else "بالا" if model10["confidence"] >= 70
-                    else "متوسط" if model10["confidence"] >= 50
-                    else "پایین"
-                ),
-                "trend_strength_fa": (
-                    "قوی" if model10["confidence"] >= 75
-                    else "متوسط" if model10["confidence"] >= 55
-                    else "ضعیف"
-                ),
-                "model10_direction": model_direction,
-                "model10_probabilities": model10["probabilities"],
-                "model10_training_samples": model10["training_samples"],
-                "model10_feature_count": model10["feature_count"],
-                "model10_id": model10["model_id"],
-            })
-            if model_direction == "neutral":
-                result["stage"] = "range"
-                result["stage_fa"] = "رنج / بدون روند معتبر"
-            elif legacy_direction != model_direction:
-                result["stage"] = "transition"
-                result["stage_fa"] = "گذار / روند نامطمئن"
-        else:
-            result["model10_fallback_reason"] = model10.get("reason", model10.get("status"))
-            print(
-                f"Model 10 unavailable for {symbol}; retaining legacy 1H direction: "
-                f"{result['model10_fallback_reason']}",
-                flush=True,
-            )
-    else:
-        result = normalize_seven_state(result)
-
+        for job in as_completed(jobs):
+            tf, interval = jobs[job]
+            lower_raw[tf] = closed_candles(job.result(), interval)
+    result = fuse_lower_timeframes(candles, result, lower_raw)
     result["last_closed_candle_time"] = candles[-1]["time"]
     return result
-
 
 def report_current_status(state: dict[str, Any]) -> None:
     """Serve the most recent persisted scan snapshot; never query Kraken or start a scan."""
@@ -835,45 +734,14 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
                 "last_success_at": snapshot["generated_at"],
                 "direction": result.get("direction"),
                 "stage": result.get("stage"),
-                "engines": {
-                    "model10": {
-                        "status": result.get("model10_status"),
-                        "direction": result.get("model10_direction"),
-                        "probabilities": result.get("model10_probabilities"),
-                    },
-                    "nexus_1h": result.get("nexus_engine"),
-                },
+                "engine": "NEXUS-1H",
                 "last_closed_candle_time": result.get("last_closed_candle_time"),
                 "report_text": report_text,
             }
-            if timeframe == "1h":
-                nexus = result.get("nexus_engine") or {}
-                signature = {
-                    "model10": {
-                        "status": result.get("model10_status"),
-                        "direction": result.get("model10_direction"),
-                    },
-                    "nexus_1h": {
-                        "direction": nexus.get("direction"),
-                        "stage": nexus.get("stage"),
-                    },
-                }
-                previous_signature = last_state.get(symbol, {}).get(timeframe) or {}
-                changed_engines = []
-                if previous_signature.get("model10") != signature["model10"]:
-                    changed_engines.append("Model 10")
-                if previous_signature.get("nexus_1h") != signature["nexus_1h"]:
-                    changed_engines.append("NEXUS-1H")
-            else:
-                signature = {"direction": result.get("direction"), "stage": result.get("stage")}
-                changed_engines = (
-                    ["Direction"]
-                    if last_state.get(symbol, {}).get(timeframe) != signature else []
-                )
-            if changed_engines:
-                send_message(
-                    f"🔔 تغییر خروجی موتور: {', '.join(changed_engines)}\n\n{report_text}"
-                )
+            signature = {"direction": result.get("direction"), "stage": result.get("stage")}
+            changed = last_state.get(symbol, {}).get(timeframe) != signature
+            if changed:
+                send_message(f"🔔 تغییر خروجی موتور NEXUS-1H\\n\\n{report_text}")
                 charts = fetch_direction_charts(symbol, client)
                 if len(charts) != 3:
                     raise RuntimeError("تعداد تصاویر تولیدشده کمتر از سه تصویر است")
