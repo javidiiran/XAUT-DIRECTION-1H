@@ -40,6 +40,9 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertIsNone(last["vix_level"])
         self.assertEqual(last["feature_timeframe"], "1h")
         self.assertEqual(last["feature_history_hours"], 72)
+        report = run_research(candles)
+        self.assertEqual(report["motor"]["id"], "motor_02")
+        self.assertTrue(report["motor"]["independent"])
         for family in FAMILIES:
             self.assertTrue(FAMILIES[family])
 
