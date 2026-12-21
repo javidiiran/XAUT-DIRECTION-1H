@@ -562,18 +562,18 @@ def tehran_now() -> str:
 
 def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_report: str = "") -> str:
     return (
-        f"‏DIRECTION | موتور فعال: NEXUS-1H\\n"
-        f"ارز: {symbol}\\n"
-        f"تایم‌فریم تشخیص: 1H\\n"
-        f"جهت: {result.get('direction_fa', 'نامشخص')}\\n"
-        f"مرحله: {result.get('stage_fa', 'نامشخص')}\\n"
-        f"قدرت روند: {result.get('trend_strength_fa', 'نامشخص')}\\n"
-        f"امتیاز جهت: {result.get('trend_score') if result.get('trend_score') is not None else '—'}\\n"
-        f"اطمینان: {result.get('confidence') if result.get('confidence') is not None else '—'}٪\\n"
-        f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\\n"
-        f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\\n"
+        f"‏DIRECTION | موتور فعال: NEXUS-1H\n"
+        f"ارز: {symbol}\n"
+        f"تایم‌فریم تشخیص: 1H\n"
+        f"جهت: {result.get('direction_fa', 'نامشخص')}\n"
+        f"مرحله: {result.get('stage_fa', 'نامشخص')}\n"
+        f"قدرت روند: {result.get('trend_strength_fa', 'نامشخص')}\n"
+        f"امتیاز جهت: {result.get('trend_score') if result.get('trend_score') is not None else '—'}\n"
+        f"اطمینان: {result.get('confidence') if result.get('confidence') is not None else '—'}٪\n"
+        f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
+        f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
         f"زمان تهران: {tehran_now()}"
-        + (f"\\n\\n{extended_report}" if extended_report else "")
+        + (f"\n\n{extended_report}" if extended_report else "")
     )
 
 def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> dict[str, Any]:
@@ -741,7 +741,7 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
             signature = {"direction": result.get("direction"), "stage": result.get("stage")}
             changed = last_state.get(symbol, {}).get(timeframe) != signature
             if changed:
-                send_message(f"🔔 تغییر خروجی موتور NEXUS-1H\\n\\n{report_text}")
+                send_message(f"🔔 تغییر خروجی موتور NEXUS-1H\n\n{report_text}")
                 charts = fetch_direction_charts(symbol, client)
                 if len(charts) != 3:
                     raise RuntimeError("تعداد تصاویر تولیدشده کمتر از سه تصویر است")
