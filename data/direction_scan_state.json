@@ -14,8 +14,8 @@
     },
     "PF_UNIUSD": {
       "1h": {
-        "direction": "neutral",
-        "stage": "range"
+        "direction": "bearish",
+        "stage": "middle"
       }
     }
   }
