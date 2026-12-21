@@ -5,7 +5,8 @@ import unittest
 
 from unittest.mock import patch
 
-from direction_bot import closed_candles, inline_remove_symbols, main_menu, main_menu_keyboard, process_callback, remove_selected_symbol, report_current_status, resolve_contract, scan_selected_assets
+from direction_bot import closed_candles, fetch_futures_contracts, inline_remove_symbols, main_menu, main_menu_keyboard, process_callback, remove_selected_symbol, report_current_status, resolve_contract, scan_selected_assets
+from nexus.market_data import KrakenPublicClient
 from nexus.btc_regime import _classify_timeframe
 from nexus.telegram_charts import render_direction_chart
 
@@ -34,6 +35,32 @@ class DirectionTests(unittest.TestCase):
             {"symbol": "PF_XAUTUSD", "pair": "XAUT:USD", "tag": "perpetual"},
             {"symbol": "PF_XBTUSD", "pair": "XBT:USD", "tag": "perpetual"},
         ]
+
+    def test_contract_selector_keeps_open_markets_and_excludes_closed_underlyings(self):
+        rows = [
+            {"symbol": "PF_XAUTUSD", "tag": "perpetual", "isUnderlyingMarketClosed": False},
+            {"symbol": "PF_XBTUSD", "tag": "perpetual", "isUnderlyingMarketClosed": True},
+            {"symbol": "PF_ETHUSD", "tag": "perpetual"},
+        ]
+        response = type("Response", (), {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: {"tickers": rows},
+        })()
+        with patch("direction_bot.HTTP.get", return_value=response):
+            contracts = fetch_futures_contracts()
+        self.assertEqual([row["symbol"] for row in contracts], ["PF_XAUTUSD", "PF_ETHUSD"])
+
+    def test_market_universe_keeps_open_underlying_and_excludes_closed(self):
+        client = KrakenPublicClient()
+        rows = [
+            {"symbol": "PF_XAUTUSD", "pair": "XAUT:USD", "tag": "perpetual", "isUnderlyingMarketClosed": False},
+            {"symbol": "PF_XBTUSD", "pair": "XBT:USD", "tag": "perpetual", "isUnderlyingMarketClosed": True},
+            {"symbol": "PF_ETHUSD", "pair": "ETH:USD", "tag": "perpetual"},
+        ]
+        with patch.object(client, "_get", return_value={"tickers": rows}), \
+             patch.object(client, "_spot_crypto_asset_names", return_value={"XAUT", "XBT", "ETH"}):
+            tickers = client.get_perpetual_tickers()
+        self.assertEqual([row["symbol"] for row in tickers], ["PF_XAUTUSD", "PF_ETHUSD"])
 
     def test_exact_kraken_contract_resolves(self):
         self.assertEqual(resolve_contract("PF_XAUTUSD", self.contracts)["symbol"], "PF_XAUTUSD")
