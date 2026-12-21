@@ -518,7 +518,6 @@ def analyze_asset(candles_1h: list[dict], candles_4h: list[dict],
         "stage_fa": stage_fa,
         "trend_strength_fa": "زیاد" if abs(one_hour.get("trend_score", 0)) >= 65 else
                              "متوسط" if abs(one_hour.get("trend_score", 0)) >= 35 else "ضعیف",
-        "confidence": abs(one_hour.get("trend_score", 0)),
         "adx14": (one_hour.get("dmi_adx14") or {}).get("adx"),
         "scan_direction_4h": h4_direction,
         "four_hour_confirmed": candidate_direction != "unknown",
