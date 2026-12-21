@@ -88,7 +88,7 @@ class FourFamilyResearchTests(unittest.TestCase):
         features = build_features(candles)
         self.assertEqual(set(FAMILIES), {
             "order_flow", "price_jump", "time_series_momentum",
-            "volatility", "trend_structure", "futures_context",
+            "volatility", "trend_structure", "volume_flow", "mean_reversion", "futures_context",
         })
         last = features[-1]
         for family in FAMILIES.values():
@@ -101,7 +101,7 @@ class FourFamilyResearchTests(unittest.TestCase):
         candles = self.make_candles(120)
         end = candles[-1]["timestamp"]
         trades = [
-            {"timestamp": end - 2 * 3_600_000 + i * 1000,
+            {"timestamp": end - 30 * 60_000 + i * 1000,
              "side": "buy" if i % 3 else "sell", "volume": 2.0}
             for i in range(30)
         ]
@@ -135,6 +135,23 @@ class FourFamilyResearchTests(unittest.TestCase):
             self.assertLessEqual(row["tsmom_efficiency_6"], 1.0 + 1e-9)
             self.assertGreaterEqual(row["tsmom_efficiency_24"], 0.0)
             self.assertLessEqual(row["tsmom_efficiency_24"], 1.0 + 1e-9)
+
+    def test_path_aware_labels_record_efficiency_and_persistence(self):
+        candles = self.make_candles(420)
+        features = build_features(candles)
+        rows = label_future(candles, features, 6)
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertGreaterEqual(row["path_efficiency"], 0.0)
+            self.assertLessEqual(row["path_efficiency"], 1.0 + 1e-9)
+            self.assertGreaterEqual(row["directional_persistence"], 0.0)
+            self.assertLessEqual(row["directional_persistence"], 1.0)
+            self.assertIn(row["actual"], ("bullish", "bearish", "neutral"))
+
+    def test_feature_cutoff_is_candle_close_not_open(self):
+        features = build_features(self.make_candles(100))
+        self.assertEqual(features[-1]["feature_cutoff_timestamp"],
+                         features[-1]["timestamp"] + 3_600_000)
 
 
 if __name__ == "__main__":
