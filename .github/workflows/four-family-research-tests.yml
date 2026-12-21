@@ -1,0 +1,28 @@
+name: DIRECTION four-family research tests
+
+on:
+  push:
+    branches:
+      - "direction-1h-four-family-engine"
+    paths:
+      - "scripts/four_family_research.py"
+      - "tests/test_four_family_research.py"
+      - ".github/workflows/four-family-research-tests.yml"
+  pull_request:
+    paths:
+      - "scripts/four_family_research.py"
+      - "tests/test_four_family_research.py"
+      - ".github/workflows/four-family-research-tests.yml"
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest tests.test_four_family_research -v
