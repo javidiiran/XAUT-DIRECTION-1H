@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 
 from nexus.market_data import KrakenPublicClient
 
-HORIZONS = (6, 12, 24)
+HORIZONS = (6, 12, 24, 48, 72, 120, 168)
 CLASSES = ("bearish", "neutral", "bullish")
 FAMILIES = {
     "vpin": ("vpin", "vpin_imbalance", "vpin_trend"),
@@ -328,12 +328,12 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
             selected = [name for name in FAMILIES if name != omitted]
             ablations[f"without_{omitted}"] = walk_forward(labeled, selected)
         single_family = {name: walk_forward(labeled, [name]) for name in FAMILIES}
-        results[f"{horizon}h"] = {"samples": len(labeled), "combined": full,
+        results[f"{horizon}h"] = {"horizon_hours": horizon, "horizon_days": horizon / 24, "samples": len(labeled), "combined": full,
                                   "single_family": single_family, "ablation": ablations}
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "motor": {"id": "motor_02", "name": "Four-family research", "independent": True, "report_schema": "direction.motor.v1"},
-        "scope": {"symbol": "PF_XBTUSD", "primary_timeframe": "1h", "candle_interval_hours": 1, "feature_history_hours": 72, "horizons_hours": list(HORIZONS),
+        "scope": {"symbol": "PF_XBTUSD", "primary_timeframe": "1h", "candle_interval_hours": 1, "feature_history_hours": 72, "horizons_hours": list(HORIZONS), "multi_day_horizons": [48, 72, 120, 168],
                   "classes": list(CLASSES), "production_engine_modified": False},
         "family_availability": availability,
         "feature_timing": {"unit": "closed 1-hour candles", "lookbacks_hours": [1, 3, 6, 12, 24, 48, 72], "rule": "Each feature row is computed at the close of a 1H candle using its trailing hourly history; 6h/12h/24h are future target horizons, not the feature timeframe."},
