@@ -569,6 +569,15 @@ def _metrics(actual: list[str], predicted: list[str], probabilities: list[list[f
     }
 
 
+def suppress_repeated_onset(current: dict[str, Any], previous: dict[str, Any] | None) -> dict[str, Any]:
+    """Emit a start alert only on the transition into a qualifying direction."""
+    result = dict(current)
+    if previous and current.get("alert") in ("bullish_start", "bearish_start") and previous.get("alert") == current.get("alert"):
+        result["alert"] = "no_new_start"
+        result["suppressed_reason"] = "same-direction start condition was already active at the previous 1H close"
+    return result
+
+
 def _feature_keys(families: list[str]) -> list[str]:
     return [key for family in families for key in FAMILIES[family]]
 
@@ -674,7 +683,10 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     full = walk_forward(labeled, list(FAMILIES))
     ablations = {f"without_{omitted}": walk_forward(labeled,[name for name in FAMILIES if name!=omitted]) for omitted in FAMILIES}
     single_family = {name:walk_forward(labeled,[name]) for name in FAMILIES}
-    latest_score = score_trend_onset(features[-1]) if features else {"alert":"no_data"}
+    latest_score = (suppress_repeated_onset(
+        score_trend_onset(features[-1]),
+        score_trend_onset(features[-2]) if len(features) > 1 else None
+    ) if features else {"alert":"no_data"})
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "motor": {"id":"motor_02","name":"BTC 1H Trend-Onset Detector","independent":True,"report_schema":"direction.motor.v2"},
@@ -682,7 +694,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "family_availability": availability,
         "feature_timing":{"unit":"completed 1H candles","rule":"one signal decision at each completed hourly candle; no lower timeframe or other asset"},
         "onset_definition":{"training_lookahead_hours":ONSET_LOOKAHEAD_HOURS,"prior_6h_move_atr_max":0.85,"future_return_atr_min":ONSET_MIN_RETURN_ATR,"path_efficiency_min":ONSET_MIN_PATH_EFFICIENCY,"directional_persistence_min":ONSET_MIN_DIRECTIONAL_PERSISTENCE},
-        "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_exhaustion":5},"alert_threshold":70,"minimum_directional_margin":20,"missing_families":"renormalize available weights"},
+        "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_exhaustion":5},"alert_threshold":70,"minimum_directional_margin":20,"repeat_alert_policy":"one alert only on transition; suppress same-direction condition already present on previous closed 1H candle","missing_families":"renormalize available weights"},
         "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows":500,"test_block_hours":ONSET_LOOKAHEAD_HOURS,"metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
         "results":{"trend_onset":{"samples":len(labeled),"combined":full,"single_family":single_family,"ablation":ablations},"latest_weighted_score":latest_score},
         "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
