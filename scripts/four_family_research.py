@@ -815,6 +815,18 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         key: any(_finite(row.get(key)) is not None for row in features)
         for key in context_fields
     }
+    family_coverage = {}
+    for family, keys in FAMILIES.items():
+        field_rows = {
+            key: sum(1 for row in features if _finite(row.get(key)) is not None)
+            for key in keys
+        }
+        rows_with_any = sum(1 for row in features if any(_finite(row.get(key)) is not None for key in keys))
+        family_coverage[family] = {
+            "rows_with_any_feature": rows_with_any,
+            "coverage_pct": round(100.0 * rows_with_any / max(len(features), 1), 2),
+            "field_rows": field_rows,
+        }
     availability = {
         "order_flow": {"available": bool(trades), "note": "CVD and trade imbalance require timestamped aggressor-side fills; VPIN additionally requires bucket volume." if trades else "Unavailable: no trade-level fills supplied; candle volume is not a substitute."},
         "vpin": {"available": bool(trades and vpin_bucket_volume),
@@ -826,6 +838,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "volatility": {"available": True, "note": "BTC realized volatility; VIX and BTC implied volatility are optional external series, not inferred from candles."},
         "vix_external_series": bool(vix),
         "btc_implied_vol_series": bool(btc_iv),
+        "feature_coverage": family_coverage,
     }
     labeled = label_trend_onset(candles, features)
     full = walk_forward(labeled, list(FAMILIES))
