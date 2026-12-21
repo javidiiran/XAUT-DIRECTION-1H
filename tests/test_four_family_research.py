@@ -1,6 +1,7 @@
 import unittest
 from scripts.four_family_research import (
     _vpin_series, build_features, closed_candles, label_future, run_research,
+    normalize_public_execution_events, merge_timestamped_context,
     walk_forward, HORIZONS, FAMILIES,
 )
 
@@ -152,6 +153,28 @@ class FourFamilyResearchTests(unittest.TestCase):
         features = build_features(self.make_candles(100))
         self.assertEqual(features[-1]["feature_cutoff_timestamp"],
                          features[-1]["timestamp"] + 3_600_000)
+
+    def test_kraken_execution_parser_uses_taker_aggressor_side(self):
+        payload = {"elements": [
+            {"timestamp": 1_800_000_000_000,
+             "event": {"Execution": {"execution": {
+                 "timestamp": 1_800_000_000_000,
+                 "quantity": "0.25",
+                 "takerOrder": {"direction": "Sell"},
+             }}}},
+        ]}
+        trades = normalize_public_execution_events(payload)
+        self.assertEqual(trades, [{"timestamp": 1_800_000_000_000,
+                                   "side": "sell", "volume": 0.25}])
+
+    def test_timestamped_context_merges_fields_without_future_values(self):
+        rows = merge_timestamped_context(
+            [{"timestamp": 1_800_000_000_000, "funding_rate": 0.001}],
+            [{"timestamp": 1_800_000_000_000, "futures_basis_pct": 0.0004}],
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["funding_rate"], 0.001)
+        self.assertEqual(rows[0]["futures_basis_pct"], 0.0004)
 
 
 if __name__ == "__main__":
