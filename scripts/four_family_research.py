@@ -139,6 +139,8 @@ def fetch_public_execution_trades(client: KrakenPublicClient, symbol: str,
         seen_tokens.add(next_token)
         token = next_token
         time.sleep(0.12)
+    else:
+        raise RuntimeError(f"Execution history exceeded the {max_pages}-page safety limit; refusing a silently truncated trade sample.")
     return sorted(output, key=lambda row: row["timestamp"])
 
 
@@ -909,9 +911,13 @@ def main() -> None:
     vpin_bucket_source = "user_supplied" if vpin_bucket_volume is not None else "not_available"
     if trades is None and args.fetch_trades_days > 0:
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        trades = fetch_public_execution_trades(
-            client, "PF_XBTUSD", now_ms - args.fetch_trades_days * 86_400_000, now_ms)
-        trade_source_status = "kraken_public_execution_events"
+        try:
+            trades = fetch_public_execution_trades(
+                client, "PF_XBTUSD", now_ms - args.fetch_trades_days * 86_400_000, now_ms)
+            trade_source_status = "kraken_public_execution_events" if trades else "empty_response"
+        except Exception as exc:
+            trades = None
+            trade_source_status = f"unavailable: {type(exc).__name__}: {exc}"
     if trades and vpin_bucket_volume is None:
         vpin_bucket_volume = estimate_vpin_bucket_volume(candles)
         vpin_bucket_source = "median_recent_30d_daily_volume_divided_by_50" if vpin_bucket_volume else "insufficient_volume_history"
@@ -927,13 +933,15 @@ def main() -> None:
     funding_status, basis_status, oi_status = "disabled", "disabled", "disabled"
     if not args.no_fetch_futures_context:
         try:
-            context_sources.append(fetch_historical_funding_context(client, "PF_XBTUSD"))
-            funding_status = "available"
+            funding_rows = fetch_historical_funding_context(client, "PF_XBTUSD")
+            context_sources.append(funding_rows)
+            funding_status = "available" if funding_rows else "empty_response"
         except Exception as exc:
             funding_status = f"unavailable: {type(exc).__name__}: {exc}"
         try:
-            context_sources.append(fetch_historical_basis_context(client, "PF_XBTUSD", args.lookback_hours))
-            basis_status = "available"
+            basis_rows = fetch_historical_basis_context(client, "PF_XBTUSD", args.lookback_hours)
+            context_sources.append(basis_rows)
+            basis_status = "available" if basis_rows else "empty_response"
         except Exception as exc:
             basis_status = f"unavailable: {type(exc).__name__}: {exc}"
         try:
