@@ -178,13 +178,13 @@ def fetch_historical_basis_context(client: KrakenPublicClient, symbol: str,
             payload = client._get(f"{CHARTS_BASE}/{tick_type}/{symbol}/1h", {"from": cursor, "to": end})
             candles.extend(payload.get("candles") or [])
             cursor = end + 1
-        series[tick_type] = {int(float(row["time"])): _finite(row.get("close"))
+        series[tick_type] = {_parse_timestamp_ms(row["time"]): _finite(row.get("close"))
                              for row in candles if row.get("time") is not None}
     result = []
     for stamp in sorted(set(series["mark"]) & set(series["spot"])):
         mark, spot = series["mark"][stamp], series["spot"][stamp]
         if mark is not None and spot is not None and spot > 0:
-            result.append({"timestamp": stamp * 1000 + 3_600_000,
+            result.append({"timestamp": stamp + 3_600_000,
                            "futures_basis_pct": mark / spot - 1.0})
     return result
 
