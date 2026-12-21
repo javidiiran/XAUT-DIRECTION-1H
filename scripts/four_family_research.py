@@ -504,7 +504,7 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
             np.abs(log_returns[i-23:i+1] - trailing_median) > (4.0 * robust_sigma)]
         features["jump_robust_count_24"] = int(np.sum(robust_flags[-24:]))
         features["jump_robust_signed_24"] = float(np.sum(np.sign(robust_jumps))) if len(robust_jumps) else 0.0
-        features["jump_robust_cluster_6"] = int(np.sum(robust_flags[-6:])
+        features["jump_robust_cluster_6"] = int(np.sum(robust_flags[-6:]))
         features["jump_z"] = jump_z
         features["jump_signed_z"] = math.copysign(jump_z, float(log_returns[i])) if log_returns[i] != 0 else 0.0
         jump_flags = np.abs(log_returns[i-71:i+1]) > (4.0 * max(sigma, 1e-8))
