@@ -607,7 +607,8 @@ def report_current_status(state: dict[str, Any]) -> None:
     configured_symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
     enabled = state.get("asset_enabled") or {}
     symbols = [symbol for symbol in configured_symbols if enabled.get(symbol, True)]
-    timeframes = state.get("selected_timeframes") or {}
+    timeframes = {symbol: "1h" for symbol in configured_symbols}
+    state["selected_timeframes"] = timeframes
     if not configured_symbols:
         send_message("هنوز ارزی برای پایش انتخاب نشده است. ابتدا از دکمه «انتخاب ارز» استفاده کنید.")
         main_menu(state)
@@ -700,7 +701,8 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
     configured_symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
     enabled = state.get("asset_enabled") or {}
     symbols = [symbol for symbol in configured_symbols if enabled.get(symbol, True)]
-    timeframes = state.get("selected_timeframes") or {}
+    timeframes = {symbol: "1h" for symbol in symbols}
+    state["selected_timeframes"] = {symbol: "1h" for symbol in configured_symbols}
     invalid = [symbol for symbol in symbols if timeframes.get(symbol) not in TIMEFRAMES]
     if not configured_symbols or not symbols or invalid:
         print(f"DIRECTION scan skipped: no active selected assets or missing per-asset timeframe: {invalid}.", flush=True)
