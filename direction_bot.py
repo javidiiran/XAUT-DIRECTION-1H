@@ -16,7 +16,7 @@ import requests
 
 from nexus.market_data import KrakenPublicClient
 from nexus.btc_regime import _classify_timeframe, analyze_btc_market_regime
-from nexus.nexus_direction_core import analyze_asset
+from nexus.nexus_direction_core import analyze_asset, classify_asset_timeframe
 from nexus.telegram_charts import fetch_direction_charts
 from nexus.report_indicators import build_extended_report
 
@@ -604,11 +604,11 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
     if timeframe != "1h":
         raise ValueError("DIRECTION runs only the copied NEXUS-1H engine.")
 
-    candles_1h = closed_candles(client.get_candles(symbol, "1h", 800), 3600)
+    candles_1h = closed_candles(client.get_candles(symbol, "1h", 240), 3600)
     candles_4h = closed_candles(client.get_candles(symbol, "4h", 24 * 60), 4 * 3600)
-    if len(candles_1h) < 55 or len(candles_4h) < 55:
+    if len(candles_1h) < 55:
         raise RuntimeError(
-            f"داده بسته‌شده کافی نیست: 1H={len(candles_1h)} و 4H={len(candles_4h)}؛ حداقل ۵۵ کندل لازم است."
+            f"داده بسته‌شده 1H کافی نیست: {len(candles_1h)} کندل از حداقل ۵۵ مورد لازم."
         )
 
     # NEXUS-1H uses the BTC 1H regime as the market-direction gate.
@@ -626,8 +626,18 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
             setattr(client, "_direction_btc_regime", btc_regime)
     btc_direction = ((btc_regime.get("timeframes") or {}).get("1h") or {}).get("direction")
 
-    candles_15m = closed_candles(client.get_candles(symbol, "15m", 72), 15 * 60)
-    if len(candles_15m) < 50:
+    h1_preview = classify_asset_timeframe(candles_1h)
+    h4_preview = classify_asset_timeframe(candles_4h)
+    h1_direction, h4_direction = h1_preview.get("direction"), h4_preview.get("direction")
+    candidate_direction = (
+        h1_direction if h1_direction in ("bullish", "bearish") and h4_direction == h1_direction
+        else "unknown"
+    )
+    if candidate_direction == btc_direction:
+        candles_15m = closed_candles(client.get_candles(symbol, "15m", 72), 15 * 60)
+        if len(candles_15m) < 50:
+            candles_15m = []
+    else:
         candles_15m = []
 
     result = analyze_asset(
