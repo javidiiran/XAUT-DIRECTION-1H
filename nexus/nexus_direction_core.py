@@ -7,6 +7,8 @@ from __future__ import annotations
 from statistics import pstdev
 from typing import Any
 
+from .btc_regime import _classify_timeframe
+
 def _ema(v: list[float], n: int) -> float | None:
     if len(v) < n:
         return None
@@ -470,6 +472,12 @@ def classify_asset_timeframe(candles: list[dict]) -> dict[str, Any]:
     trend_score += 5 if rsi is not None and rsi >= 55 else (
         -5 if rsi is not None and rsi <= 45 else 0)
     trend_score = max(-100, min(100, trend_score))
+    lifecycle = _classify_timeframe(candles)
+    lifecycle_direction = lifecycle.get("direction")
+    trend_stage = lifecycle.get("stage", "range")
+    if direction not in ("bullish", "bearish") or lifecycle_direction != direction:
+        direction = "neutral"
+        trend_stage = "range"
     return {
         "status": "ok", "direction": direction, "trend_score": trend_score,
         "trend_strength_abs": abs(trend_score),
@@ -477,9 +485,7 @@ def classify_asset_timeframe(candles: list[dict]) -> dict[str, Any]:
         "ema": {"ema20": e20, "ema50": e50, "ema200": e200},
         "rsi14": rsi, "macd_12_26_9": macd, "dmi_adx14": dmi,
         "atr14": atr, "volume": _volume_stats(candles), "structure": structure,
-        "trend_stage": "strong_trend" if abs(trend_score) >= 65 else
-                       "developing_trend" if abs(trend_score) >= 35 else
-                       "weak_or_range" if abs(trend_score) < 25 else "mixed",
+        "trend_stage": trend_stage,
     }
 
 
@@ -506,11 +512,11 @@ def analyze_asset(candles_1h: list[dict], candles_4h: list[dict],
         trigger_15m, trigger_30m = dict(unavailable), dict(unavailable)
     stage = one_hour.get("trend_stage", "weak_or_range")
     stage_fa = {
-        "strong_trend": "روند قدرتمند",
-        "developing_trend": "روند در حال شکل‌گیری",
-        "weak_or_range": "ضعیف / رنج",
-        "mixed": "ترکیبی",
-    }.get(stage, "نامشخص")
+        "early": "ابتدای روند",
+        "middle": "میانهٔ روند",
+        "late": "انتهای روند",
+        "range": "رنج",
+    }.get(stage, "رنج")
     direction = one_hour.get("direction", "unknown")
     one_hour.update({
         "direction_fa": "صعودی" if direction == "bullish" else "نزولی" if direction == "bearish" else "خنثی",
