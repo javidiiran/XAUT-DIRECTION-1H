@@ -1,9 +1,9 @@
-name: DIRECTION four-family research tests
+name: DIRECTION Motor 2 research tests
 
 on:
   push:
     branches:
-      - "direction-1h-four-family-engine"
+      - "direction-1h-four-family-clean"
     paths:
       - "scripts/four_family_research.py"
       - "tests/test_four_family_research.py"
