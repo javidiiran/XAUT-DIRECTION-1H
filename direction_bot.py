@@ -569,9 +569,10 @@ def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_
         f"مرحله: {result.get('stage_fa', 'نامشخص')}\n"
         f"قدرت روند: {result.get('trend_strength_fa', 'نامشخص')}\n"
         f"امتیاز جهت: {result.get('trend_score') if result.get('trend_score') is not None else '—'}\n"
-        f"اطمینان: {result.get('confidence') if result.get('confidence') is not None else '—'}٪\n"
+        f"امتیاز جهت: {result.get('trend_score') if result.get('trend_score') is not None else '—'}\n"
         f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
-        f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"        f"تأیید جهت ۴H: {'بله' if result.get('four_hour_confirmed') else 'خیر'} ({result.get('scan_direction_4h', 'نامشخص')})\n"
+        f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
+        f"تأیید جهت ۴H: {'بله' if result.get('four_hour_confirmed') else 'خیر'} ({result.get('scan_direction_4h', 'نامشخص')})\n"
         f"مجاز طبق جهت BTC: {'بله' if result.get('market_direction_allowed') else 'خیر'}\n"
         f"شروع ۱۵m: {'تأیید شد' if result.get('start_15m_ready') else 'تأیید نشد'} | "
         f"شروع ۳۰m: {'تأیید شد' if result.get('start_30m_ready') else 'تأیید نشد'}\n"
@@ -614,6 +615,7 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
     # NEXUS-1H uses the BTC 1H regime as the market-direction gate.
     if symbol == "PF_XBTUSD":
         btc_regime = analyze_btc_market_regime(candles_1h, candles_4h)
+        setattr(client, "_direction_btc_regime", btc_regime)
     else:
         btc_regime = getattr(client, "_direction_btc_regime", None)
         if btc_regime is None:
