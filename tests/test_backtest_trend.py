@@ -1,5 +1,5 @@
 import unittest
-from scripts.backtest_trend import (_confusion_metrics, _stage_metrics, _selective_metrics, _nested_selective_walk_forward, closed_rows)
+from scripts.backtest_trend import (_confusion_metrics, _multiclass_metrics, _stage_metrics, _selective_metrics, _nested_selective_walk_forward, _directional_efficiency_label, closed_rows)
 
 
 class BacktestTrendTests(unittest.TestCase):
@@ -39,6 +39,40 @@ class BacktestTrendTests(unittest.TestCase):
         self.assertEqual(result["samples"], 3)
         self.assertAlmostEqual(result["directional_precision"], .5)
         self.assertAlmostEqual(result["directional_coverage"], 2 / 3, places=3)
+
+    def test_three_class_metrics_include_per_class_f1_and_balanced_accuracy(self):
+        rows = [
+            {"actual": "bullish", "pred": "bullish"},
+            {"actual": "bullish", "pred": "neutral"},
+            {"actual": "bearish", "pred": "bearish"},
+            {"actual": "neutral", "pred": "neutral"},
+        ]
+        result = _confusion_metrics(rows, "pred")
+        self.assertAlmostEqual(result["balanced_accuracy"], (0.5 + 1.0 + 1.0) / 3, places=4)
+        self.assertAlmostEqual(result["classes"]["bullish"]["f1"], 2 / 3, places=4)
+        self.assertAlmostEqual(result["classes"]["bearish"]["f1"], 1.0, places=4)
+        self.assertAlmostEqual(result["classes"]["neutral"]["f1"], 2 / 3, places=4)
+        self.assertIn("macro_f1", result)
+
+    def test_multiclass_metrics_reports_f1_balanced_accuracy_and_confusion_matrix(self):
+        rows = [
+            {"actual": "bullish", "class_probabilities": {"bullish": .8, "bearish": .1, "neutral": .1}},
+            {"actual": "bullish", "class_probabilities": {"bullish": .2, "bearish": .1, "neutral": .7}},
+            {"actual": "bearish", "class_probabilities": {"bullish": .1, "bearish": .8, "neutral": .1}},
+            {"actual": "neutral", "class_probabilities": {"bullish": .1, "bearish": .1, "neutral": .8}},
+        ]
+        result = _multiclass_metrics(rows)
+        self.assertAlmostEqual(result["balanced_accuracy"], (0.5 + 1.0 + 1.0) / 3, places=4)
+        self.assertAlmostEqual(result["by_class"]["bullish"]["f1"], 2 / 3, places=4)
+        self.assertAlmostEqual(result["by_class"]["bearish"]["f1"], 1.0, places=4)
+        self.assertAlmostEqual(result["by_class"]["neutral"]["f1"], 2 / 3, places=4)
+        self.assertEqual(result["confusion_matrix"]["bullish"]["neutral"], 1)
+
+    def test_directional_efficiency_label_requires_persistent_path(self):
+        steady = [{"close": value} for value in (100, 103, 105, 107, 110)]
+        choppy = [{"close": value} for value in (100, 110, 109.9, 110.0, 109.9)]
+        self.assertEqual(_directional_efficiency_label(steady, 0, 4, 100, 1, 2.0, .80, .60), "bullish")
+        self.assertEqual(_directional_efficiency_label(choppy, 0, 4, 100, 1, 2.0, .80, .80), "neutral")
 
     def test_selective_metrics_applies_confidence_and_score_abstention(self):
         rows = [
