@@ -12,8 +12,8 @@
         "stage": "middle",
         "four_hour_confirmed": true,
         "market_direction_allowed": true,
-        "start_15m_ready": true,
-        "start_30m_ready": false
+        "start_15m_ready": false,
+        "start_30m_ready": true
       }
     },
     "PF_UNIUSD": {
