@@ -134,8 +134,10 @@ def fetch_public_execution_trades(client: KrakenPublicClient, symbol: str,
         payload = client._get(url, params)
         output.extend(normalize_public_execution_events(payload))
         next_token = payload.get("continuationToken") or payload.get("nextContinuationToken")
-        if not payload.get("elements") or not next_token or next_token in seen_tokens:
+        if not payload.get("elements") or not next_token:
             break
+        if next_token in seen_tokens:
+            raise RuntimeError("Kraken execution history repeated a continuation token; refusing a possibly truncated trade sample.")
         seen_tokens.add(next_token)
         token = next_token
         time.sleep(0.12)
@@ -883,9 +885,10 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
             "field_rows": field_rows,
         }
     availability = {
-        "order_flow": {"available": bool(trades), "note": "CVD and trade imbalance require timestamped aggressor-side fills; VPIN additionally requires bucket volume." if trades else "Unavailable: no trade-level fills supplied; candle volume is not a substitute."},
-        "vpin": {"available": bool(trades and vpin_bucket_volume),
-                 "note": "True aggressor-side volume buckets" if trades and vpin_bucket_volume else "Unavailable: trade-level buy/sell volume and bucket size not supplied; candle volume is not VPIN."},
+        "order_flow": {"available": family_coverage["order_flow"]["rows_with_any_feature"] > 0,
+                       "note": "CVD and trade imbalance require timestamped aggressor-side fills; coverage is reported per field." if trades else "Unavailable: no trade-level fills supplied; candle volume is not a substitute."},
+        "vpin": {"available": family_coverage["order_flow"]["field_rows"]["vpin"] > 0,
+                 "note": "True aggressor-side volume buckets" if family_coverage["order_flow"]["field_rows"]["vpin"] > 0 else "Unavailable: no completed true-volume VPIN buckets were aligned to feature timestamps."},
         "futures_context": {"available": any(futures_field_availability.values()), "fields": futures_field_availability,
                            "note": "Only individually available timestamped fields are used; Open Interest remains missing unless a historical archive is supplied."},
         "price_jump": {"available": True, "note": "Trailing realized-volatility jump threshold; point-in-time only."},
