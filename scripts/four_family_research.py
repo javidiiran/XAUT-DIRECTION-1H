@@ -585,7 +585,7 @@ def _feature_keys(families: list[str]) -> list[str]:
 
 
 def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int = 500,
-                 test_block: int = 336) -> dict[str, Any]:
+                 test_block: int = 336, class_weight: Any = "balanced") -> dict[str, Any]:
     """Expanding chronological OOS; purge any training label overlapping each test block."""
     keys = _feature_keys(families)
     usable = [r for r in rows if any(_finite(r.get(k)) is not None for k in keys)]
@@ -604,7 +604,7 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
             if len(set(y_train)) == 3:
                 model = make_pipeline(SimpleImputer(strategy="median", add_indicator=True),
                                       StandardScaler(), LogisticRegression(
-                                          max_iter=1500, class_weight="balanced", C=0.5,
+                                          max_iter=1500, class_weight=class_weight, C=0.5,
                                           random_state=17))
                 model.fit(X_train, y_train)
                 predicted = model.predict(X_test).tolist()
@@ -627,11 +627,25 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
     metrics = _metrics([x[0] for x in predictions], [x[1] for x in predictions], probability_predictions)
     baseline = _metrics([x[0] for x in baseline_predictions],
                         [x[1] for x in baseline_predictions], baseline_probabilities)
+    actual_oos = [x[0] for x in predictions]
+    threshold_metrics = {}
+    for threshold in (0.35, 0.45, 0.55, 0.65):
+        threshold_predictions = []
+        for probability in probability_predictions:
+            bearish_p, neutral_p, bullish_p = probability
+            if bearish_p >= threshold and bearish_p > bullish_p:
+                threshold_predictions.append("bearish")
+            elif bullish_p >= threshold and bullish_p > bearish_p:
+                threshold_predictions.append("bullish")
+            else:
+                threshold_predictions.append("neutral")
+        threshold_metrics[str(threshold)] = _metrics(actual_oos, threshold_predictions, probability_predictions)
     lift = (metrics["balanced_accuracy"] - baseline["balanced_accuracy"]
             if metrics["balanced_accuracy"] is not None and baseline["balanced_accuracy"] is not None else None)
     return {"status": "evaluated", "families": families, "feature_count": len(keys),
-            "oos": metrics, "baseline_oos": baseline,
-            "balanced_accuracy_lift_vs_baseline": lift, "folds": folds}
+            "model": {"type": "logistic_regression", "class_weight": class_weight, "C": 0.5},
+            "oos": metrics, "probability_threshold_sweep": threshold_metrics,
+            "baseline_oos": baseline, "balanced_accuracy_lift_vs_baseline": lift, "folds": folds}
 
 
 def apply_futures_context(features: list[dict[str, Any]],
@@ -690,6 +704,13 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     }
     labeled = label_trend_onset(candles, features)
     full = walk_forward(labeled, list(FAMILIES))
+    weight_variants = {
+        "unweighted": walk_forward(labeled, list(FAMILIES), class_weight=None),
+        "moderate_2x": walk_forward(labeled, list(FAMILIES),
+                                    class_weight={"bearish": 2.0, "neutral": 1.0, "bullish": 2.0}),
+        "moderate_4x": walk_forward(labeled, list(FAMILIES),
+                                    class_weight={"bearish": 4.0, "neutral": 1.0, "bullish": 4.0}),
+    }
     ablations = {f"without_{omitted}": walk_forward(labeled,[name for name in FAMILIES if name!=omitted]) for omitted in FAMILIES}
     single_family = {name:walk_forward(labeled,[name]) for name in FAMILIES}
     latest_score = (suppress_repeated_onset(
@@ -705,7 +726,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "onset_definition":{"training_lookahead_hours":ONSET_LOOKAHEAD_HOURS,"prior_6h_move_atr_max":0.85,"future_return_atr_min":ONSET_MIN_RETURN_ATR,"path_efficiency_min":ONSET_MIN_PATH_EFFICIENCY,"directional_persistence_min":ONSET_MIN_DIRECTIONAL_PERSISTENCE},
         "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_exhaustion":5},"alert_threshold":70,"minimum_directional_margin":20,"repeat_alert_policy":"one alert only on transition; suppress same-direction condition already present on previous closed 1H candle","missing_families":"renormalize available weights"},
         "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows":500,"test_block_hours":336,"metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
-        "results":{"trend_onset":{"samples":len(labeled),"combined":full,"single_family":single_family,"ablation":ablations},"latest_weighted_score":latest_score},
+        "results":{"trend_onset":{"samples":len(labeled),"combined":full,"class_weight_variants":weight_variants,"single_family":single_family,"ablation":ablations},"latest_weighted_score":latest_score},
         "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
                         "VIX is an external risk proxy, not a BTC volatility index. BTC implied volatility is separately optional.",
                         "Missing external families are median-imputed with missingness indicators; their availability is explicitly reported.",
