@@ -168,8 +168,8 @@ def _supertrend_direction(candles: list[dict], period: int = 10, multiplier: flo
 def _classify_timeframe(candles: list[dict], higher_direction: str | None = None) -> dict[str, Any]:
     closes = [float(x["close"]) for x in candles]
     if len(closes) < 80:
-        return {"status": "insufficient_history", "direction": "unknown",
-                "stage": "unknown", "stage_fa": "نامشخص",
+        return {"status": "insufficient_history", "direction": "neutral",
+                "stage": "range", "stage_fa": "رنج",
                 "confidence": None, "confidence_label_fa": "داده ناکافی"}
     last = closes[-1]
     ema20s, ema50s, ema200s = (_ema_series(closes, n) for n in (20, 50, 200))
@@ -182,8 +182,8 @@ def _classify_timeframe(candles: list[dict], higher_direction: str | None = None
     ema20, ema50 = ema20s[-1], ema50s[-1]
     ema200 = ema200s[-1] if ema200s else None
     if atr is None or ema20 is None or ema50 is None:
-        return {"status": "insufficient_indicators", "direction": "unknown",
-                "stage": "unknown", "stage_fa": "نامشخص",
+        return {"status": "insufficient_indicators", "direction": "neutral",
+                "stage": "range", "stage_fa": "رنج",
                 "confidence": None, "confidence_label_fa": "داده ناکافی"}
     slope_ref = ema20s[-7] if len(ema20s) >= 7 else None
     ema_slope_atr = ((ema20 - slope_ref) / atr) if slope_ref is not None and atr else None
