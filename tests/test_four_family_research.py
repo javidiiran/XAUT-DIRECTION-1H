@@ -38,6 +38,8 @@ class FourFamilyResearchTests(unittest.TestCase):
         last = features[-1]
         self.assertIsNone(last["vpin"])
         self.assertIsNone(last["vix_level"])
+        self.assertEqual(last["feature_timeframe"], "1h")
+        self.assertEqual(last["feature_history_hours"], 72)
         for family in FAMILIES:
             self.assertTrue(FAMILIES[family])
 
@@ -59,6 +61,12 @@ class FourFamilyResearchTests(unittest.TestCase):
         if result["status"] == "evaluated":
             for fold in result["folds"]:
                 self.assertLess(fold["test_start"], fold["test_end"] + 1)
+
+    def test_hourly_feature_history_rejects_missing_candle(self):
+        candles = self.make_candles(100)
+        candles.pop(50)
+        with self.assertRaises(ValueError):
+            build_features(candles)
 
     def test_btc_only_research_guard(self):
         from scripts.four_family_research import main
