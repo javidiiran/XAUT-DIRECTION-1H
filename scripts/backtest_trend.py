@@ -1014,6 +1014,7 @@ def main() -> None:
                                            label_atr_threshold=args.label_atr_threshold))
             horizon_checks = []
             horizon_architecture_results = []
+            horizon_path_architecture_results = []
             for horizon in (1, 3, 6, 12, 24):
                 if horizon == args.horizon_bars:
                     continue
@@ -1040,8 +1041,20 @@ def main() -> None:
                         "samples": horizon_result["samples"],
                         "three_direction_architectures": horizon_result["three_direction_architectures"],
                     })
+                    path_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
+                        horizon, baseline_cache=baseline_cache, compute_selective=False,
+                        label_atr_threshold=args.label_atr_threshold,
+                        compute_architectures=False, compute_multiclass=True,
+                        label_mode="directional_efficiency", label_efficiency_floor=0.30)
+                    horizon_path_architecture_results.append({
+                        "horizon_hours": horizon,
+                        "label_definition": f"bullish/bearish require +/- {args.label_atr_threshold:.2f} ATR net move and path efficiency >= 0.30; otherwise neutral",
+                        "samples": path_result["samples"],
+                        "three_direction_architectures": path_result["three_direction_architectures"],
+                    })
             results[-1]["horizon_robustness"] = horizon_checks
             results[-1]["horizon_architecture_comparison"] = horizon_architecture_results
+            results[-1]["horizon_path_architecture_comparison"] = horizon_path_architecture_results
             first_passage = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                 args.horizon_bars, baseline_cache=baseline_cache, compute_architectures=False,
                 label_atr_threshold=args.label_atr_threshold, label_mode="first_passage",
