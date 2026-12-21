@@ -40,7 +40,7 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Fetch Kraken BTC Futures 1H history and evaluate trend-onset detector
         run: |
-          python -m scripts.four_family_research --symbol PF_XBTUSD --lookback-hours 8760 --fetch-trades-days 7 --output reports/motor_02/four_family_research.json
+          python -m scripts.four_family_research --symbol PF_XBTUSD --lookback-hours 720 --fetch-trades-days 7 --output reports/motor_02/four_family_research.json
       - uses: actions/upload-artifact@v4
         with:
           name: motor-02-btc-1h-trend-onset-report
