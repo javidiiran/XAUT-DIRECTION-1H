@@ -204,6 +204,8 @@ class FourFamilyResearchTests(unittest.TestCase):
         ]
         report = run_research(candles, futures_context=rows)
         self.assertTrue(report["family_availability"]["futures_context"]["available"])
+        self.assertIn("coverage_pct", report["family_availability"]["feature_coverage"]["futures_context"])
+        self.assertIn("trade_imbalance_6", report["family_availability"]["feature_coverage"]["order_flow"]["field_rows"])
         # The test protects the external context from future-data leakage.
         self.assertEqual(report["scope"]["primary_timeframe"], "1h")
 
