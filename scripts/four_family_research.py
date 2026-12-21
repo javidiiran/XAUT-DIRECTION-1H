@@ -495,8 +495,8 @@ def score_trend_onset(features: dict[str, Any]) -> dict[str, Any]:
     components = {
         "momentum": (25, [("tsmom_vol_scaled_6",1,2),("tsmom_slope_6",1,0.0005)]),
         "structure": (25, [("ema_spread_6_24",1,0.01),("macd_hist_atr",1,1),
-                          ("dmi_spread_14",1,50)]),
-        "order_flow": (20, [("trade_imbalance_6",1,1),("vpin_imbalance",1,1),("cmf_20",1,1)]),
+                          ("dmi_spread_14",1,50),("cmf_20",1,1)]),
+        "order_flow": (20, [("trade_imbalance_6",1,1),("vpin_imbalance",1,1)]),
         "volatility_jump": (15, [("jump_signed_24",1,3),("jump_signed_z",1,4)]),
         "futures": (10, [("funding_rate_change_6",-1,0.001),("futures_basis_pct",-1,0.002)]),
         "range_exhaustion": (5, [("bollinger_z_20",1,2),("stochastic_k_14",1,100)]),
