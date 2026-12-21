@@ -585,7 +585,7 @@ def _feature_keys(families: list[str]) -> list[str]:
 
 
 def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int = 500,
-                 test_block: int = 168) -> dict[str, Any]:
+                 test_block: int = 336) -> dict[str, Any]:
     """Expanding chronological OOS; purge any training label overlapping each test block."""
     keys = _feature_keys(families)
     usable = [r for r in rows if any(_finite(r.get(k)) is not None for k in keys)]
@@ -704,7 +704,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "feature_timing":{"unit":"completed 1H candles","rule":"one signal decision at each completed hourly candle; no lower timeframe or other asset"},
         "onset_definition":{"training_lookahead_hours":ONSET_LOOKAHEAD_HOURS,"prior_6h_move_atr_max":0.85,"future_return_atr_min":ONSET_MIN_RETURN_ATR,"path_efficiency_min":ONSET_MIN_PATH_EFFICIENCY,"directional_persistence_min":ONSET_MIN_DIRECTIONAL_PERSISTENCE},
         "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_exhaustion":5},"alert_threshold":70,"minimum_directional_margin":20,"repeat_alert_policy":"one alert only on transition; suppress same-direction condition already present on previous closed 1H candle","missing_families":"renormalize available weights"},
-        "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows":500,"test_block_hours":ONSET_LOOKAHEAD_HOURS,"metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
+        "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows":500,"test_block_hours":336,"metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
         "results":{"trend_onset":{"samples":len(labeled),"combined":full,"single_family":single_family,"ablation":ablations},"latest_weighted_score":latest_score},
         "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
                         "VIX is an external risk proxy, not a BTC volatility index. BTC implied volatility is separately optional.",
