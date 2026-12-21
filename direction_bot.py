@@ -560,7 +560,27 @@ def tehran_now() -> str:
     return datetime.now(timezone.utc).astimezone(TEHRAN).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _start_trigger_label(result: dict[str, Any], timeframe: str) -> str:
+    item = (result.get("timeframes") or {}).get(timeframe) or {}
+    trigger = item.get("swing_trigger") or {}
+    if trigger.get("ready"):
+        return "آماده"
+    status = item.get("status")
+    if status == "not_requested":
+        return "غیرفعال؛ مجوز BTC ندارد"
+    if status == "not_confirmed":
+        return "غیرفعال؛ تأیید ۴H ندارد"
+    if status == "insufficient_history":
+        return "داده ناکافی"
+    if status == "fetch_error":
+        return "خطای دریافت"
+    if status == "ok":
+        return "هنوز آماده نیست"
+    return "نامشخص"
+
+
 def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_report: str = "") -> str:
+    btc_gate = result.get("btc_direction_gate") or "نامشخص"
     return (
         f"‏DIRECTION | موتور فعال: NEXUS-1H\n"
         f"ارز: {symbol}\n"
@@ -572,10 +592,9 @@ def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_
         f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
         f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
         f"تأیید جهت ۴H: {'بله' if result.get('four_hour_confirmed') else 'خیر'} ({result.get('scan_direction_4h', 'نامشخص')})\n"
-        f"مجاز طبق جهت BTC: {'بله' if result.get('market_direction_allowed') else 'خیر'}\n"
-        f"شروع ۱۵m: {'تأیید شد' if result.get('start_15m_ready') else 'تأیید نشد'} | "
-        f"شروع ۳۰m: {'تأیید شد' if result.get('start_30m_ready') else 'تأیید نشد'}\n"
-
+        f"مجاز طبق جهت BTC: {'بله' if result.get('market_direction_allowed') else 'خیر'} ({btc_gate})\n"
+        f"شروع ۱۵m: {_start_trigger_label(result, '15m')} | "
+        f"شروع ۳۰m: {_start_trigger_label(result, '30m')}\n"
         f"زمان تهران: {tehran_now()}"
         + (f"\n\n{extended_report}" if extended_report else "")
     )
