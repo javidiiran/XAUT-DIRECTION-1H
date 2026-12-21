@@ -663,7 +663,7 @@ def suppress_repeated_onset(current: dict[str, Any], previous: dict[str, Any] | 
     return result
 
 
-def walk_forward_weighted_score(rows: list[dict[str, Any]],
+def evaluate_fixed_weighted_score(rows: list[dict[str, Any]],
                                 enabled_families: set[str] | None = None) -> dict[str, Any]:
     """Evaluate the fixed, predeclared score chronologically without fitting on future labels."""
     ordered = sorted(rows, key=lambda row: int(row["timestamp"]))
@@ -824,13 +824,13 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     labeled = label_trend_onset(candles, features)
     full = walk_forward(labeled, list(FAMILIES))
     score_families = {"momentum", "structure", "order_flow", "volatility_jump", "futures", "range_breakout"}
-    weighted_score = walk_forward_weighted_score(labeled)
+    weighted_score = evaluate_fixed_weighted_score(labeled)
     weighted_score_ablation = {
-        f"without_{omitted}": walk_forward_weighted_score(labeled, score_families - {omitted})
+        f"without_{omitted}": evaluate_fixed_weighted_score(labeled, score_families - {omitted})
         for omitted in sorted(score_families)
     }
     weighted_score_single = {
-        family: walk_forward_weighted_score(labeled, {family})
+        family: evaluate_fixed_weighted_score(labeled, {family})
         for family in sorted(score_families)
     }
     weight_variants = {
@@ -856,7 +856,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_breakout":5},"alert_threshold":70,"minimum_directional_margin":20,"repeat_alert_policy":"one alert only on transition; suppress same-direction condition already present on previous closed 1H candle","missing_families":"renormalize available weights"},
         "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows":500,"test_block_hours":336,"metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
         "results":{"trend_onset":{"samples":len(labeled),"combined":full,"class_weight_variants":weight_variants,"single_family":single_family,"ablation":ablations},
-                   "weighted_score_oos":{"combined":weighted_score,"single_family":weighted_score_single,"ablation":weighted_score_ablation},
+                   "weighted_score_backtest":{"combined":weighted_score,"single_family":weighted_score_single,"ablation":weighted_score_ablation},
                    "latest_weighted_score":latest_score},
         "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
                         "VIX is an external risk proxy, not a BTC volatility index. BTC implied volatility is separately optional.",
@@ -945,7 +945,7 @@ def main() -> None:
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"output": str(output), "candles": len(candles),
                       "family_availability": report["family_availability"],
-                      "trend_onset_oos": report["results"]["trend_onset"]["combined"]["oos"], "weighted_score_oos": report["results"]["weighted_score_oos"]["combined"]["oos"], "latest_weighted_score": report["results"]["latest_weighted_score"]},
+                      "trend_onset_oos": report["results"]["trend_onset"]["combined"]["oos"], "weighted_score_backtest": report["results"]["weighted_score_backtest"]["combined"]["oos"], "latest_weighted_score": report["results"]["latest_weighted_score"]},
                      ensure_ascii=False, indent=2))
 
 
