@@ -633,7 +633,7 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
         h1_direction if h1_direction in ("bullish", "bearish") and h4_direction == h1_direction
         else "unknown"
     )
-    if candidate_direction == btc_direction:
+    if candidate_direction in ("bullish", "bearish") and candidate_direction == btc_direction:
         candles_15m = closed_candles(client.get_candles(symbol, "15m", 72), 15 * 60)
         if len(candles_15m) < 50:
             candles_15m = []
