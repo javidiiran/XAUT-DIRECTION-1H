@@ -606,6 +606,54 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
     return output
 
 
+def label_hourly_trend_state(candles: list[dict[str, float]], feature_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Classify the 1H market regime from 6h direction, checked against 12h/24h persistence.
+
+    The label is a forward outcome used only as the supervised target; features remain
+    point-in-time. It does not require a quiet period and is not an onset detector.
+    """
+    index_by_ts = {int(row["timestamp"]): i for i, row in enumerate(candles)}
+    result = []
+    for features in feature_rows:
+        i = index_by_ts.get(int(features["timestamp"]))
+        if i is None or i < 14 or i + 24 >= len(candles):
+            continue
+        current = float(candles[i]["close"])
+        future = {h: float(candles[i + h]["close"]) for h in (6, 12, 24)}
+        returns = {h: future[h] / current - 1.0 for h in future}
+        tr_window = []
+        for j in range(max(1, i - 13), i + 1):
+            previous = float(candles[j - 1]["close"])
+            tr_window.append(max(float(candles[j]["high"]) - float(candles[j]["low"]),
+                                 abs(float(candles[j]["high"]) - previous),
+                                 abs(float(candles[j]["low"]) - previous)))
+        atr_pct = (sum(tr_window) / max(len(tr_window), 1)) / max(current, 1e-12)
+        barriers = {h: max(0.0008, 0.65 * atr_pct * math.sqrt(h)) for h in (6, 12, 24)}
+        path = np.asarray([float(candles[j]["close"]) for j in range(i, i + 7)])
+        path_returns = np.diff(np.log(path))
+        net_log = float(np.log(future[6] / current))
+        efficiency = abs(net_log) / max(float(np.sum(np.abs(path_returns))), 1e-12)
+        persistence = (float(np.mean(path_returns > 0)) if net_log > 0 else
+                       float(np.mean(path_returns < 0)) if net_log < 0 else 0.0)
+        bull_confirm = (returns[12] >= -0.5 * barriers[12] and
+                        returns[24] >= -0.5 * barriers[24])
+        bear_confirm = (returns[12] <= 0.5 * barriers[12] and
+                        returns[24] <= 0.5 * barriers[24])
+        quality = efficiency >= 0.28 and persistence >= 0.55
+        if returns[6] >= barriers[6] and bull_confirm and quality:
+            label = "bullish"
+        elif returns[6] <= -barriers[6] and bear_confirm and quality:
+            label = "bearish"
+        else:
+            label = "neutral"
+        result.append({**features, "actual": label, "forward_return_6h": returns[6],
+                       "forward_return_12h": returns[12], "forward_return_24h": returns[24],
+                       "path_efficiency_6h": efficiency, "directional_persistence_6h": persistence,
+                       "label_barrier_6h": barriers[6], "label_end_timestamp": int(candles[i + 24]["timestamp"]),
+                       "label_definition": "1h_state_6h_primary_12h_24h_persistence"})
+    return result
+
+
 def label_trend_onset(candles: list[dict[str, float]], feature_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Label the start of a new persistent trend after a quiet preceding 6h."""
     index_by_ts = {int(row["timestamp"]): i for i, row in enumerate(candles)}
@@ -914,6 +962,14 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     }
     labeled = label_trend_onset(candles, features)
     full = walk_forward(labeled, list(FAMILIES))
+    state_labeled = label_hourly_trend_state(candles, features)
+    state_all = walk_forward(state_labeled, list(FAMILIES), min_train=300, test_block=120)
+    state_core_families = ["time_series_momentum", "trend_structure", "volatility", "volume_flow"]
+    state_core = walk_forward(state_labeled, state_core_families, min_train=300, test_block=120)
+    state_core_flow = walk_forward(
+        state_labeled, state_core_families + ["order_flow", "price_jump"],
+        min_train=300, test_block=120
+    )
     score_families = {"momentum", "structure", "order_flow", "volatility_jump", "futures", "range_breakout"}
     weighted_score = evaluate_fixed_weighted_score(labeled)
     weighted_score_ablation = {
@@ -940,20 +996,20 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "motor": {"id":"motor_02","name":"BTC 1H Trend-Onset Detector","independent":True,"report_schema":"direction.motor.v2"},
-        "scope": {"symbol":"PF_XBTUSD","primary_timeframe":"1h","objective":"detect beginning of bullish, bearish or neutral BTC trend on completed 1H candles only","classes":list(CLASSES),"production_engine_modified":False},
+        "scope": {"symbol":"PF_XBTUSD","primary_timeframe":"1h","objective":"classify bullish, bearish or neutral BTC market state from completed 1H candles; legacy onset analysis is reported separately","classes":list(CLASSES),"production_engine_modified":False},
         "family_availability": availability,
         "feature_timing":{"unit":"completed 1H candles","rule":"one signal decision at each completed hourly candle; no lower timeframe or other asset"},
         "onset_definition":{"training_lookahead_hours":ONSET_LOOKAHEAD_HOURS,"prior_6h_move_atr_max":0.85,"future_return_atr_min":ONSET_MIN_RETURN_ATR,"path_efficiency_min":ONSET_MIN_PATH_EFFICIENCY,"directional_persistence_min":ONSET_MIN_DIRECTIONAL_PERSISTENCE},
         "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_breakout":5},"alert_threshold":70,"minimum_directional_margin":20,"repeat_alert_policy":"one alert only on transition; suppress same-direction condition already present on previous closed 1H candle","missing_families":"renormalize available weights"},
-        "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows":500,"test_block_hours":336,"metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
-        "results":{"trend_onset":{"samples":len(labeled),"combined":full,"class_weight_variants":weight_variants,"single_family":single_family,"ablation":ablations},
+        "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows_hourly_state":300,"test_block_hours_hourly_state":120,"purge":"all training labels ending at or after test start are excluded","metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
+        "results":{"hourly_trend_state":{"samples":len(state_labeled),"label_definition":"6h primary direction with 12h/24h persistence confirmation; no quiet-period/onset requirement","combined_all_families":state_all,"trend_core_filter":state_core,"trend_core_plus_flow_filter":state_core_flow}, "trend_onset_legacy":{"samples":len(labeled),"combined":full,"class_weight_variants":weight_variants,"single_family":single_family,"ablation":ablations},
                    "weighted_score_backtest":{"combined":weighted_score,"single_family":weighted_score_single,"ablation":weighted_score_ablation},
                    "latest_weighted_score":latest_score},
         "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
                         "VIX is an external risk proxy, not a BTC volatility index. BTC implied volatility is separately optional.",
                         "Missing external families are median-imputed with missingness indicators; their availability is explicitly reported.",
                         "Candle-derived volume indicators are contextual proxies and do not replace aggressor-side trade flow.",
-                        "80% performance is not assumed; it must be demonstrated by unseen predictions for the single 1H trend-onset target.",
+                        "80% performance is not assumed; hourly trend-state acceptance requires at least 300 OOS samples, at least 30 actual samples per class, >=80% accuracy, >=80% balanced accuracy, and >=80% recall for each class.",
                         "This is research only; no order execution or production integration."],
     }
 
