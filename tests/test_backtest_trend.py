@@ -69,9 +69,9 @@ class BacktestTrendTests(unittest.TestCase):
         self.assertEqual(result["confusion_matrix"]["bullish"]["neutral"], 1)
 
     def test_directional_efficiency_label_requires_persistent_path(self):
-        persistent = [{"close": value} for value in (100, 110, 109.9, 110.0, 109.9)]
+        steady = [{"close": value} for value in (100, 103, 105, 107, 110)]
         choppy = [{"close": value} for value in (100, 110, 109.9, 110.0, 109.9)]
-        self.assertEqual(_directional_efficiency_label(persistent, 0, 4, 100, 1, 2.0, .80, .60), "neutral")
+        self.assertEqual(_directional_efficiency_label(steady, 0, 4, 100, 1, 2.0, .80, .60), "bullish")
         self.assertEqual(_directional_efficiency_label(choppy, 0, 4, 100, 1, 2.0, .80, .80), "neutral")
 
     def test_selective_metrics_applies_confidence_and_score_abstention(self):
