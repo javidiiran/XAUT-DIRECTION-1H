@@ -2,7 +2,7 @@ import unittest
 from scripts.four_family_research import (
     _vpin_series, build_features, closed_candles, label_trend_onset, score_trend_onset, run_research,
     normalize_public_execution_events, merge_timestamped_context, apply_futures_context, _parse_timestamp_ms,
-    parse_open_interest_analytics, add_open_interest_changes,
+    parse_open_interest_analytics, add_open_interest_changes, estimate_vpin_bucket_volume,
     walk_forward, walk_forward_weighted_score, ONSET_LOOKAHEAD_HOURS, FAMILIES, suppress_repeated_onset,
 )
 
@@ -25,6 +25,16 @@ class FourFamilyResearchTests(unittest.TestCase):
         result = closed_candles([{"time": rows[0]["timestamp"] / 1000, **{k: rows[0][k] for k in ("open","high","low","close","volume")}}],
                                 now_ms=rows[0]["timestamp"] + 3_600_001)
         self.assertEqual(len(result), 1)
+
+    def test_vpin_bucket_volume_uses_median_complete_daily_btc_volume(self):
+        base = 1_800_000_000_000
+        candles = [
+            {"timestamp": base + day * 86_400_000 + hour * 3_600_000, "volume": 100.0 + day}
+            for day in range(10) for hour in range(24)
+        ]
+        bucket = estimate_vpin_bucket_volume(candles)
+        self.assertAlmostEqual(bucket, 109.0 * 24.0 / 50.0)
+        self.assertIsNone(estimate_vpin_bucket_volume(candles[:48]))
 
     def test_vpin_requires_aggressor_side_and_builds_volume_buckets(self):
         trades = [{"timestamp": 1_800_000_000_000 + i, "side": "buy" if i < 6 else "sell", "volume": 1}
