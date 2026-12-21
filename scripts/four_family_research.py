@@ -39,7 +39,7 @@ FAMILIES = {
                    "btc_implied_vol", "btc_iv_change_6"),
     "trend_structure": ("ema_spread_6_24", "ema_spread_24_72", "rsi_14", "macd_hist_atr",
                         "dmi_spread_14", "plus_di_14", "minus_di_14", "adx_14", "adx_slope_6",
-                        "atr_pct_14", "close_location_24", "donchian_position_24"),
+                        "atr_pct_14", "close_location_24", "donchian_position_24", "donchian_position_centered"),
     "volume_flow": ("relative_volume_24", "volume_z_24", "obv_slope_24",
                     "cmf_20", "mfi_14", "vwap_deviation_24"),
     "mean_reversion": ("bollinger_z_20", "bollinger_width_20",
@@ -395,6 +395,7 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         hi24, lo24 = float(np.max(highs[i-23:i+1])), float(np.min(lows[i-23:i+1]))
         features["close_location_24"] = (closes[i] - lo24) / max(hi24 - lo24, 1e-12)
         features["donchian_position_24"] = features["close_location_24"]
+        features["donchian_position_centered"] = features["close_location_24"] - 0.5
         # Volume/flow proxies from candle data; these are not substitutes for aggressor-side trade flow.
         vol_window = volumes[i-23:i+1]
         features["relative_volume_24"] = float(volumes[i] / max(float(np.median(vol_window)), 1e-12))
@@ -501,7 +502,7 @@ def score_trend_onset(features: dict[str, Any], enabled_families: set[str] | Non
         "order_flow": (20, [("trade_imbalance_6",1,1),("vpin_imbalance",1,1)]),
         "volatility_jump": (15, [("jump_signed_24",1,3),("jump_signed_z",1,4)]),
         "futures": (10, [("funding_rate_change_6",-1,0.001),("futures_basis_pct",-1,0.002)]),
-        "range_exhaustion": (5, [("bollinger_z_20",1,2),("stochastic_k_14",1,100)]),
+        "range_breakout": (5, [("donchian_position_centered",1,0.5)]),
     }
     weighted, available, detail = 0.0, 0.0, {}
     for family,(weight,items) in components.items():
@@ -607,7 +608,7 @@ def walk_forward_weighted_score(rows: list[dict[str, Any]],
         predicted.append(prediction)
     return {
         "status": "evaluated" if actual else "insufficient_labeled_rows",
-        "families": sorted(enabled_families) if enabled_families is not None else ["momentum", "structure", "order_flow", "volatility_jump", "futures", "range_exhaustion"],
+        "families": sorted(enabled_families) if enabled_families is not None else ["momentum", "structure", "order_flow", "volatility_jump", "futures", "range_breakout"],
         "oos": _metrics(actual, predicted, probabilities),
         "prediction_policy": "fixed predeclared score; no fitting or threshold selection on evaluated labels; same-direction repeat alerts suppressed",
     }
@@ -737,7 +738,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     }
     labeled = label_trend_onset(candles, features)
     full = walk_forward(labeled, list(FAMILIES))
-    score_families = {"momentum", "structure", "order_flow", "volatility_jump", "futures", "range_exhaustion"}
+    score_families = {"momentum", "structure", "order_flow", "volatility_jump", "futures", "range_breakout"}
     weighted_score = walk_forward_weighted_score(labeled)
     weighted_score_ablation = {
         f"without_{omitted}": walk_forward_weighted_score(labeled, score_families - {omitted})
@@ -767,7 +768,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "family_availability": availability,
         "feature_timing":{"unit":"completed 1H candles","rule":"one signal decision at each completed hourly candle; no lower timeframe or other asset"},
         "onset_definition":{"training_lookahead_hours":ONSET_LOOKAHEAD_HOURS,"prior_6h_move_atr_max":0.85,"future_return_atr_min":ONSET_MIN_RETURN_ATR,"path_efficiency_min":ONSET_MIN_PATH_EFFICIENCY,"directional_persistence_min":ONSET_MIN_DIRECTIONAL_PERSISTENCE},
-        "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_exhaustion":5},"alert_threshold":70,"minimum_directional_margin":20,"repeat_alert_policy":"one alert only on transition; suppress same-direction condition already present on previous closed 1H candle","missing_families":"renormalize available weights"},
+        "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_breakout":5},"alert_threshold":70,"minimum_directional_margin":20,"repeat_alert_policy":"one alert only on transition; suppress same-direction condition already present on previous closed 1H candle","missing_families":"renormalize available weights"},
         "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows":500,"test_block_hours":336,"metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
         "results":{"trend_onset":{"samples":len(labeled),"combined":full,"class_weight_variants":weight_variants,"single_family":single_family,"ablation":ablations},
                    "weighted_score_oos":{"combined":weighted_score,"single_family":weighted_score_single,"ablation":weighted_score_ablation},
@@ -845,7 +846,7 @@ def main() -> None:
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"output": str(output), "candles": len(candles),
                       "family_availability": report["family_availability"],
-                      "trend_onset_oos": report["results"]["trend_onset"]["combined"]["oos"], "latest_weighted_score": report["results"]["latest_weighted_score"]},
+                      "trend_onset_oos": report["results"]["trend_onset"]["combined"]["oos"], "weighted_score_oos": report["results"]["weighted_score_oos"]["combined"]["oos"], "latest_weighted_score": report["results"]["latest_weighted_score"]},
                      ensure_ascii=False, indent=2))
 
 
