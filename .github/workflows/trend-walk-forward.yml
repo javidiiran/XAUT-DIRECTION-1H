@@ -1,22 +1,14 @@
-name: DIRECTION - Trend Walk Forward Research
+name: DIRECTION - Legacy MTF Walk Forward Research (manual only)
 
 concurrency:
   group: direction-trend-research
   cancel-in-progress: true
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/trend-walk-forward.yml'
-      - 'scripts/backtest_trend.py'
-      - 'nexus/btc_regime.py'
-      - 'nexus/multitimeframe.py'
-      - 'nexus/market_data.py'
   workflow_dispatch:
     inputs:
       symbols:
-        description: "Comma-separated Kraken Futures perpetual symbols"
+        description: "Legacy MTF research only; this does not evaluate the active NEXUS-aligned DIRECTION engine. Comma-separated symbols."
         required: false
         default: "PF_XBTUSD"
       days:
@@ -27,8 +19,6 @@ on:
         description: "Evaluate every Nth hourly candle"
         required: false
         default: "1"
-  schedule:
-    - cron: "30 2 * * 1"
 
 permissions:
   contents: read
