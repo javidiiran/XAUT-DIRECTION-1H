@@ -9,13 +9,21 @@
     "PF_XBTUSD": {
       "1h": {
         "direction": "bearish",
-        "stage": "strong_trend"
+        "stage": "strong_trend",
+        "four_hour_confirmed": true,
+        "market_direction_allowed": true,
+        "start_15m_ready": true,
+        "start_30m_ready": false
       }
     },
     "PF_UNIUSD": {
       "1h": {
         "direction": "neutral",
-        "stage": "weak_or_range"
+        "stage": "weak_or_range",
+        "four_hour_confirmed": false,
+        "market_direction_allowed": false,
+        "start_15m_ready": false,
+        "start_30m_ready": false
       }
     }
   }
