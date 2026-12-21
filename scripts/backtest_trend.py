@@ -240,12 +240,27 @@ def _nested_selective_walk_forward(rows: list[dict[str, Any]]) -> dict[str, Any]
 
 
 
+def _ema_last(values: list[float], period: int) -> float:
+    if not values:
+        return 0.0
+    if len(values) < period:
+        return sum(values) / len(values)
+    current=sum(values[:period])/period
+    alpha=2.0/(period+1.0)
+    for value in values[period:]:
+        current=alpha*value+(1.0-alpha)*current
+    return current
+
+
 FEATURE_KEYS = (
     "hourly_score", "confidence", "adx", "di_spread", "ema_slope", "rsi_centered",
     "macd_atr", "supertrend", "structure", "breakout", "extension", "efficiency",
     "obv_slope", "lower_score", "score_15m", "score_30m", "pressure_15m",
     "pressure_30m", "relvol_15m", "relvol_30m", "ret_1_atr", "ret_3_atr",
     "ret_6_atr", "ret_12_atr", "range_atr", "body_atr", "close_location",
+    "hourly_relvol_20", "hourly_volume_z20", "atr_percentile_100",
+    "realized_vol_ratio_12_48", "ret_24_atr", "ret_48_atr",
+    "ema50_distance_atr", "ema200_distance_atr", "ema50_slope_atr_12",
 )
 
 
@@ -864,6 +879,15 @@ def evaluate_symbol(symbol: str, hourly: list[dict[str, Any]], candles_30m: list
                 (float(current["high"])-float(current["low"]))/float(atr),
                 (float(current["close"])-float(current["open"]))/float(atr),
                 ((float(current["close"])-float(current["low"])) / max(float(current["high"])-float(current["low"]),1e-9)),
+                (float(current.get("volume") or 0.0) / max(sum(float(c.get("volume") or 0.0) for c in h1[-21:-1])/max(len(h1[-21:-1]),1),1e-9)),
+                ((float(current.get("volume") or 0.0) - (sum(float(c.get("volume") or 0.0) for c in h1[-21:-1])/max(len(h1[-21:-1]),1))) / max(math.sqrt(sum((float(c.get("volume") or 0.0)-(sum(float(z.get("volume") or 0.0) for z in h1[-21:-1])/max(len(h1[-21:-1]),1)))**2 for c in h1[-21:-1])/max(len(h1[-21:-1]),1)),1e-9)),
+                (sum(1 for value in [sum(max(float(h1[j]["high"])-float(h1[j]["low"]),abs(float(h1[j]["high"])-float(h1[j-1]["close"])),abs(float(h1[j]["low"])-float(h1[j-1]["close"]))) for j in range(max(1,end-14),end))/max(min(14,end-1),1) for end in range(max(15,len(h1)-100),len(h1)+1)] if value<=float(atr))/max(len([1 for end in range(max(15,len(h1)-100),len(h1)+1)]),1)),
+                (math.sqrt(sum((math.log(float(h1[j]["close"])/float(h1[j-1]["close"])))**2 for j in range(max(1,len(h1)-12),len(h1)))/max(min(12,len(h1)-1),1)) / max(math.sqrt(sum((math.log(float(h1[j]["close"])/float(h1[j-1]["close"])))**2 for j in range(max(1,len(h1)-48),len(h1)))/max(min(48,len(h1)-1),1)),1e-9)),
+                (float(current["close"])-float(h1[-25]["close"]))/float(atr) if len(h1)>=25 else 0.0,
+                (float(current["close"])-float(h1[-49]["close"]))/float(atr) if len(h1)>=49 else 0.0,
+                (float(current["close"])-_ema_last([float(c["close"]) for c in h1],50))/float(atr),
+                (float(current["close"])-_ema_last([float(c["close"]) for c in h1],200))/float(atr),
+                (_ema_last([float(c["close"]) for c in h1],50)-_ema_last([float(c["close"]) for c in h1[:-12]],50))/float(atr) if len(h1)>62 else 0.0,
             ],
         })
     if not rows:
