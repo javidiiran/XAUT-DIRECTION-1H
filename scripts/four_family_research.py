@@ -168,8 +168,13 @@ def fetch_historical_basis_context(client: KrakenPublicClient, symbol: str,
     start = now - int(lookback_hours) * 3600
     series = {}
     for tick_type in ("mark", "spot"):
-        payload = client._get(f"{CHARTS_BASE}/{tick_type}/{symbol}/1h", {"from": start, "to": now})
-        candles = payload.get("candles") or []
+        candles = []
+        cursor = start
+        while cursor < now:
+            end = min(now, cursor + 600 * 3600)
+            payload = client._get(f"{CHARTS_BASE}/{tick_type}/{symbol}/1h", {"from": cursor, "to": end})
+            candles.extend(payload.get("candles") or [])
+            cursor = end + 1
         series[tick_type] = {int(float(row["time"])): _finite(row.get("close"))
                              for row in candles if row.get("time") is not None}
     result = []
@@ -414,7 +419,7 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         features["vpin"], features["vpin_imbalance"] = _latest_vpin(vpin, feature_cutoff)
         flow = [t for t in normalized_trades if feature_cutoff - 24*3_600_000 < t[0] <= feature_cutoff]
         for window in (6, 24):
-            selected = [t for t in flow if t[0] > stamp-window*3_600_000]
+            selected = [t for t in flow if t[0] > feature_cutoff-window*3_600_000]
             buy_vol = sum(t[2] for t in selected if t[1] == "buy")
             sell_vol = sum(t[2] for t in selected if t[1] == "sell")
             total_vol = buy_vol + sell_vol
@@ -499,10 +504,21 @@ def _metrics(actual: list[str], predicted: list[str], probabilities: list[list[f
     matrix = confusion_matrix(actual, predicted, labels=list(CLASSES))
     precision, recall, f1, support = precision_recall_fscore_support(
         actual, predicted, labels=list(CLASSES), zero_division=0)
+    accuracy = float(accuracy_score(actual, predicted))
+    balanced = float(balanced_accuracy_score(actual, predicted)) if len(set(actual)) == 3 else None
+    class_recall = [float(recall[i]) for i in range(len(CLASSES))]
+    support_ok = all(int(support[i]) >= 30 for i in range(len(CLASSES)))
+    target_met = (len(actual) >= 300 and len(set(actual)) == 3 and support_ok
+                  and accuracy >= 0.80 and balanced is not None and balanced >= 0.80
+                  and all(value >= 0.80 for value in class_recall))
     return {
         "samples": len(actual),
-        "accuracy": float(accuracy_score(actual, predicted)) if actual else None,
-        "balanced_accuracy": float(balanced_accuracy_score(actual, predicted)) if actual and len(set(actual)) == 3 else None,
+        "target_80_percent": {"status": "met" if target_met else ("not_met" if len(actual) >= 300 and len(set(actual)) == 3 and support_ok else "insufficient_oos"),
+                              "requirements": {"oos_samples_min": 300, "each_class_support_min": 30,
+                                               "accuracy_min": 0.80, "balanced_accuracy_min": 0.80,
+                                               "each_class_recall_min": 0.80}},
+        "accuracy": accuracy,
+        "balanced_accuracy": balanced,
         "macro_f1": float(f1_score(actual, predicted, labels=list(CLASSES), average="macro", zero_division=0)),
         "matthews_correlation": float(matthews_corrcoef(actual, predicted)),
         "log_loss": float(log_loss(actual, probabilities, labels=list(CLASSES))) if probabilities else None,
@@ -528,6 +544,7 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
     usable = [r for r in rows if any(_finite(r.get(k)) is not None for k in keys)]
     usable.sort(key=lambda r: int(r["timestamp"]))
     predictions, probability_predictions, folds = [], [], []
+    baseline_predictions, baseline_probabilities = [], []
     cursor = min_train
     while cursor < len(usable):
         test = usable[cursor:cursor + test_block]
@@ -549,6 +566,11 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
                 aligned_probabilities = [[float(row[class_index[label]]) if label in class_index else 0.0 for label in CLASSES] for row in raw_probabilities]
                 predictions.extend((r["actual"], p) for r, p in zip(test, predicted))
                 probability_predictions.extend(aligned_probabilities)
+                train_counts = {label: y_train.count(label) for label in CLASSES}
+                baseline_class = max(CLASSES, key=lambda label: train_counts[label])
+                prior = [train_counts[label] / max(len(y_train), 1) for label in CLASSES]
+                baseline_predictions.extend((r["actual"], baseline_class) for r in test)
+                baseline_probabilities.extend([prior for _ in test])
                 folds.append({"train_samples": len(train), "test_samples": len(test),
                               "test_start": test_start, "test_end": int(test[-1]["timestamp"])})
         cursor += test_block
@@ -556,8 +578,41 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
         return {"status": "insufficient_history_or_class_coverage", "families": families,
                 "feature_count": len(keys), "oos": _metrics([], [])}
     metrics = _metrics([x[0] for x in predictions], [x[1] for x in predictions], probability_predictions)
+    baseline = _metrics([x[0] for x in baseline_predictions],
+                        [x[1] for x in baseline_predictions], baseline_probabilities)
+    lift = (metrics["balanced_accuracy"] - baseline["balanced_accuracy"]
+            if metrics["balanced_accuracy"] is not None and baseline["balanced_accuracy"] is not None else None)
     return {"status": "evaluated", "families": families, "feature_count": len(keys),
-            "oos": metrics, "folds": folds}
+            "oos": metrics, "baseline_oos": baseline,
+            "balanced_accuracy_lift_vs_baseline": lift, "folds": folds}
+
+
+def apply_futures_context(features: list[dict[str, Any]],
+                          context_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Backward-asof join each context field independently, with staleness limits."""
+    fields = {
+        "funding_rate": 8 * 3_600_000,
+        "funding_rate_change_6": 8 * 3_600_000,
+        "open_interest_change_6": 2 * 3_600_000,
+        "open_interest_change_24": 2 * 3_600_000,
+        "open_interest_price_divergence_24": 2 * 3_600_000,
+        "futures_basis_pct": 2 * 3_600_000,
+    }
+    context = sorted(context_rows, key=lambda row: int(row["timestamp"]))
+    index, latest = 0, {}
+    for feature in features:
+        cutoff = int(feature["feature_cutoff_timestamp"])
+        while index < len(context) and int(context[index]["timestamp"]) <= cutoff:
+            item = context[index]
+            for key in fields:
+                value = _finite(item.get(key))
+                if value is not None:
+                    latest[key] = (int(item["timestamp"]), value)
+            index += 1
+        for key, max_age in fields.items():
+            observation = latest.get(key)
+            feature[key] = observation[1] if observation and cutoff - observation[0] <= max_age else None
+    return features
 
 
 def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] | None = None,
@@ -566,15 +621,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
                  vpin_bucket_volume: float | None = None,
                  futures_context: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     features = build_features(candles, trades, vix, btc_iv, vpin_bucket_volume)
-    context = sorted(futures_context or [], key=lambda row: int(row["timestamp"]))
-    for row in features:
-        stamp = int(row["feature_cutoff_timestamp"])
-        eligible = [item for item in context if int(item["timestamp"]) <= stamp]
-        if eligible:
-            current = eligible[-1]
-            for key in ("funding_rate", "funding_rate_change_6", "open_interest_change_6",
-                        "open_interest_change_24", "open_interest_price_divergence_24", "futures_basis_pct"):
-                row[key] = _finite(current.get(key))
+    apply_futures_context(features, futures_context or [])
     results = {}
     availability = {
         "order_flow": {"available": bool(trades), "note": "CVD and trade imbalance require timestamped aggressor-side fills; VPIN additionally requires bucket volume." if trades else "Unavailable: no trade-level fills supplied; candle volume is not a substitute."},
