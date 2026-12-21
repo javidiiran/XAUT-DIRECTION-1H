@@ -214,7 +214,7 @@ def label_future(candles: list[dict[str, float]], feature_rows: list[dict[str, A
     result = []
     for features in feature_rows:
         i = index_by_ts.get(int(features["timestamp"]))
-        if i is None or i + horizon >= len(candles):
+        if i is None or i + horizon > len(candles) - 1:
             continue
         current = float(candles[i]["close"])
         future = float(candles[i+horizon]["close"])
