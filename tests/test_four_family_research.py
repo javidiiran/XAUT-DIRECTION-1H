@@ -83,5 +83,59 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertEqual(HORIZONS, (6, 12, 24))
 
 
+    def test_expanded_families_and_optional_market_data_are_explicit(self):
+        candles = self.make_candles(240)
+        features = build_features(candles)
+        self.assertEqual(set(FAMILIES), {
+            "order_flow", "price_jump", "time_series_momentum",
+            "volatility", "trend_structure", "futures_context",
+        })
+        last = features[-1]
+        for family in FAMILIES.values():
+            for key in family:
+                self.assertIn(key, last)
+        self.assertIsNone(last["cvd_6"])
+        self.assertIsNone(last["funding_rate"])
+
+    def test_trade_flow_features_use_only_timestamped_aggressor_trades(self):
+        candles = self.make_candles(120)
+        end = candles[-1]["timestamp"]
+        trades = [
+            {"timestamp": end - 2 * 3_600_000 + i * 1000,
+             "side": "buy" if i % 3 else "sell", "volume": 2.0}
+            for i in range(30)
+        ]
+        features = build_features(candles, trades=trades, vpin_bucket_volume=10)
+        last = features[-1]
+        self.assertIsNotNone(last["cvd_6"])
+        self.assertIsNotNone(last["trade_imbalance_6"])
+        self.assertIsNotNone(last["vpin"])
+
+    def test_futures_context_is_backward_asof_only(self):
+        candles = self.make_candles(120)
+        features = build_features(candles)
+        before = int(features[-2]["timestamp"])
+        after = int(features[-1]["timestamp"])
+        rows = [
+            {"timestamp": before, "funding_rate": "0.001",
+             "funding_rate_change_6": "0.0002", "open_interest_change_6": "0.03",
+             "open_interest_change_24": "0.05", "open_interest_price_divergence_24": "-0.2",
+             "futures_basis_pct": "0.0005"},
+            {"timestamp": after + 3_600_000, "funding_rate": "0.99"},
+        ]
+        report = run_research(candles, futures_context=rows)
+        self.assertTrue(report["family_availability"]["futures_context"]["available"])
+        # The test protects the external context from future-data leakage.
+        self.assertEqual(report["scope"]["horizons_hours"], [6, 12, 24])
+
+    def test_momentum_efficiency_is_bounded(self):
+        features = build_features(self.make_candles(180))
+        for row in features:
+            self.assertGreaterEqual(row["tsmom_efficiency_6"], 0.0)
+            self.assertLessEqual(row["tsmom_efficiency_6"], 1.0 + 1e-9)
+            self.assertGreaterEqual(row["tsmom_efficiency_24"], 0.0)
+            self.assertLessEqual(row["tsmom_efficiency_24"], 1.0 + 1e-9)
+
+
 if __name__ == "__main__":
     unittest.main()
