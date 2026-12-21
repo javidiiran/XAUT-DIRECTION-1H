@@ -1,7 +1,7 @@
 import unittest
 from scripts.four_family_research import (
     _vpin_series, build_features, closed_candles, label_future, run_research,
-    normalize_public_execution_events, merge_timestamped_context,
+    normalize_public_execution_events, merge_timestamped_context, apply_futures_context,
     walk_forward, HORIZONS, FAMILIES,
 )
 
@@ -175,6 +175,23 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["funding_rate"], 0.001)
         self.assertEqual(rows[0]["futures_basis_pct"], 0.0004)
+
+    def test_futures_context_joins_each_field_asof_and_rejects_stale_values(self):
+        base = 1_800_000_000_000
+        features = [
+            {"feature_cutoff_timestamp": base},
+            {"feature_cutoff_timestamp": base + 3 * 3_600_000},
+        ]
+        context = [
+            {"timestamp": base - 3_600_000, "funding_rate": 0.001},
+            {"timestamp": base - 30 * 60_000, "futures_basis_pct": 0.0004},
+            {"timestamp": base + 3_600_000, "funding_rate": 0.002},
+        ]
+        apply_futures_context(features, context)
+        self.assertEqual(features[0]["funding_rate"], 0.001)
+        self.assertEqual(features[0]["futures_basis_pct"], 0.0004)
+        self.assertEqual(features[1]["funding_rate"], 0.002)
+        self.assertIsNone(features[1]["futures_basis_pct"])
 
 
 if __name__ == "__main__":
