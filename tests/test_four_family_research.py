@@ -71,9 +71,16 @@ class FourFamilyResearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_features(candles)
 
+    def test_empty_oos_metrics_are_reported_without_crashing(self):
+        from scripts.four_family_research import _metrics
+        result = _metrics([], [])
+        self.assertEqual(result["samples"], 0)
+        self.assertIsNone(result["accuracy"])
+        self.assertEqual(result["class_coverage"], [])
+
     def test_btc_only_research_guard(self):
         from scripts.four_family_research import main
-        self.assertEqual(HORIZONS, (6, 12, 24))
+        self.assertEqual(HORIZONS, (6, 12, 24, 48, 72, 120, 168))
 
 
 if __name__ == "__main__":
