@@ -2,7 +2,7 @@ import unittest
 from scripts.four_family_research import (
     _vpin_series, build_features, closed_candles, label_trend_onset, score_trend_onset, run_research,
     normalize_public_execution_events, merge_timestamped_context, apply_futures_context, _parse_timestamp_ms,
-    walk_forward, ONSET_LOOKAHEAD_HOURS, FAMILIES, suppress_repeated_onset,
+    walk_forward, walk_forward_weighted_score, ONSET_LOOKAHEAD_HOURS, FAMILIES, suppress_repeated_onset,
 )
 
 
@@ -84,6 +84,31 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertGreater(bearish["bearish_score"], bearish["bullish_score"])
         self.assertEqual(bearish["alert"], "bearish_start")
 
+
+    def test_weighted_alarm_has_own_chronological_oos_metrics_and_repeat_suppression(self):
+        base = 1_800_000_000_000
+        bullish = {"tsmom_vol_scaled_6": 2.0, "tsmom_slope_6": 0.002,
+                   "tsmom_acceleration_6": 0.002, "ema_spread_6_24": 0.02,
+                   "macd_hist_atr": 1.0, "dmi_spread_14": 30.0,
+                   "trade_imbalance_6": 0.8, "cmf_20": 0.5,
+                   "jump_signed_24": 2.0, "relative_volume_24": 2.0}
+        rows = [
+            {**bullish, "timestamp": base, "actual": "bullish"},
+            {**bullish, "timestamp": base + 3_600_000, "actual": "bullish"},
+            {**{key: -value for key, value in bullish.items() if key != "relative_volume_24"},
+             "relative_volume_24": 2.0, "timestamp": base + 7_200_000, "actual": "bearish"},
+        ]
+        result = walk_forward_weighted_score(rows)
+        self.assertEqual(result["status"], "evaluated")
+        self.assertEqual(result["oos"]["samples"], 3)
+        self.assertEqual(result["prediction_policy"].startswith("fixed predeclared score"), True)
+        self.assertEqual(sum(result["oos"]["confusion_matrix_actual_rows"]["bullish"].values()), 2)
+
+    def test_score_can_isolate_one_component_family(self):
+        score = score_trend_onset({"tsmom_vol_scaled_6": 2.0, "tsmom_slope_6": 0.002},
+                                  enabled_families={"momentum"})
+        self.assertEqual(score["available_weight_pct"], 25.0)
+        self.assertEqual(score["families"]["momentum"]["feature_count"], 2)
 
     def test_walk_forward_never_trains_on_overlapping_forward_labels(self):
         candles = self.make_candles(900)
