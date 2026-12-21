@@ -628,6 +628,11 @@ def _metrics(actual: list[str], predicted: list[str], probabilities: list[list[f
     accuracy = float(accuracy_score(actual, predicted))
     balanced = float(balanced_accuracy_score(actual, predicted)) if len(set(actual)) == 3 else None
     class_recall = [float(recall[i]) for i in range(len(CLASSES))]
+    log_loss_value = None
+    if probabilities:
+        log_labels = sorted(CLASSES)
+        log_probabilities = [[row[CLASSES.index(label)] for label in log_labels] for row in probabilities]
+        log_loss_value = float(log_loss(actual, log_probabilities, labels=log_labels))
     support_ok = all(int(support[i]) >= 30 for i in range(len(CLASSES)))
     target_met = (len(actual) >= 300 and len(set(actual)) == 3 and support_ok
                   and accuracy >= 0.80 and balanced is not None and balanced >= 0.80
@@ -642,7 +647,7 @@ def _metrics(actual: list[str], predicted: list[str], probabilities: list[list[f
         "balanced_accuracy": balanced,
         "macro_f1": float(f1_score(actual, predicted, labels=list(CLASSES), average="macro", zero_division=0)),
         "matthews_correlation": float(matthews_corrcoef(actual, predicted)),
-        "log_loss": float(log_loss(actual, probabilities, labels=list(CLASSES))) if probabilities else None,
+        "log_loss": log_loss_value,
         "multiclass_brier_score": float(np.mean(np.sum((np.asarray(probabilities) - np.asarray([[1.0 if label == cls else 0.0 for cls in CLASSES] for label in actual])) ** 2, axis=1))) if probabilities else None,
         "class_coverage": [label for label in CLASSES if support[CLASSES.index(label)] > 0],
         "classes": {label: {"precision": float(precision[i]), "recall": float(recall[i]),
