@@ -1,5 +1,9 @@
 name: DIRECTION Motor 2 research tests
 
+concurrency:
+  group: motor-02-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
