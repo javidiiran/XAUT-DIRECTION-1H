@@ -15,8 +15,8 @@ from zoneinfo import ZoneInfo
 import requests
 
 from nexus.market_data import KrakenPublicClient
-from nexus.btc_regime import _classify_timeframe
-from nexus.multitimeframe import fuse_lower_timeframes
+from nexus.btc_regime import _classify_timeframe, analyze_btc_market_regime
+from nexus.nexus_direction_core import analyze_asset
 from nexus.telegram_charts import fetch_direction_charts
 from nexus.report_indicators import build_extended_report
 
@@ -571,35 +571,70 @@ def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_
         f"امتیاز جهت: {result.get('trend_score') if result.get('trend_score') is not None else '—'}\n"
         f"اطمینان: {result.get('confidence') if result.get('confidence') is not None else '—'}٪\n"
         f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
-        f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
+        f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"        f"تأیید جهت ۴H: {'بله' if result.get('four_hour_confirmed') else 'خیر'} ({result.get('scan_direction_4h', 'نامشخص')})\n"
+        f"مجاز طبق جهت BTC: {'بله' if result.get('market_direction_allowed') else 'خیر'}\n"
+        f"شروع ۱۵m: {'تأیید شد' if result.get('start_15m_ready') else 'تأیید نشد'} | "
+        f"شروع ۳۰m: {'تأیید شد' if result.get('start_30m_ready') else 'تأیید نشد'}\n"
+
         f"زمان تهران: {tehran_now()}"
         + (f"\n\n{extended_report}" if extended_report else "")
     )
 
+def _direction_ticker_price(client: KrakenPublicClient, symbol: str) -> float | None:
+    cached = getattr(client, "_direction_ticker_map", None)
+    if cached is None:
+        try:
+            cached = {
+                str(row.get("symbol", "")).upper(): row
+                for row in client.get_perpetual_tickers()
+                if row.get("symbol")
+            }
+            setattr(client, "_direction_ticker_map", cached)
+        except Exception:
+            cached = {}
+            setattr(client, "_direction_ticker_map", cached)
+    try:
+        value = float((cached.get(symbol) or {}).get("last"))
+        return value if value > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> dict[str, Any]:
     if timeframe != "1h":
         raise ValueError("DIRECTION runs only the copied NEXUS-1H engine.")
-    resolution, seconds, bars = TIMEFRAMES["1h"]
-    raw = client.get_candles(symbol, resolution, bars * seconds // 3600 + 2)
-    candles = closed_candles(raw, seconds)
-    if len(candles) < 200:
-        raise RuntimeError(f"داده بسته‌شده کافی نیست: {len(candles)} کندل از ۲۰۰ مورد لازم")
 
-    result = _classify_timeframe(candles)
-    # NEXUS-1H lower-timeframe fusion: 30m confirmation and 15m early
-    # reversal evidence. No legacy classifier or Model 10 is called.
-    lower_specs = {"15m": (900, 48), "30m": (1800, 72)}
-    lower_raw: dict[str, list[dict[str, Any]]] = {}
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = {
-            pool.submit(client.get_candles, symbol, tf, lookback_hours): (tf, interval)
-            for tf, (interval, lookback_hours) in lower_specs.items()
-        }
-        for job in as_completed(jobs):
-            tf, interval = jobs[job]
-            lower_raw[tf] = closed_candles(job.result(), interval)
-    result = fuse_lower_timeframes(candles, result, lower_raw)
-    result["last_closed_candle_time"] = candles[-1]["time"]
+    candles_1h = closed_candles(client.get_candles(symbol, "1h", 800), 3600)
+    candles_4h = closed_candles(client.get_candles(symbol, "4h", 24 * 60), 4 * 3600)
+    if len(candles_1h) < 55 or len(candles_4h) < 55:
+        raise RuntimeError(
+            f"داده بسته‌شده کافی نیست: 1H={len(candles_1h)} و 4H={len(candles_4h)}؛ حداقل ۵۵ کندل لازم است."
+        )
+
+    # NEXUS-1H uses the BTC 1H regime as the market-direction gate.
+    if symbol == "PF_XBTUSD":
+        btc_regime = analyze_btc_market_regime(candles_1h, candles_4h)
+    else:
+        btc_regime = getattr(client, "_direction_btc_regime", None)
+        if btc_regime is None:
+            btc_1h = closed_candles(client.get_candles("PF_XBTUSD", "1h", 240), 3600)
+            btc_4h = closed_candles(client.get_candles("PF_XBTUSD", "4h", 24 * 60), 4 * 3600)
+            if len(btc_1h) < 80 or len(btc_4h) < 55:
+                raise RuntimeError("داده بسته‌شده BTC برای فیلتر جهت بازار کافی نیست.")
+            btc_regime = analyze_btc_market_regime(btc_1h, btc_4h)
+            setattr(client, "_direction_btc_regime", btc_regime)
+    btc_direction = ((btc_regime.get("timeframes") or {}).get("1h") or {}).get("direction")
+
+    candles_15m = closed_candles(client.get_candles(symbol, "15m", 72), 15 * 60)
+    if len(candles_15m) < 50:
+        candles_15m = []
+
+    result = analyze_asset(
+        candles_1h, candles_4h, candles_15m, btc_direction,
+        _direction_ticker_price(client, symbol),
+    )
+    result["last_closed_candle_time"] = candles_1h[-1]["time"]
+    result["btc_regime"] = btc_regime
     return result
 
 def report_current_status(state: dict[str, Any]) -> None:
