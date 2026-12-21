@@ -568,7 +568,18 @@ def tehran_now() -> str:
 
 def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_report: str = "") -> str:
     direction = result.get("direction_fa", "نامشخص")
-    stage = result.get("stage_fa", "نامشخص")
+    nexus_engine = result.get("nexus_engine") or {}
+    stage = (
+        nexus_engine.get("stage_fa", "نامشخص")
+        if timeframe == "1h" and nexus_engine
+        else result.get("stage_fa", "نامشخص")
+    )
+    direction_label = (
+        "جهت Model 10" if timeframe == "1h" and result.get("model10_status") == "ok"
+        else "جهت NEXUS-1H (جایگزین در نبود Model 10)" if timeframe == "1h"
+        else "جهت روند"
+    )
+    stage_label = "مرحله NEXUS-1H" if timeframe == "1h" and nexus_engine else "مرحله روند"
     confidence = result.get("confidence")
     score = result.get("trend_score")
     strength = result.get("trend_strength_fa", "نامشخص")
@@ -576,14 +587,22 @@ def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_
         f"‏DIRECTION | تغییر وضعیت روند\n"
         f"ارز: {symbol}\n"
         f"تایم‌فریم پایش: {timeframe.upper()}\n"
-        f"جهت روند: {direction}\n"
-        f"مرحله روند: {stage}\n"
+        f"{direction_label}: {direction}\n"
+        f"{stage_label}: {stage}\n"
         f"قدرت روند: {strength}\n"
         f"امتیاز جهت: {score if score is not None else '—'}\n"
         f"اطمینان: {confidence if confidence is not None else '—'}٪\n"
         f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
         f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
         f"زمان تهران: {tehran_now()}"
+        + (
+            f"\n\nموتور مستقل NEXUS-1H:\n"
+            f"جهت: {nexus_engine.get('direction_fa', 'نامشخص')} | "
+            f"مرحله: {nexus_engine.get('stage_fa', 'نامشخص')}\n"
+            f"امتیاز جهت: {nexus_engine.get('trend_score', '—')} | "
+            f"اطمینان: {nexus_engine.get('confidence', '—')}٪"
+            if timeframe == "1h" and nexus_engine else ""
+        )
         + (
             f"\n\nموتور جهت: Motor 2 / Model 10 | آموزش: {result.get('model10_training_samples')} نمونه"
             f" | ویژگی‌ها: {result.get('model10_feature_count')}\n"
@@ -620,6 +639,19 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
                 tf, interval = jobs[job]
                 lower_raw[tf] = closed_candles(job.result(), interval)
         result = fuse_lower_timeframes(candles, result, lower_raw)
+        # Preserve the complete NEXUS 1H classifier output before Model 10
+        # supplies its independent direction; neither engine overwrites the other.
+        result["nexus_engine"] = {
+            "status": result.get("status"),
+            "direction": result.get("direction"),
+            "direction_fa": result.get("direction_fa"),
+            "stage": result.get("stage"),
+            "stage_fa": result.get("stage_fa"),
+            "trend_score": result.get("trend_score"),
+            "confidence": result.get("confidence"),
+            "trend_strength_fa": result.get("trend_strength_fa"),
+            "evidence_fa": result.get("evidence_fa") or [],
+        }
         model10 = classify_direction_model10(candles)
         result["model10_status"] = model10.get("status")
         if model10.get("status") == "ok":
@@ -645,6 +677,7 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
                     else "متوسط" if model10["confidence"] >= 55
                     else "ضعیف"
                 ),
+                "model10_direction": model_direction,
                 "model10_probabilities": model10["probabilities"],
                 "model10_training_samples": model10["training_samples"],
                 "model10_feature_count": model10["feature_count"],
@@ -802,12 +835,45 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
                 "last_success_at": snapshot["generated_at"],
                 "direction": result.get("direction"),
                 "stage": result.get("stage"),
+                "engines": {
+                    "model10": {
+                        "status": result.get("model10_status"),
+                        "direction": result.get("model10_direction"),
+                        "probabilities": result.get("model10_probabilities"),
+                    },
+                    "nexus_1h": result.get("nexus_engine"),
+                },
                 "last_closed_candle_time": result.get("last_closed_candle_time"),
                 "report_text": report_text,
             }
-            signature = {"direction": result.get("direction"), "stage": result.get("stage")}
-            if last_state.get(symbol, {}).get(timeframe) != signature:
-                send_message(report_text)
+            if timeframe == "1h":
+                nexus = result.get("nexus_engine") or {}
+                signature = {
+                    "model10": {
+                        "status": result.get("model10_status"),
+                        "direction": result.get("model10_direction"),
+                    },
+                    "nexus_1h": {
+                        "direction": nexus.get("direction"),
+                        "stage": nexus.get("stage"),
+                    },
+                }
+                previous_signature = last_state.get(symbol, {}).get(timeframe) or {}
+                changed_engines = []
+                if previous_signature.get("model10") != signature["model10"]:
+                    changed_engines.append("Model 10")
+                if previous_signature.get("nexus_1h") != signature["nexus_1h"]:
+                    changed_engines.append("NEXUS-1H")
+            else:
+                signature = {"direction": result.get("direction"), "stage": result.get("stage")}
+                changed_engines = (
+                    ["Direction"]
+                    if last_state.get(symbol, {}).get(timeframe) != signature else []
+                )
+            if changed_engines:
+                send_message(
+                    f"🔔 تغییر خروجی موتور: {', '.join(changed_engines)}\n\n{report_text}"
+                )
                 charts = fetch_direction_charts(symbol, client)
                 if len(charts) != 3:
                     raise RuntimeError("تعداد تصاویر تولیدشده کمتر از سه تصویر است")
@@ -823,6 +889,7 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
                 "last_success_at": previous.get("last_success_at") if isinstance(previous, dict) else None,
                 "direction": previous.get("direction") if isinstance(previous, dict) else None,
                 "stage": previous.get("stage") if isinstance(previous, dict) else None,
+                "engines": previous.get("engines") if isinstance(previous, dict) else {},
                 "last_closed_candle_time": previous.get("last_closed_candle_time") if isinstance(previous, dict) else None,
                 "report_text": previous.get("report_text") if isinstance(previous, dict) else "",
             }
