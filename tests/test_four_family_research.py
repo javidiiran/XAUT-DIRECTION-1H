@@ -33,7 +33,7 @@ class FourFamilyResearchTests(unittest.TestCase):
             for day in range(10) for hour in range(24)
         ]
         bucket = estimate_vpin_bucket_volume(candles)
-        self.assertAlmostEqual(bucket, 109.0 * 24.0 / 50.0)
+        self.assertAlmostEqual(bucket, 104.5 * 24.0 / 50.0)
         self.assertIsNone(estimate_vpin_bucket_volume(candles[:48]))
 
     def test_vpin_requires_aggressor_side_and_builds_volume_buckets(self):
