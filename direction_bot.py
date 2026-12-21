@@ -596,7 +596,7 @@ def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_
         f"شروع ۱۵m: {_start_trigger_label(result, '15m')} | "
         f"شروع ۳۰m: {_start_trigger_label(result, '30m')}\n"
         f"زمان تهران: {tehran_now()}"
-        + (f"\n\n{extended_report}" if extended_report else "")
+        + (f"\n\nگزارش کمکی اندیکاتورها (مرجع جهت، موتور NEXUS-1H بالاست):\n{extended_report}" if extended_report else "")
     )
 
 def _direction_ticker_price(client: KrakenPublicClient, symbol: str) -> float | None:
@@ -663,6 +663,11 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
         candles_1h, candles_4h, candles_15m, btc_direction,
         _direction_ticker_price(client, symbol),
     )
+    if symbol == "PF_XBTUSD":
+        btc_1h_regime = (btc_regime.get("timeframes") or {}).get("1h") or {}
+        if btc_1h_regime.get("status") == "ok":
+            result["stage"] = btc_1h_regime.get("stage", result.get("stage"))
+            result["stage_fa"] = btc_1h_regime.get("stage_fa", result.get("stage_fa"))
     result["last_closed_candle_time"] = candles_1h[-1]["time"]
     result["btc_regime"] = btc_regime
     return result
