@@ -1,18 +1,13 @@
 name: DIRECTION Motor 2 research tests
 
 concurrency:
-  group: motor-02-${{ github.ref }}
+  group: motor-02-research-${{ github.repository }}
   cancel-in-progress: true
 
 on:
   push:
     branches:
       - "direction-1h-four-family-clean"
-    paths:
-      - "scripts/four_family_research.py"
-      - "tests/test_four_family_research.py"
-      - ".github/workflows/four-family-research-tests.yml"
-  pull_request:
     paths:
       - "scripts/four_family_research.py"
       - "tests/test_four_family_research.py"
