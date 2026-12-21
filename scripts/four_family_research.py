@@ -52,6 +52,30 @@ FAMILIES = {
                         "futures_basis_pct"),
 }
 
+CORE_FAMILIES = ("time_series_momentum", "trend_structure", "volatility", "volume_flow")
+TECHNICAL_ADDONS = {
+    "rsi_7": "trend_structure", "rsi_21": "trend_structure",
+    "macd_line_atr": "trend_structure", "macd_signal_atr": "trend_structure",
+    "macd_hist_slope_3": "trend_structure", "ema_spread_12_26": "trend_structure",
+    "stochastic_k_14": "trend_structure", "stochastic_d_3": "trend_structure",
+    "cci_20": "trend_structure", "supertrend_distance_atr": "trend_structure",
+    "supertrend_direction": "trend_structure",
+    "bollinger_z_20": "trend_structure", "bollinger_width_20": "volatility",
+    "atr_pct_14": "volatility",
+}
+MODEL_VARIANTS = {
+    "01_macd_rsi": {"addons": ("macd_line_atr", "macd_signal_atr", "macd_hist_slope_3", "rsi_7", "rsi_21"), "family_weights": (25, 25, 20, 30)},
+    "02_rsi_stochastic": {"addons": ("rsi_7", "rsi_21", "stochastic_k_14", "stochastic_d_3"), "family_weights": (25, 25, 20, 30)},
+    "03_macd_ema": {"addons": ("macd_line_atr", "macd_signal_atr", "ema_spread_12_26", "macd_hist_slope_3"), "family_weights": (30, 30, 20, 20)},
+    "04_rsi_adx_dmi": {"addons": ("rsi_7", "rsi_21", "supertrend_direction", "supertrend_distance_atr"), "family_weights": (20, 35, 20, 25)},
+    "05_macd_rsi_bollinger": {"addons": ("macd_line_atr", "macd_hist_slope_3", "rsi_7", "bollinger_z_20", "bollinger_width_20"), "family_weights": (25, 25, 25, 25)},
+    "06_cci_stochastic": {"addons": ("cci_20", "stochastic_k_14", "stochastic_d_3", "rsi_7"), "family_weights": (25, 30, 20, 25)},
+    "07_flow_confirmation": {"addons": ("rsi_7",), "family_weights": (20, 25, 20, 35)},
+    "08_macd_rsi_volume": {"addons": ("macd_line_atr", "macd_hist_slope_3", "rsi_7"), "family_weights": (25, 25, 15, 35)},
+    "09_supertrend_atr": {"addons": ("supertrend_direction", "supertrend_distance_atr", "rsi_7", "macd_line_atr", "atr_pct_14"), "family_weights": (20, 30, 30, 20)},
+    "10_diversified": {"addons": tuple(TECHNICAL_ADDONS), "family_weights": (25, 25, 25, 25)},
+}
+
 
 def _finite(value: Any) -> float | None:
     try:
@@ -441,6 +465,8 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
     macd_signal = _ema(macd_line, 9)
     macd_hist = macd_line - macd_signal
     rsi14 = _wilder_rsi(closes, 14)
+    rsi7 = _wilder_rsi(closes, 7)
+    rsi21 = _wilder_rsi(closes, 21)
     plus_di_series, minus_di_series, adx_series, atr_series = _wilder_dmi(highs, lows, tr, 14)
     rv = {}
     for window in (6, 24, 72):
@@ -534,7 +560,35 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         features["ema_spread_6_24"] = ema6[i] / max(ema24[i], 1e-12) - 1.0
         features["ema_spread_24_72"] = ema24[i] / max(ema72[i], 1e-12) - 1.0
         features["rsi_14"] = float(rsi14[i])
+        features["rsi_7"] = float(rsi7[i])
+        features["rsi_21"] = float(rsi21[i])
+        features["macd_line_atr"] = float(macd_line[i]) / max(float(atr_series[i]), 1e-12)
+        features["macd_signal_atr"] = float(macd_signal[i]) / max(float(atr_series[i]), 1e-12)
         features["macd_hist_atr"] = float(macd_hist[i]) / max(float(atr_series[i]), 1e-12)
+        features["macd_hist_slope_3"] = float(np.polyfit(np.arange(3, dtype=float), macd_hist[i-2:i+1], 1)[0]) / max(float(atr_series[i]), 1e-12)
+        ema12_i = _ema(closes[:i+1], 12)[-1]
+        ema26_i = _ema(closes[:i+1], 26)[-1]
+        features["ema_spread_12_26"] = float(ema12_i / max(ema26_i, 1e-12) - 1.0)
+        stoch_high = float(np.max(highs[i-13:i+1]))
+        stoch_low = float(np.min(lows[i-13:i+1]))
+        features["stochastic_k_14"] = 100.0 * (closes[i] - stoch_low) / max(stoch_high - stoch_low, 1e-12)
+        stoch_values = [
+            100.0 * (closes[j] - float(np.min(lows[j-13:j+1]))) /
+            max(float(np.max(highs[j-13:j+1])) - float(np.min(lows[j-13:j+1])), 1e-12)
+            for j in range(i-2, i+1)
+        ]
+        features["stochastic_d_3"] = float(np.mean(stoch_values))
+        typical_now = (highs[i] + lows[i] + closes[i]) / 3.0
+        typical_window = (highs[i-19:i+1] + lows[i-19:i+1] + closes[i-19:i+1]) / 3.0
+        typical_mean = float(np.mean(typical_window))
+        typical_mad = float(np.mean(np.abs(typical_window - typical_mean)))
+        features["cci_20"] = (typical_now - typical_mean) / max(0.015 * typical_mad, 1e-12)
+        st_mult = 3.0
+        st_upper = closes[i] + st_mult * float(atr_series[i])
+        st_lower = closes[i] - st_mult * float(atr_series[i])
+        prior_direction = 1.0 if closes[i-1] >= _ema(closes[:i], 24)[-1] else -1.0
+        features["supertrend_direction"] = prior_direction if closes[i] >= (st_upper + st_lower) / 2 else -prior_direction
+        features["supertrend_distance_atr"] = (closes[i] - (st_lower if features["supertrend_direction"] > 0 else st_upper)) / max(float(atr_series[i]), 1e-12)
         plus_di, minus_di = float(plus_di_series[i]), float(minus_di_series[i])
         features["plus_di_14"] = plus_di
         features["minus_di_14"] = minus_di
@@ -823,9 +877,11 @@ def _feature_keys(families: list[str]) -> list[str]:
 
 
 def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int = 500,
-                 test_block: int = 336, class_weight: Any = "balanced") -> dict[str, Any]:
+                 test_block: int = 336, class_weight: Any = "balanced",
+                 feature_keys: list[str] | None = None,
+                 feature_weights: dict[str, float] | None = None) -> dict[str, Any]:
     """Expanding chronological OOS; purge any training label overlapping each test block."""
-    keys = _feature_keys(families)
+    keys = list(feature_keys) if feature_keys is not None else _feature_keys(families)
     usable = [r for r in rows if any(_finite(r.get(k)) is not None for k in keys)]
     usable.sort(key=lambda r: int(r["timestamp"]))
     predictions, probability_predictions, folds = [], [], []
@@ -840,13 +896,18 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
             X_test = [[_finite(r.get(k)) if _finite(r.get(k)) is not None else np.nan for k in keys] for r in test]
             y_train = [r["actual"] for r in train]
             if len(set(y_train)) == 3:
-                model = make_pipeline(SimpleImputer(strategy="median", add_indicator=True),
-                                      StandardScaler(), LogisticRegression(
-                                          max_iter=1500, class_weight=class_weight, C=0.5,
-                                          random_state=17))
-                model.fit(X_train, y_train)
-                predicted = model.predict(X_test).tolist()
-                raw_probabilities = model.predict_proba(X_test)
+                imputer = SimpleImputer(strategy="median", add_indicator=True)
+                scaler = StandardScaler()
+                X_train_scaled = scaler.fit_transform(imputer.fit_transform(X_train))
+                X_test_scaled = scaler.transform(imputer.transform(X_test))
+                weights = np.asarray([math.sqrt(max(float((feature_weights or {}).get(key, 1.0)), 0.01))
+                                      for key in keys], dtype=float)
+                X_train_scaled *= weights
+                X_test_scaled *= weights
+                model = LogisticRegression(max_iter=1500, class_weight=class_weight, C=0.5, random_state=17)
+                model.fit(X_train_scaled, y_train)
+                predicted = model.predict(X_test_scaled).tolist()
+                raw_probabilities = model.predict_proba(X_test_scaled)
                 class_index = {label: index for index, label in enumerate(model.classes_)}
                 aligned_probabilities = [[float(row[class_index[label]]) if label in class_index else 0.0 for label in CLASSES] for row in raw_probabilities]
                 predictions.extend((r["actual"], p) for r, p in zip(test, predicted))
@@ -881,7 +942,7 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
         threshold_metrics[str(threshold)] = _metrics(actual_oos, threshold_predictions, probability_predictions)
     lift = (metrics["balanced_accuracy"] - baseline["balanced_accuracy"]
             if metrics["balanced_accuracy"] is not None and baseline["balanced_accuracy"] is not None else None)
-    return {"status": "evaluated", "families": families, "feature_count": len(keys),
+    return {"status": "evaluated", "families": families, "feature_count": len(keys), "feature_weights": feature_weights or {},
             "model": {"type": "logistic_regression", "class_weight": class_weight, "C": 0.5},
             "oos": metrics, "probability_threshold_sweep": threshold_metrics,
             "baseline_oos": baseline, "balanced_accuracy_lift_vs_baseline": lift, "folds": folds}
@@ -919,6 +980,43 @@ def apply_futures_context(features: list[dict[str, Any]],
         )
     return features
 
+
+
+def run_ten_model_experiment(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Ten predeclared variants; every model retains the same four-family backbone."""
+    results = {}
+    for model_name, config in MODEL_VARIANTS.items():
+        selected = {family: list(FAMILIES[family]) for family in CORE_FAMILIES}
+        for key in config["addons"]:
+            family = TECHNICAL_ADDONS[key]
+            if key not in selected[family]:
+                selected[family].append(key)
+        keys = [key for family in CORE_FAMILIES for key in selected[family]]
+        raw_weights = config["family_weights"]
+        per_feature = {}
+        for family_index, family in enumerate(CORE_FAMILIES):
+            share = float(raw_weights[family_index]) / max(len(selected[family]), 1)
+            for key in selected[family]:
+                per_feature[key] = share
+        mean_weight = float(np.mean(list(per_feature.values()))) if per_feature else 1.0
+        normalized_weights = {key: value / max(mean_weight, 1e-12) for key, value in per_feature.items()}
+        results[model_name] = {
+            "family_weights_pct": {family: raw_weights[i] for i, family in enumerate(CORE_FAMILIES)},
+            "addons": list(config["addons"]), "core_families_present": list(CORE_FAMILIES),
+            "feature_count": len(keys),
+            "evaluation": walk_forward(rows, list(CORE_FAMILIES), min_train=200, test_block=120,
+                                       class_weight="balanced", feature_keys=keys,
+                                       feature_weights=normalized_weights),
+        }
+    ranked = sorted(results.items(), key=lambda item: (
+        item[1]["evaluation"].get("oos", {}).get("balanced_accuracy") is not None,
+        item[1]["evaluation"].get("oos", {}).get("balanced_accuracy") or -1.0,
+        item[1]["evaluation"].get("oos", {}).get("macro_f1") or -1.0), reverse=True)
+    return {"method": "ten parallel predeclared weighted four-family variants; expanding purged walk-forward",
+            "shared_backbone": list(CORE_FAMILIES), "models": results,
+            "ranking_by_oos_balanced_accuracy_then_macro_f1": [name for name, _ in ranked],
+            "best_candidate": ranked[0][0] if ranked else None,
+            "selection_note": "Exploratory ranking only; do not tune on or reuse final OOS labels."}
 
 def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] | None = None,
                  vix: list[tuple[int, float]] | None = None,
@@ -970,6 +1068,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         state_labeled, state_core_families + ["order_flow", "price_jump"],
         min_train=200, test_block=120
     )
+    ten_model_comparison = run_ten_model_experiment(state_labeled)
     score_families = {"momentum", "structure", "order_flow", "volatility_jump", "futures", "range_breakout"}
     weighted_score = evaluate_fixed_weighted_score(labeled)
     weighted_score_ablation = {
@@ -1002,7 +1101,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "onset_definition":{"training_lookahead_hours":ONSET_LOOKAHEAD_HOURS,"prior_6h_move_atr_max":0.85,"future_return_atr_min":ONSET_MIN_RETURN_ATR,"path_efficiency_min":ONSET_MIN_PATH_EFFICIENCY,"directional_persistence_min":ONSET_MIN_DIRECTIONAL_PERSISTENCE},
         "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_breakout":5},"alert_threshold":70,"minimum_directional_margin":20,"repeat_alert_policy":"one alert only on transition; suppress same-direction condition already present on previous closed 1H candle","missing_families":"renormalize available weights"},
         "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows_hourly_state":200,"test_block_hours_hourly_state":120,"purge":"all training labels ending at or after test start are excluded","metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
-        "results":{"hourly_trend_state":{"samples":len(state_labeled),"label_definition":"6h primary direction with 12h/24h persistence confirmation; no quiet-period/onset requirement","combined_all_families":state_all,"trend_core_filter":state_core,"trend_core_plus_flow_filter":state_core_flow}, "trend_onset_legacy":{"samples":len(labeled),"combined":full,"class_weight_variants":weight_variants,"single_family":single_family,"ablation":ablations},
+        "results":{"hourly_trend_state":{"samples":len(state_labeled),"label_definition":"6h primary direction with 12h/24h persistence confirmation; no quiet-period/onset requirement","combined_all_families":state_all,"trend_core_filter":state_core,"trend_core_plus_flow_filter":state_core_flow, "ten_model_comparison": ten_model_comparison}, "trend_onset_legacy":{"samples":len(labeled),"combined":full,"class_weight_variants":weight_variants,"single_family":single_family,"ablation":ablations},
                    "weighted_score_backtest":{"combined":weighted_score,"single_family":weighted_score_single,"ablation":weighted_score_ablation},
                    "latest_weighted_score":latest_score},
         "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
