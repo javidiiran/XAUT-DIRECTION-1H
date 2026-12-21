@@ -155,7 +155,7 @@ class DirectionTests(unittest.TestCase):
         symbols = ["PF_XAUTUSD", "PF_XBTUSD"]
         state = {"selected_symbols": symbols, "selected_timeframes": {"PF_XAUTUSD": "1h", "PF_XBTUSD": "4h"}}
         signature = {"direction": "bullish", "stage": "middle"}
-        scan_state = {"last_state": {"PF_XAUTUSD": {"1h": signature.copy()}, "PF_XBTUSD": {"4h": signature.copy()}}}
+        scan_state = {"last_state": {"PF_XAUTUSD": {"1h": signature.copy()}, "PF_XBTUSD": {"1h": signature.copy()}}}
         result = {
             "status": "ok", "direction": "bullish", "stage": "middle",
             "direction_fa": "صعودی", "stage_fa": "میانی",
