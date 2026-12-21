@@ -569,7 +569,6 @@ def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_
         f"مرحله: {result.get('stage_fa', 'نامشخص')}\n"
         f"قدرت روند: {result.get('trend_strength_fa', 'نامشخص')}\n"
         f"امتیاز جهت: {result.get('trend_score') if result.get('trend_score') is not None else '—'}\n"
-        f"امتیاز جهت: {result.get('trend_score') if result.get('trend_score') is not None else '—'}\n"
         f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
         f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
         f"تأیید جهت ۴H: {'بله' if result.get('four_hour_confirmed') else 'خیر'} ({result.get('scan_direction_4h', 'نامشخص')})\n"
