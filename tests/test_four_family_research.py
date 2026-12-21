@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 from scripts.four_family_research import (
-    _vpin_series, build_features, closed_candles, label_trend_onset, score_trend_onset, run_research,
+    _vpin_series, build_features, closed_candles, label_trend_onset, label_hourly_trend_state, score_trend_onset, run_research,
     normalize_public_execution_events, merge_timestamped_context, apply_futures_context, _parse_timestamp_ms,
     parse_open_interest_analytics, add_open_interest_changes, estimate_vpin_bucket_volume,
     _wilder_rsi, _wilder_dmi,
@@ -70,6 +70,17 @@ class FourFamilyResearchTests(unittest.TestCase):
         for row in labels:
             self.assertLessEqual(row["prior_move_atr"], 0.85) if row["actual"] != "neutral" else None
             self.assertEqual(row["label_end_timestamp"], row["timestamp"] + 6*3_600_000)
+
+    def test_hourly_trend_state_labels_do_not_require_quiet_prior_period(self):
+        candles = self.make_candles(420)
+        features = build_features(candles)
+        rows = label_hourly_trend_state(candles, features)
+        self.assertTrue(rows)
+        self.assertEqual(rows[-1]["label_end_timestamp"], rows[-1]["timestamp"] + 24 * 3_600_000)
+        self.assertTrue(all(row["label_definition"] == "1h_state_6h_primary_12h_24h_persistence"
+                            for row in rows))
+        self.assertTrue(set(row["actual"] for row in rows).issubset({"bullish", "bearish", "neutral"}))
+        self.assertTrue(all("prior_move_atr" not in row for row in rows))
 
     def test_same_direction_alert_is_suppressed_until_new_transition(self):
         current = {"alert": "bullish_start", "bullish_score": 82}
