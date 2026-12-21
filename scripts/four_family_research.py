@@ -347,6 +347,72 @@ def _latest_vpin(series: dict[int, tuple[float, float]], stamp: int, max_age_ms:
     return series[latest]
 
 
+def _ema(values: np.ndarray, span: int) -> np.ndarray:
+    values = np.asarray(values, dtype=float)
+    output = np.empty(len(values), dtype=float)
+    if not len(values):
+        return output
+    alpha = 2.0 / (span + 1.0)
+    output[0] = values[0]
+    for index in range(1, len(values)):
+        output[index] = alpha * values[index] + (1.0 - alpha) * output[index - 1]
+    return output
+
+
+def _wilder_rsi(closes: np.ndarray, period: int = 14) -> np.ndarray:
+    closes = np.asarray(closes, dtype=float)
+    result = np.full(len(closes), np.nan, dtype=float)
+    if len(closes) <= period:
+        return result
+    changes = np.diff(closes)
+    gains = np.maximum(changes, 0.0)
+    losses = np.maximum(-changes, 0.0)
+    avg_gain = float(np.mean(gains[:period]))
+    avg_loss = float(np.mean(losses[:period]))
+    result[period] = 100.0 if avg_loss <= 1e-12 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+    for index in range(period + 1, len(closes)):
+        avg_gain = ((period - 1) * avg_gain + float(gains[index - 1])) / period
+        avg_loss = ((period - 1) * avg_loss + float(losses[index - 1])) / period
+        result[index] = 100.0 if avg_loss <= 1e-12 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+    return result
+
+
+def _wilder_dmi(highs: np.ndarray, lows: np.ndarray, true_range: np.ndarray,
+                period: int = 14) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    size = len(highs)
+    plus_di = np.full(size, np.nan, dtype=float)
+    minus_di = np.full(size, np.nan, dtype=float)
+    adx = np.full(size, np.nan, dtype=float)
+    atr = np.full(size, np.nan, dtype=float)
+    plus_dm = np.zeros(size, dtype=float)
+    minus_dm = np.zeros(size, dtype=float)
+    for index in range(1, size):
+        up = float(highs[index] - highs[index - 1])
+        down = float(lows[index - 1] - lows[index])
+        plus_dm[index] = up if up > down and up > 0 else 0.0
+        minus_dm[index] = down if down > up and down > 0 else 0.0
+    if size <= 2 * period:
+        return plus_di, minus_di, adx, atr
+    tr_smooth = float(np.sum(true_range[1:period + 1]))
+    plus_smooth = float(np.sum(plus_dm[1:period + 1]))
+    minus_smooth = float(np.sum(minus_dm[1:period + 1]))
+    dx = np.full(size, np.nan, dtype=float)
+    for index in range(period, size):
+        if index > period:
+            tr_smooth = tr_smooth - tr_smooth / period + float(true_range[index])
+            plus_smooth = plus_smooth - plus_smooth / period + plus_dm[index]
+            minus_smooth = minus_smooth - minus_smooth / period + minus_dm[index]
+        atr[index] = tr_smooth / period
+        plus_di[index] = 100.0 * plus_smooth / max(tr_smooth, 1e-12)
+        minus_di[index] = 100.0 * minus_smooth / max(tr_smooth, 1e-12)
+        dx[index] = 100.0 * abs(plus_di[index] - minus_di[index]) / max(plus_di[index] + minus_di[index], 1e-12)
+    first_adx = 2 * period - 1
+    adx[first_adx] = float(np.nanmean(dx[period:first_adx + 1]))
+    for index in range(first_adx + 1, size):
+        adx[index] = ((period - 1) * adx[index - 1] + dx[index]) / period
+    return plus_di, minus_di, adx, atr
+
+
 def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]] | None = None,
                    vix: list[tuple[int, float]] | None = None,
                    btc_iv: list[tuple[int, float]] | None = None,
@@ -366,6 +432,12 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
     tr = np.maximum(highs - lows, np.maximum(np.abs(highs - np.roll(closes, 1)),
                                              np.abs(lows - np.roll(closes, 1))))
     tr[0] = highs[0] - lows[0]
+    ema6, ema24, ema72 = _ema(closes, 6), _ema(closes, 24), _ema(closes, 72)
+    macd_line = _ema(closes, 12) - _ema(closes, 26)
+    macd_signal = _ema(macd_line, 9)
+    macd_hist = macd_line - macd_signal
+    rsi14 = _wilder_rsi(closes, 14)
+    plus_di_series, minus_di_series, adx_series, atr_series = _wilder_dmi(highs, lows, tr, 14)
     rv = {}
     for window in (6, 24, 72):
         rv[window] = np.full(len(candles), np.nan)
@@ -442,42 +514,18 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         features["btc_realized_vol_72"] = float(rv[72][i])
         features["volatility_ratio"] = float(rv[6][i] / max(rv[72][i], 1e-10))
         features["btc_range_pct"] = float(np.mean((highs[i-5:i+1] - lows[i-5:i+1]) / closes[i-5:i+1]))
-        # Compact trend/structure features, all point-in-time.
-        ema = {}
-        for span in (6, 24, 72):
-            alpha = 2.0 / (span + 1.0)
-            ema_value = float(closes[max(0, i-span+1)])
-            for value in closes[max(0, i-span+1):i+1]:
-                ema_value = alpha * float(value) + (1.0-alpha) * ema_value
-            ema[span] = ema_value
-        features["ema_spread_6_24"] = ema[6] / max(ema[24], 1e-12) - 1.0
-        features["ema_spread_24_72"] = ema[24] / max(ema[72], 1e-12) - 1.0
-        delta = np.diff(closes[i-14:i+1])
-        gains, losses = np.maximum(delta, 0.0), np.maximum(-delta, 0.0)
-        avg_gain, avg_loss = float(np.mean(gains)), float(np.mean(losses))
-        features["rsi_14"] = 100.0 - 100.0 / (1.0 + avg_gain / max(avg_loss, 1e-12))
-        macd_fast = float(np.mean(closes[i-11:i+1]))
-        macd_slow = float(np.mean(closes[i-25:i+1]))
-        macd_line = macd_fast - macd_slow
-        prior_macd = float(np.mean(closes[i-12:i]) - np.mean(closes[i-26:i]))
-        features["macd_hist_atr"] = (macd_line - prior_macd) / max(float(np.mean(tr[i-13:i+1])), 1e-12)
-        plus_dm = np.maximum(np.diff(highs[i-14:i+1]), 0.0)
-        minus_dm = np.maximum(-np.diff(lows[i-14:i+1]), 0.0)
-        plus_di = 100.0 * float(np.sum(plus_dm)) / max(float(np.sum(tr[i-13:i+1])), 1e-12)
-        minus_di = 100.0 * float(np.sum(minus_dm)) / max(float(np.sum(tr[i-13:i+1])), 1e-12)
+        # Standard EMA/MACD and Wilder-smoothed RSI/DMI/ADX/ATR.
+        features["ema_spread_6_24"] = ema6[i] / max(ema24[i], 1e-12) - 1.0
+        features["ema_spread_24_72"] = ema24[i] / max(ema72[i], 1e-12) - 1.0
+        features["rsi_14"] = float(rsi14[i])
+        features["macd_hist_atr"] = float(macd_hist[i]) / max(float(atr_series[i]), 1e-12)
+        plus_di, minus_di = float(plus_di_series[i]), float(minus_di_series[i])
         features["plus_di_14"] = plus_di
         features["minus_di_14"] = minus_di
         features["dmi_spread_14"] = plus_di - minus_di
-        dx_values = []
-        for end in range(max(14, i-26), i+1):
-            p = np.maximum(np.diff(highs[end-13:end+1]), 0.0)
-            m = np.maximum(-np.diff(lows[end-13:end+1]), 0.0)
-            tr_sum = max(float(np.sum(tr[end-13:end+1])), 1e-12)
-            pdi, mdi = 100.0*float(np.sum(p))/tr_sum, 100.0*float(np.sum(m))/tr_sum
-            dx_values.append(100.0*abs(pdi-mdi)/max(pdi+mdi, 1e-12))
-        features["adx_14"] = float(np.mean(dx_values[-14:]))
-        features["adx_slope_6"] = float(np.polyfit(np.arange(6, dtype=float), np.asarray(dx_values[-6:], dtype=float), 1)[0]) if len(dx_values) >= 6 else 0.0
-        atr14 = max(float(np.mean(tr[i-13:i+1])), 1e-12)
+        features["adx_14"] = float(adx_series[i])
+        features["adx_slope_6"] = float(np.polyfit(np.arange(6, dtype=float), adx_series[i-5:i+1], 1)[0])
+        atr14 = max(float(atr_series[i]), 1e-12)
         features["atr_pct_14"] = atr14 / max(closes[i], 1e-12)
         hi24, lo24 = float(np.max(highs[i-23:i+1])), float(np.min(lows[i-23:i+1]))
         features["close_location_24"] = (closes[i] - lo24) / max(hi24 - lo24, 1e-12)
