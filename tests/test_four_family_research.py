@@ -3,7 +3,7 @@ from scripts.four_family_research import (
     _vpin_series, build_features, closed_candles, label_trend_onset, score_trend_onset, run_research,
     normalize_public_execution_events, merge_timestamped_context, apply_futures_context, _parse_timestamp_ms,
     parse_open_interest_analytics, add_open_interest_changes, estimate_vpin_bucket_volume,
-    walk_forward, walk_forward_weighted_score, ONSET_LOOKAHEAD_HOURS, FAMILIES, suppress_repeated_onset,
+    walk_forward, evaluate_fixed_weighted_score, ONSET_LOOKAHEAD_HOURS, FAMILIES, suppress_repeated_onset,
 )
 
 
@@ -109,7 +109,7 @@ class FourFamilyResearchTests(unittest.TestCase):
             {**{key: -value for key, value in bullish.items() if key != "relative_volume_24"},
              "relative_volume_24": 2.0, "timestamp": base + 7_200_000, "actual": "bearish"},
         ]
-        result = walk_forward_weighted_score(rows)
+        result = evaluate_fixed_weighted_score(rows)
         self.assertEqual(result["status"], "evaluated")
         self.assertEqual(result["oos"]["samples"], 3)
         self.assertEqual(result["prediction_policy"].startswith("fixed predeclared score"), True)
