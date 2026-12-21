@@ -57,7 +57,11 @@ def closed_candles(raw: list[dict[str, Any]], now_ms: int | None = None) -> list
         except (KeyError, TypeError, ValueError):
             continue
     deduped = {row["timestamp"]: row for row in rows}
-    return [deduped[key] for key in sorted(deduped)]
+    ordered = [deduped[key] for key in sorted(deduped)]
+    for previous, current in zip(ordered, ordered[1:]):
+        if int(current["timestamp"]) - int(previous["timestamp"]) != 3_600_000:
+            raise ValueError("1H candle history contains a gap; refusing to treat missing bars as elapsed hours.")
+    return ordered
 
 
 def load_time_series_csv(path: str | None, value_column: str) -> list[tuple[int, float]]:
@@ -144,6 +148,9 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
     """Create point-in-time features. External series are backward-asof joined only."""
     if len(candles) < 80:
         raise ValueError("At least 80 closed 1H candles are required.")
+    if any(int(b["timestamp"]) - int(a["timestamp"]) != 3_600_000
+           for a, b in zip(candles, candles[1:])):
+        raise ValueError("Feature input must be a continuous sequence of closed 1H candles.")
     closes = np.asarray([float(x["close"]) for x in candles], dtype=float)
     highs = np.asarray([float(x["high"]) for x in candles], dtype=float)
     lows = np.asarray([float(x["low"]) for x in candles], dtype=float)
@@ -164,7 +171,11 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         if i < 72:
             continue
         stamp = int(candle["timestamp"])
-        features: dict[str, Any] = {"timestamp": stamp}
+        features: dict[str, Any] = {
+            "timestamp": stamp,
+            "feature_timeframe": "1h",
+            "feature_history_hours": 72,
+        }
         for window in (1, 3, 6, 12, 24, 48):
             ret = closes[i] / closes[i-window] - 1.0
             features[f"tsmom_{window}"] = ret
@@ -214,10 +225,14 @@ def label_future(candles: list[dict[str, float]], feature_rows: list[dict[str, A
     result = []
     for features in feature_rows:
         i = index_by_ts.get(int(features["timestamp"]))
-        if i is None or i + horizon > len(candles) - 1:
+        if i is None:
+            continue
+        target_timestamp = int(features["timestamp"]) + horizon * 3_600_000
+        target_i = index_by_ts.get(target_timestamp)
+        if target_i is None:
             continue
         current = float(candles[i]["close"])
-        future = float(candles[i+horizon]["close"])
+        future = float(candles[target_i]["close"])
         tr_window = []
         for j in range(max(1, i-13), i+1):
             previous = float(candles[j-1]["close"])
@@ -229,7 +244,7 @@ def label_future(candles: list[dict[str, float]], feature_rows: list[dict[str, A
         barrier = max(0.001, threshold_atr * atr_pct * math.sqrt(horizon))
         label = "bullish" if forward_return >= barrier else "bearish" if forward_return <= -barrier else "neutral"
         result.append({**features, "actual": label, "forward_return": forward_return,
-                       "label_end_timestamp": int(candles[i+horizon]["timestamp"])})
+                       "label_end_timestamp": int(candles[target_i]["timestamp"])})
     return result
 
 
@@ -317,9 +332,10 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
                                   "single_family": single_family, "ablation": ablations}
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
-        "scope": {"symbol": "PF_XBTUSD", "primary_timeframe": "1h", "horizons_hours": list(HORIZONS),
+        "scope": {"symbol": "PF_XBTUSD", "primary_timeframe": "1h", "candle_interval_hours": 1, "feature_history_hours": 72, "horizons_hours": list(HORIZONS),
                   "classes": list(CLASSES), "production_engine_modified": False},
         "family_availability": availability,
+        "feature_timing": {"unit": "closed 1-hour candles", "lookbacks_hours": [1, 3, 6, 12, 24, 48, 72], "rule": "Each feature row is computed at the close of a 1H candle using its trailing hourly history; 6h/12h/24h are future target horizons, not the feature timeframe."},
         "label": {"method": "future close return vs contemporaneous ATR-scaled barrier",
                   "threshold_atr": 0.75, "neutral": "inside symmetric return barrier"},
         "validation": {"method": "expanding walk-forward, chronological blocks, purged overlapping labels",
