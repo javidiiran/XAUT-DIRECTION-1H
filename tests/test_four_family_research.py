@@ -2,7 +2,7 @@ import unittest
 from scripts.four_family_research import (
     _vpin_series, build_features, closed_candles, label_trend_onset, score_trend_onset, run_research,
     normalize_public_execution_events, merge_timestamped_context, apply_futures_context,
-    walk_forward, ONSET_LOOKAHEAD_HOURS, FAMILIES,
+    walk_forward, ONSET_LOOKAHEAD_HOURS, FAMILIES, suppress_repeated_onset,
 )
 
 
@@ -57,6 +57,15 @@ class FourFamilyResearchTests(unittest.TestCase):
         for row in labels:
             self.assertLessEqual(row["prior_move_atr"], 0.85) if row["actual"] != "neutral" else None
             self.assertEqual(row["label_end_timestamp"], row["timestamp"] + 6*3_600_000)
+
+    def test_same_direction_alert_is_suppressed_until_new_transition(self):
+        current = {"alert": "bullish_start", "bullish_score": 82}
+        previous = {"alert": "bullish_start", "bullish_score": 78}
+        result = suppress_repeated_onset(current, previous)
+        self.assertEqual(result["alert"], "no_new_start")
+        self.assertIn("previous 1H close", result["suppressed_reason"])
+        fresh = suppress_repeated_onset(current, {"alert": "watch"})
+        self.assertEqual(fresh["alert"], "bullish_start")
 
     def test_weighted_onset_score_has_fixed_directional_scale(self):
         features = {"tsmom_vol_scaled_6": 2.0, "tsmom_slope_6": 0.002,
