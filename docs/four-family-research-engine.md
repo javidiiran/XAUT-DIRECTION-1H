@@ -23,8 +23,8 @@
 ## دریافت داده و ورودی‌های بیرونی
 - `--fetch-trades-days N`: دریافت معاملات عمومی Futures از endpoint تاریخچهٔ اجراهای Kraken؛ جهت aggressor از `takerOrder.direction` استخراج می‌شود. دانلود بالقوه سنگین است و پیش‌فرض خاموش است.
 - `--trades-json`: به‌جای دریافت آنلاین، آرایهٔ معاملات با `timestamp`, `side` برابر buy/sell و `volume`.
-- `--vpin-bucket-volume`: حجم هر باکت VPIN؛ بدون این مقدار VPIN محاسبه نمی‌شود، اما CVD و imbalance با معاملات معتبر قابل محاسبه‌اند.
-- Funding تاریخی و basis تاریخی mark/spot به‌صورت خودکار از endpointهای عمومی Kraken دریافت می‌شوند؛ `--no-fetch-futures-context` این دریافت را خاموش می‌کند.
+- `--vpin-bucket-volume`: حجم هر باکت VPIN؛ اگر تعیین نشود و معاملات معتبر موجود باشد، از میانهٔ حجم روزانهٔ کامل ۳۰ روز اخیر تقسیم بر ۵۰ برآورد می‌شود. در صورت نبود معاملات یا تاریخچهٔ حجمی کافی، VPIN محاسبه نمی‌شود. CVD و imbalance با معاملات معتبر قابل محاسبه‌اند.
+- Funding تاریخی، basis تاریخی mark/spot و Open Interest تاریخی به‌صورت خودکار از endpointهای عمومی Kraken دریافت می‌شوند؛ `--no-fetch-futures-context` این دریافت را خاموش می‌کند. Open Interest از سری ۴ساعتهٔ آرشیوی و سری ۱ساعتهٔ متراکم‌تر اخیر دریافت می‌شود؛ مقادیر با زمان بسته‌شدن هر بازه ثبت می‌شوند و تاریخچهٔ ticker فعلی به گذشته کپی نمی‌شود.
 - `--futures-context-csv`: سری‌های تاریخی timestampدار Funding/OI/basis؛ ستون‌ها `timestamp,funding_rate,funding_rate_change_6,open_interest_change_6,open_interest_change_24,open_interest_price_divergence_24,futures_basis_pct`.
 - `--vix-csv`: ستون‌های `timestamp,vix`.
 - `--btc-iv-csv`: ستون‌های `timestamp,implied_vol`.
@@ -59,4 +59,4 @@ python -m scripts.four_family_research --symbol PF_XBTUSD --lookback-hours 8760 
 ```
 
 ## محدودیت و معیار تکمیل
-وجود ویژگی در کد به معنی در دسترس بودن داده یا مفید بودن آن نیست. معاملات، Funding و basis دارای مسیر دریافت عمومی هستند؛ OI تاریخی و BTC IV باید از آرشیوهای timestampدار جداگانه تأمین شوند. شاخص‌ها با walk-forward خارج از نمونه، مقایسه با baseline، آزمون تک‌خانواده‌ای و حذف خانواده‌ای سنجیده می‌شوند. Price-jump در حال حاضر یک proxy مبتنی بر realized/bipower variation است، نه آزمون آماری نهایی. رسیدن به ۸۰٪ هدف تضمین‌شده نیست و تنها با OOS کافی و پوشش هر سه کلاس قابل ادعاست. این موتور پژوهشی است و به موتور زنده یا اجرای سفارش متصل نیست.
+وجود ویژگی در کد به معنی در دسترس بودن داده یا مفید بودن آن نیست. معاملات، Funding و basis دارای مسیر دریافت عمومی هستند؛ OI تاریخی اکنون از endpoint تحلیلی عمومی Kraken دریافت می‌شود (با پوشش محدودشدهٔ endpoint و گزارش تعداد/وضعیت رکوردها)؛ BTC IV باید از آرشیو timestampدار جداگانه تأمین شود. شاخص‌ها با walk-forward خارج از نمونه، مقایسه با baseline، آزمون تک‌خانواده‌ای و حذف خانواده‌ای سنجیده می‌شوند. Price-jump در حال حاضر یک proxy مبتنی بر realized/bipower variation است، نه آزمون آماری نهایی. رسیدن به ۸۰٪ هدف تضمین‌شده نیست و تنها با OOS کافی و پوشش هر سه کلاس قابل ادعاست. این موتور پژوهشی است و به موتور زنده یا اجرای سفارش متصل نیست.
