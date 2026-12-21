@@ -2,6 +2,7 @@ import unittest
 from scripts.four_family_research import (
     _vpin_series, build_features, closed_candles, label_trend_onset, score_trend_onset, run_research,
     normalize_public_execution_events, merge_timestamped_context, apply_futures_context, _parse_timestamp_ms,
+    parse_open_interest_analytics, add_open_interest_changes,
     walk_forward, walk_forward_weighted_score, ONSET_LOOKAHEAD_HOURS, FAMILIES, suppress_repeated_onset,
 )
 
@@ -224,6 +225,30 @@ class FourFamilyResearchTests(unittest.TestCase):
         trades = normalize_public_execution_events(payload)
         self.assertEqual(trades, [{"timestamp": 1_800_000_000_000,
                                    "side": "sell", "volume": 0.25}])
+
+    def test_kraken_open_interest_analytics_ohlc_and_timestamp_are_parsed(self):
+        payload = {"result": {
+            "timestamp": [1_800_000_000, 1_800_014_400],
+            "data": [
+                ["100", "102", "99", "101"],
+                ["101", "104", "100", "103"],
+            ],
+        }}
+        rows = parse_open_interest_analytics(payload, 14_400)
+        self.assertEqual(rows[0]["timestamp"], 1_800_014_400_000)
+        self.assertEqual(rows[0]["open_interest_value"], 101.0)
+        self.assertEqual(rows[1]["open_interest_value"], 103.0)
+
+    def test_open_interest_changes_use_only_prior_observations(self):
+        base = 1_800_000_000_000
+        raw = [
+            {"timestamp": base + i * 4 * 3_600_000, "open_interest_value": 100.0 + i}
+            for i in range(10)
+        ]
+        rows = add_open_interest_changes(raw)
+        self.assertIsNone(rows[0]["open_interest_change_6"])
+        self.assertAlmostEqual(rows[-1]["open_interest_change_6"], 2.0 / 107.0)
+        self.assertAlmostEqual(rows[-1]["open_interest_change_24"], 6.0 / 103.0)
 
     def test_timestamped_context_merges_fields_without_future_values(self):
         rows = merge_timestamped_context(
