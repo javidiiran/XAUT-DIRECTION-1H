@@ -189,6 +189,63 @@ def fetch_historical_basis_context(client: KrakenPublicClient, symbol: str,
     return result
 
 
+def parse_open_interest_analytics(payload: dict[str, Any], interval_seconds: int) -> list[dict[str, Any]]:
+    """Parse Kraken's parallel timestamp/data OHLC analytics response; use only interval close."""
+    result = payload.get("result") or {}
+    timestamps = result.get("timestamp") or []
+    values = result.get("data") or []
+    rows = []
+    for stamp, ohlc in zip(timestamps, values):
+        try:
+            close = _finite(ohlc[3]) if isinstance(ohlc, (list, tuple)) and len(ohlc) >= 4 else None
+            if close is None or close <= 0:
+                continue
+            available_at = _parse_timestamp_ms(stamp) + int(interval_seconds) * 1000
+            rows.append({"timestamp": available_at, "open_interest_value": close})
+        except (TypeError, ValueError, IndexError):
+            continue
+    return rows
+
+
+def add_open_interest_changes(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Derive 6h/24h percentage changes from timestamped OI closes, allowing 4h sampling."""
+    ordered = sorted(rows, key=lambda row: int(row["timestamp"]))
+    result = []
+    for index, row in enumerate(ordered):
+        stamp = int(row["timestamp"])
+        current = _finite(row.get("open_interest_value"))
+        item = dict(row)
+        for hours in (6, 24):
+            target = stamp - hours * 3_600_000
+            prior = next((candidate for candidate in reversed(ordered[:index])
+                          if int(candidate["timestamp"]) <= target), None)
+            prior_value = _finite(prior.get("open_interest_value")) if prior else None
+            prior_stamp = int(prior["timestamp"]) if prior else 0
+            if (current is not None and prior_value is not None and prior_value > 0
+                    and stamp - prior_stamp <= (hours + 4) * 3_600_000):
+                item[f"open_interest_change_{hours}"] = current / prior_value - 1.0
+            else:
+                item[f"open_interest_change_{hours}"] = None
+        result.append(item)
+    return result
+
+
+def fetch_historical_open_interest_context(client: KrakenPublicClient, symbol: str) -> list[dict[str, Any]]:
+    """Fetch Kraken's 4h history plus denser recent 1h OI analytics."""
+    collected = []
+    for interval in (14_400, 3_600):
+        payload = client._get(
+            f"{CHARTS_BASE}/analytics/{symbol}/open-interest",
+            {"interval": interval, "count": 2000},
+        )
+        collected.extend(parse_open_interest_analytics(payload, interval))
+        time.sleep(0.12)
+    deduped = {}
+    for row in sorted(collected, key=lambda item: int(item["timestamp"])):
+        deduped[int(row["timestamp"])] = row
+    return add_open_interest_changes(list(deduped.values()))
+
+
 def merge_timestamped_context(*sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     merged: dict[int, dict[str, Any]] = {}
     for source in sources:
@@ -688,9 +745,9 @@ def apply_futures_context(features: list[dict[str, Any]],
     fields = {
         "funding_rate": 8 * 3_600_000,
         "funding_rate_change_6": 8 * 3_600_000,
-        "open_interest_change_6": 2 * 3_600_000,
-        "open_interest_change_24": 2 * 3_600_000,
-        "open_interest_price_divergence_24": 2 * 3_600_000,
+        "open_interest_change_6": 4 * 3_600_000,
+        "open_interest_change_24": 4 * 3_600_000,
+        "open_interest_price_divergence_24": 4 * 3_600_000,
         "futures_basis_pct": 2 * 3_600_000,
     }
     context = sorted(context_rows, key=lambda row: int(row["timestamp"]))
@@ -707,6 +764,11 @@ def apply_futures_context(features: list[dict[str, Any]],
         for key, max_age in fields.items():
             observation = latest.get(key)
             feature[key] = observation[1] if observation and cutoff - observation[0] <= max_age else None
+        oi_change = _finite(feature.get("open_interest_change_24"))
+        price_change = _finite(feature.get("tsmom_24"))
+        feature["open_interest_price_divergence_24"] = (
+            oi_change - price_change if oi_change is not None and price_change is not None else None
+        )
     return features
 
 
@@ -815,7 +877,7 @@ def main() -> None:
             for row in csv_context:
                 row["timestamp"] = _parse_timestamp_ms(row["timestamp"])
             context_sources.append(csv_context)
-    funding_status, basis_status = "disabled", "disabled"
+    funding_status, basis_status, oi_status = "disabled", "disabled", "disabled"
     if not args.no_fetch_futures_context:
         try:
             context_sources.append(fetch_historical_funding_context(client, "PF_XBTUSD"))
@@ -827,6 +889,11 @@ def main() -> None:
             basis_status = "available"
         except Exception as exc:
             basis_status = f"unavailable: {type(exc).__name__}: {exc}"
+        try:
+            context_sources.append(fetch_historical_open_interest_context(client, "PF_XBTUSD"))
+            oi_status = "available"
+        except Exception as exc:
+            oi_status = f"unavailable: {type(exc).__name__}: {exc}"
     futures_context = merge_timestamped_context(*context_sources)
     report = run_research(candles, trades, vix, btc_iv, args.vpin_bucket_volume, futures_context)
     report["data_sources"] = {
@@ -834,8 +901,9 @@ def main() -> None:
                    "note": "Public execution events use takerOrder.direction as aggressor side; VPIN still requires --vpin-bucket-volume."},
         "historical_funding": {"status": funding_status},
         "historical_mark_spot_basis": {"status": basis_status},
-        "open_interest": {"status": "provided_timestamped_history" if (report["family_availability"]["futures_context"]["fields"]["open_interest_change_6"] or report["family_availability"]["futures_context"]["fields"]["open_interest_change_24"]) else "external_timestamped_history_required",
-                          "note": "Kraken current ticker openInterest is never backfilled into historical candles."},
+        "open_interest": {"status": oi_status,
+                          "rows": sum(1 for row in futures_context if _finite(row.get("open_interest_value")) is not None),
+                          "note": "Historical analytics OHLC close values; 4h archive plus recent 1h series. Current ticker values are never backfilled."},
         "vix_csv": {"status": "provided" if vix else "not_provided"},
         "btc_implied_vol_csv": {"status": "provided" if btc_iv else "not_provided"},
     }
