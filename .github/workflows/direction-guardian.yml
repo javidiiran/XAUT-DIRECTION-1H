@@ -37,3 +37,12 @@ jobs:
             echo "No active Telegram listener found; dispatching a replacement."
             curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -d '{"ref":"main"}' "https://api.github.com/repos/$REPOSITORY/actions/workflows/direction-listener.yml/dispatches"
           fi
+
+          scan_api="https://api.github.com/repos/$REPOSITORY/actions/workflows/direction.yml/runs?per_page=20"
+          scan_runs="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$scan_api")"
+          if echo "$scan_runs" | jq -e '[.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending")] | length > 0' >/dev/null; then
+            echo "DIRECTION market scanner already has a queued or active runner."
+          else
+            echo "No active DIRECTION market scanner found; dispatching a replacement."
+            curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" -d '{"ref":"main"}' "https://api.github.com/repos/$REPOSITORY/actions/workflows/direction.yml/dispatches"
+          fi
