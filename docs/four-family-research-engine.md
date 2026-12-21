@@ -15,7 +15,7 @@
 2. **Price jump:** z-score جهش، تعداد و شدت/خوشه‌بندی، اندازه و جهت جهش، نسبت واریانس تحقق‌یافته به مؤلفهٔ bipower variation. این نسخه یک غربال trailing است و هنوز پیاده‌سازی کامل Lee–Mykland یا آزمون Jiang–Oomen محسوب نمی‌شود.
 3. **Time-series momentum:** بازده‌های ۱، ۳، ۶، ۱۲، ۲۴ و ۴۸ ساعت، بازده تعدیل‌شده با نوسان، شتاب بازده ۶ساعته نسبت به ۶ ساعت قبل، شیب لگاریتم قیمت، efficiency ratio و سهم کندل‌های مثبت.
 4. **Volatility:** realized volatility در ۶/۲۴/۷۲ ساعت، نسبت رژیم کوتاه‌مدت به بلندمدت، دامنه، downside/upside volatility و bipower variation. VIX و BTC implied volatility فقط ورودی خارجی‌اند؛ VIX جانشین IV بیت‌کوین نیست.
-5. **Trend/structure:** فاصلهٔ EMAها، RSI، هیستوگرام MACD نرمال‌شده با ATR، +DI/-DI، ADX و شیب تغییر ADX، ATR درصدی و جایگاه قیمت در دامنهٔ ۲۴ساعته.
+5. **Trend/structure:** فاصلهٔ EMAهای بازگشتی استاندارد، RSI با هموارسازی Wilder، هیستوگرام MACD استاندارد EMA(12/26/9) نرمال‌شده با ATR، +DI/-DI و ADX با هموارسازی Wilder، شیب ADX، ATR درصدی و جایگاه قیمت در دامنهٔ ۲۴ساعته.
 6. **Volume flow:** حجم نسبی و z-score حجم، شیب OBV، CMF، MFI و فاصله از VWAP محاسبه‌شده از کندل‌ها. این‌ها proxy مبتنی بر OHLCV هستند و جایگزین جریان سفارش با سمت تهاجمی واقعی نیستند.
 7. **Mean reversion/range:** z-score و پهنای Bollinger و Stochastic K/D به‌عنوان ویژگی‌های مدل آماری؛ در امتیاز شروع روند، موقعیت جهت‌دار قیمت در دامنهٔ ۲۴ساعته استفاده می‌شود تا کشیدگی قیمت به‌اشتباه امتیاز شروع روند نگیرد.
 8. **Futures context:** نرخ Funding، تغییرات Funding، تغییرات Open Interest، واگرایی OI و قیمت، و basis. این سری‌ها باید از تاریخچهٔ timestampدار وارد شوند؛ مقدار فعلی ticker نباید به گذشته نسبت داده شود.
