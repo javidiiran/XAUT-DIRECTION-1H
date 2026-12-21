@@ -772,11 +772,19 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
                 "last_success_at": snapshot["generated_at"],
                 "direction": result.get("direction"),
                 "stage": result.get("stage"),
+                "four_hour_confirmed": result.get("four_hour_confirmed"),
+                "scan_direction_4h": result.get("scan_direction_4h"),
+                "market_direction_allowed": result.get("market_direction_allowed"),
+                "start_15m_ready": result.get("start_15m_ready"),
+                "start_30m_ready": result.get("start_30m_ready"),
                 "engine": "NEXUS-1H",
                 "last_closed_candle_time": result.get("last_closed_candle_time"),
                 "report_text": report_text,
             }
             signature = {"direction": result.get("direction"), "stage": result.get("stage")}
+            for key in ("four_hour_confirmed", "market_direction_allowed", "start_15m_ready", "start_30m_ready"):
+                if key in result:
+                    signature[key] = result.get(key)
             changed = last_state.get(symbol, {}).get(timeframe) != signature
             if changed:
                 send_message(f"🔔 تغییر خروجی موتور NEXUS-1H\n\n{report_text}")
