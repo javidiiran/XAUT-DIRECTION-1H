@@ -763,7 +763,8 @@ def _nested_multiclass_walk_forward(rows: list[dict[str, Any]], kind: str) -> di
                 and per_class[d]["precision"]>=0.80 for d in ("bullish","bearish","neutral")))
     return {"architecture":kind,"out_of_sample":{"test_samples":tested_samples,
         "signals":len(chosen),"coverage":round(coverage,4),"accuracy":metric["accuracy"],
-        "macro_recall":metric["macro_recall"],"by_class":per_class,"confusion_matrix":metric["confusion_matrix"],
+        "balanced_accuracy":metric["balanced_accuracy"],"macro_f1":metric["macro_f1"],
+        "by_class":per_class,"confusion_matrix":metric["confusion_matrix"],
         "target_reached":bool(target)},"folds":reports}
 
 
@@ -781,14 +782,19 @@ def _first_passage_direction(hourly: list[dict[str, Any]], index: int, horizon: 
 
 def _directional_efficiency_label(hourly: list[dict[str, Any]], index: int, horizon: int,
                                   reference: float, atr: float, threshold: float,
-                                  efficiency_floor: float) -> str:
-    """Require both a material net move and directional path efficiency."""
+                                  efficiency_floor: float, persistence_floor: float = 0.60) -> str:
+    """Require a material net move, efficient path and persistent directional closes."""
     path=[float(hourly[index]["close"])] + [float(x["close"]) for x in hourly[index+1:index+horizon+1]]
+    steps=[path[i]-path[i-1] for i in range(1,len(path))]
     net=path[-1]-reference
-    travel=sum(abs(path[i]-path[i-1]) for i in range(1,len(path)))
+    travel=sum(abs(step) for step in steps)
     efficiency=abs(net)/travel if travel else 0.0
-    if net>=threshold*atr and efficiency>=efficiency_floor: return "bullish"
-    if net<=-threshold*atr and efficiency>=efficiency_floor: return "bearish"
+    persistence=(sum(step>0 for step in steps)/len(steps) if net>0 else
+                 sum(step<0 for step in steps)/len(steps) if net<0 and steps else 0.0)
+    if net>=threshold*atr and efficiency>=efficiency_floor and persistence>=persistence_floor:
+        return "bullish"
+    if net<=-threshold*atr and efficiency>=efficiency_floor and persistence>=persistence_floor:
+        return "bearish"
     return "neutral"
 
 
@@ -1161,16 +1167,3 @@ def main() -> None:
             "directional_precision": x["candidate"]["directional_precision"],
             "directional_coverage": x["candidate"]["directional_coverage"],
             "early_signals": x["stage_metrics"]["early"]["signals"],
-            "early_followthrough": x["stage_metrics"]["early"]["forward_followthrough_rate"],
-            "late_signals": x["stage_metrics"]["late"]["signals"],
-            "late_opposite_move_rate": x["stage_metrics"]["late"]["opposite_move_rate_6h"],
-            "weekly_folds": [{"fold": fold["fold"],
-                "accuracy": fold["candidate"]["accuracy"],
-                "directional_precision": fold["candidate"]["directional_precision"],
-                "directional_coverage": fold["candidate"]["directional_coverage"]}
-                for fold in x["walk_forward_folds"]]}
-            for x in ablation_results]}, ensure_ascii=False, indent=2))
-
-
-if __name__ == "__main__":
-    main()
