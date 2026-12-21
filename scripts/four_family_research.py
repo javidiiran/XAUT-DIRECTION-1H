@@ -21,13 +21,23 @@ from nexus.market_data import KrakenPublicClient
 HORIZONS = (6, 12, 24)
 CLASSES = ("bearish", "neutral", "bullish")
 FAMILIES = {
-    "vpin": ("vpin", "vpin_imbalance", "vpin_trend"),
-    "price_jump": ("jump_z", "jump_count_24", "jump_count_72", "jump_signed_24", "jump_cluster"),
+    "order_flow": ("vpin", "vpin_imbalance", "vpin_trend", "cvd_6", "cvd_24",
+                   "trade_imbalance_6", "trade_imbalance_24", "buy_sell_volume_ratio_6"),
+    "price_jump": ("jump_z", "jump_count_24", "jump_count_72", "jump_signed_24",
+                   "jump_cluster", "jump_intensity_72", "jump_size_mean_24", "jump_bipower_ratio"),
     "time_series_momentum": ("tsmom_1", "tsmom_3", "tsmom_6", "tsmom_12", "tsmom_24", "tsmom_48",
-                             "tsmom_vol_scaled_6", "tsmom_vol_scaled_24", "tsmom_consistency"),
+                             "tsmom_vol_scaled_6", "tsmom_vol_scaled_24", "tsmom_consistency",
+                             "tsmom_slope_6", "tsmom_slope_24", "tsmom_efficiency_6",
+                             "tsmom_efficiency_24", "tsmom_positive_fraction_24"),
     "volatility": ("btc_realized_vol_6", "btc_realized_vol_24", "btc_realized_vol_72",
-                   "volatility_ratio", "btc_range_pct", "vix_level", "vix_change_6",
+                   "volatility_ratio", "btc_range_pct", "downside_vol_24", "upside_vol_24",
+                   "bipower_variation_24", "vix_level", "vix_change_6",
                    "btc_implied_vol", "btc_iv_change_6"),
+    "trend_structure": ("ema_spread_6_24", "ema_spread_24_72", "rsi_14", "macd_hist_atr",
+                        "dmi_spread_14", "atr_pct_14", "close_location_24", "donchian_position_24"),
+    "futures_context": ("funding_rate", "funding_rate_change_6", "open_interest_change_6",
+                        "open_interest_change_24", "open_interest_price_divergence_24",
+                        "futures_basis_pct"),
 }
 
 
@@ -166,6 +176,19 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         for i in range(window, len(candles)):
             rv[window][i] = float(np.std(log_returns[i-window+1:i+1], ddof=1) * math.sqrt(24*365))
     vpin = _vpin_series(trades or [], float(vpin_bucket_volume or 0)) if trades and vpin_bucket_volume else {}
+    normalized_trades = []
+    for trade in trades or []:
+        try:
+            ts = int(float(trade["timestamp"]))
+            if ts < 10_000_000_000:
+                ts *= 1000
+            side = str(trade.get("side", "")).lower()
+            size = _finite(trade.get("volume"))
+            if side in ("buy", "sell") and size is not None and size > 0:
+                normalized_trades.append((ts, side, size))
+        except (KeyError, TypeError, ValueError):
+            continue
+    normalized_trades.sort()
     output = []
     for i, candle in enumerate(candles):
         if i < 72:
@@ -184,6 +207,13 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
             features[f"tsmom_vol_scaled_{window}"] = features[f"tsmom_{window}"] / max(scale * math.sqrt(window), 1e-8)
         signs = np.sign(log_returns[i-23:i+1])
         features["tsmom_consistency"] = abs(float(np.mean(signs)))
+        for window in (6, 24):
+            segment = np.log(closes[i-window+1:i+1])
+            x = np.arange(window, dtype=float)
+            features[f"tsmom_slope_{window}"] = float(np.polyfit(x, segment, 1)[0])
+            path = float(np.sum(np.abs(np.diff(segment))))
+            features[f"tsmom_efficiency_{window}"] = abs(float(segment[-1] - segment[0])) / max(path, 1e-12)
+        features["tsmom_positive_fraction_24"] = float(np.mean(log_returns[i-23:i+1] > 0))
         # Jump threshold is estimated from trailing realized variation only.
         trailing = log_returns[i-72:i]
         sigma = float(np.std(trailing, ddof=1)) if len(trailing) > 2 else 0.0
@@ -195,12 +225,67 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         signed_jumps = log_returns[i-23:i+1][np.abs(log_returns[i-23:i+1]) > 4.0 * max(sigma, 1e-8)]
         features["jump_signed_24"] = float(np.sum(np.sign(signed_jumps))) if len(signed_jumps) else 0.0
         features["jump_cluster"] = float(np.sum(jump_flags[-6:]))
+        features["jump_intensity_72"] = float(np.mean(jump_flags))
+        jump_sizes = np.abs(log_returns[i-23:i+1][np.abs(log_returns[i-23:i+1]) > 4.0 * max(sigma, 1e-8)])
+        features["jump_size_mean_24"] = float(np.mean(jump_sizes)) if len(jump_sizes) else 0.0
+        local_r = log_returns[i-23:i+1]
+        bipower = (math.pi / 2.0) * float(np.sum(np.abs(local_r[1:]) * np.abs(local_r[:-1])))
+        realized_var = float(np.sum(local_r ** 2))
+        features["jump_bipower_ratio"] = max(0.0, (realized_var - bipower) / max(realized_var, 1e-12))
+        features["bipower_variation_24"] = bipower
+        downside = local_r[local_r < 0]
+        upside = local_r[local_r > 0]
+        features["downside_vol_24"] = float(np.sqrt(np.mean(downside ** 2))) if len(downside) else 0.0
+        features["upside_vol_24"] = float(np.sqrt(np.mean(upside ** 2))) if len(upside) else 0.0
         features["btc_realized_vol_6"] = float(rv[6][i])
         features["btc_realized_vol_24"] = float(rv[24][i])
         features["btc_realized_vol_72"] = float(rv[72][i])
         features["volatility_ratio"] = float(rv[6][i] / max(rv[72][i], 1e-10))
         features["btc_range_pct"] = float(np.mean((highs[i-5:i+1] - lows[i-5:i+1]) / closes[i-5:i+1]))
+        # Compact trend/structure features, all point-in-time.
+        ema = {}
+        for span in (6, 24, 72):
+            alpha = 2.0 / (span + 1.0)
+            ema_value = float(closes[max(0, i-span+1)])
+            for value in closes[max(0, i-span+1):i+1]:
+                ema_value = alpha * float(value) + (1.0-alpha) * ema_value
+            ema[span] = ema_value
+        features["ema_spread_6_24"] = ema[6] / max(ema[24], 1e-12) - 1.0
+        features["ema_spread_24_72"] = ema[24] / max(ema[72], 1e-12) - 1.0
+        delta = np.diff(closes[i-14:i+1])
+        gains, losses = np.maximum(delta, 0.0), np.maximum(-delta, 0.0)
+        avg_gain, avg_loss = float(np.mean(gains)), float(np.mean(losses))
+        features["rsi_14"] = 100.0 - 100.0 / (1.0 + avg_gain / max(avg_loss, 1e-12))
+        macd_fast = float(np.mean(closes[i-11:i+1]))
+        macd_slow = float(np.mean(closes[i-25:i+1]))
+        macd_line = macd_fast - macd_slow
+        prior_macd = float(np.mean(closes[i-12:i]) - np.mean(closes[i-26:i]))
+        features["macd_hist_atr"] = (macd_line - prior_macd) / max(float(np.mean(tr[i-13:i+1])), 1e-12)
+        plus_dm = np.maximum(np.diff(highs[i-14:i+1]), 0.0)
+        minus_dm = np.maximum(-np.diff(lows[i-14:i+1]), 0.0)
+        features["dmi_spread_14"] = 100.0 * float(np.sum(plus_dm) - np.sum(minus_dm)) / max(float(np.sum(plus_dm) + np.sum(minus_dm)), 1e-12)
+        atr14 = max(float(np.mean(tr[i-13:i+1])), 1e-12)
+        features["atr_pct_14"] = atr14 / max(closes[i], 1e-12)
+        hi24, lo24 = float(np.max(highs[i-23:i+1])), float(np.min(lows[i-23:i+1]))
+        features["close_location_24"] = (closes[i] - lo24) / max(hi24 - lo24, 1e-12)
+        features["donchian_position_24"] = features["close_location_24"]
         features["vpin"], features["vpin_imbalance"] = _latest_vpin(vpin, stamp)
+        flow = [t for t in normalized_trades if stamp - 24*3_600_000 < t[0] <= stamp]
+        for window in (6, 24):
+            selected = [t for t in flow if t[0] > stamp-window*3_600_000]
+            buy_vol = sum(t[2] for t in selected if t[1] == "buy")
+            sell_vol = sum(t[2] for t in selected if t[1] == "sell")
+            total_vol = buy_vol + sell_vol
+            features[f"cvd_{window}"] = (buy_vol-sell_vol) if selected else None
+            features[f"trade_imbalance_{window}"] = (buy_vol-sell_vol)/total_vol if total_vol else None
+            if window == 6:
+                features["buy_sell_volume_ratio_6"] = buy_vol/max(sell_vol, 1e-12) if total_vol else None
+        features["funding_rate"] = None
+        features["funding_rate_change_6"] = None
+        features["open_interest_change_6"] = None
+        features["open_interest_change_24"] = None
+        features["open_interest_price_divergence_24"] = None
+        features["futures_basis_pct"] = None
         prior_vpin = [ts for ts in vpin if ts <= stamp - 6 * 3_600_000]
         if features["vpin_imbalance"] is not None and prior_vpin:
             features["vpin_trend"] = features["vpin_imbalance"] - vpin[max(prior_vpin)][1]
@@ -324,12 +409,24 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
 def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] | None = None,
                  vix: list[tuple[int, float]] | None = None,
                  btc_iv: list[tuple[int, float]] | None = None,
-                 vpin_bucket_volume: float | None = None) -> dict[str, Any]:
+                 vpin_bucket_volume: float | None = None,
+                 futures_context: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     features = build_features(candles, trades, vix, btc_iv, vpin_bucket_volume)
+    context = sorted(futures_context or [], key=lambda row: int(row["timestamp"]))
+    for row in features:
+        stamp = int(row["timestamp"])
+        eligible = [item for item in context if int(item["timestamp"]) <= stamp]
+        if eligible:
+            current = eligible[-1]
+            for key in ("funding_rate", "funding_rate_change_6", "open_interest_change_6",
+                        "open_interest_change_24", "open_interest_price_divergence_24", "futures_basis_pct"):
+                row[key] = _finite(current.get(key))
     results = {}
     availability = {
+        "order_flow": {"available": bool(trades), "note": "CVD and trade imbalance require timestamped aggressor-side fills; VPIN additionally requires bucket volume." if trades else "Unavailable: no trade-level fills supplied; candle volume is not a substitute."},
         "vpin": {"available": bool(trades and vpin_bucket_volume),
                  "note": "True aggressor-side volume buckets" if trades and vpin_bucket_volume else "Unavailable: trade-level buy/sell volume and bucket size not supplied; candle volume is not VPIN."},
+        "futures_context": {"available": bool(futures_context), "note": "Timestamped funding/OI/basis observations supplied." if futures_context else "Unavailable: historical funding, open interest and basis series not supplied; current ticker values must not be backfilled into history."},
         "price_jump": {"available": True, "note": "Trailing realized-volatility jump threshold; point-in-time only."},
         "time_series_momentum": {"available": True, "note": "1/3/6/12/24/48-hour returns and volatility-scaled variants."},
         "volatility": {"available": True, "note": "BTC realized volatility; VIX and BTC implied volatility are optional external series, not inferred from candles."},
@@ -375,6 +472,7 @@ def main() -> None:
     parser.add_argument("--vix-csv", default=None, help="CSV columns timestamp,vix.")
     parser.add_argument("--btc-iv-csv", default=None, help="CSV columns timestamp,implied_vol.")
     parser.add_argument("--vpin-bucket-volume", type=float, default=None)
+    parser.add_argument("--futures-context-csv", default=None, help="CSV columns timestamp,funding_rate,funding_rate_change_6,open_interest_change_6,open_interest_change_24,open_interest_price_divergence_24,futures_basis_pct.")
     parser.add_argument("--output", default="reports/motor_02/four_family_research.json")
     args = parser.parse_args()
     if args.symbol != "PF_XBTUSD":
@@ -384,7 +482,15 @@ def main() -> None:
     trades = json.loads(Path(args.trades_json).read_text(encoding="utf-8")) if args.trades_json else None
     vix = load_time_series_csv(args.vix_csv, "vix")
     btc_iv = load_time_series_csv(args.btc_iv_csv, "implied_vol")
-    report = run_research(candles, trades, vix, btc_iv, args.vpin_bucket_volume)
+    futures_context = []
+    if args.futures_context_csv:
+        with open(args.futures_context_csv, newline="", encoding="utf-8-sig") as handle:
+            futures_context = list(csv.DictReader(handle))
+            for row in futures_context:
+                row["timestamp"] = int(float(row["timestamp"]))
+                if row["timestamp"] < 10_000_000_000:
+                    row["timestamp"] *= 1000
+    report = run_research(candles, trades, vix, btc_iv, args.vpin_bucket_volume, futures_context)
     report["data"] = {"closed_1h_candles": len(candles), "first_timestamp": candles[0]["timestamp"] if candles else None,
                       "last_timestamp": candles[-1]["timestamp"] if candles else None}
     output = Path(args.output)
