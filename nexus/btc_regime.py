@@ -1,8 +1,8 @@
 """Auxiliary BTC 1H/4H market-regime classifier for reports and context.
 
-Uses closed OHLCV candles only. Engine 2's market permission comes from BTC's 1H direction only; lifecycle
-stage is informational. Each candidate asset's 1H direction must be confirmed
-by that asset's own 4H direction.
+Uses closed OHLCV candles only. BTC's 1H direction sets the allowed side; the lifecycle
+stage opens a separate three-hour admission window on direction flips or entry into
+the early stage. Each candidate asset's 1H direction must be confirmed by its own 4H direction.
 """
 from __future__ import annotations
 
@@ -169,7 +169,7 @@ def _classify_timeframe(candles: list[dict], higher_direction: str | None = None
     closes = [float(x["close"]) for x in candles]
     if len(closes) < 80:
         return {"status": "insufficient_history", "direction": "neutral",
-                "stage": "range", "stage_fa": "رنج",
+                "direction_fa": "خنثی", "stage": "range", "stage_fa": "رنج",
                 "confidence": None, "confidence_label_fa": "داده ناکافی"}
     last = closes[-1]
     ema20s, ema50s, ema200s = (_ema_series(closes, n) for n in (20, 50, 200))
@@ -179,11 +179,10 @@ def _classify_timeframe(candles: list[dict], higher_direction: str | None = None
     hist = _macd_histogram_series(closes)
     st_direction = _supertrend_direction(candles, 10, 3.0)
     atr = atrs[-1]
-    ema20, ema50 = ema20s[-1], ema50s[-1]
-    ema200 = ema200s[-1] if ema200s else None
+    ema20, ema50, ema200 = ema20s[-1], ema50s[-1], ema200s[-1]
     if atr is None or ema20 is None or ema50 is None:
         return {"status": "insufficient_indicators", "direction": "neutral",
-                "stage": "range", "stage_fa": "رنج",
+                "direction_fa": "خنثی", "stage": "range", "stage_fa": "رنج",
                 "confidence": None, "confidence_label_fa": "داده ناکافی"}
     slope_ref = ema20s[-7] if len(ema20s) >= 7 else None
     ema_slope_atr = ((ema20 - slope_ref) / atr) if slope_ref is not None and atr else None
@@ -289,43 +288,25 @@ def _classify_timeframe(candles: list[dict], higher_direction: str | None = None
     er_window = closes[-15:]
     path = sum(abs(er_window[i] - er_window[i - 1]) for i in range(1, len(er_window)))
     efficiency_ratio = abs(er_window[-1] - er_window[0]) / path if path else 0.0
-    if direction == "neutral" or (adx_now is not None and adx_now < 15 and efficiency_ratio < 0.18):
-        stage, stage_fa = "range", "رنج / بدون روند معتبر"
-    elif exhaustion_confirmed:
-        stage, stage_fa = "late", "آخر روند (نشانه‌های فرسودگی)"
-    elif (breakout_dir == sign and bars_since_breakout is not None and bars_since_breakout <= 4
-          and abs(score) >= 30 and (adx_now is None or adx_now < 35)):
-        stage, stage_fa = "early", "ابتدای روند"
-    elif structure_aligned and ema_aligned and adx_now is not None and adx_now >= 18 and abs(score) >= 40:
-        stage, stage_fa = "middle", "میانهٔ روند"
-    else:
-        # A directional, non-noisy market must be assigned to its nearest lifecycle phase.
-        recent_breakout = (
-            breakout_dir == sign and bars_since_breakout is not None
-            and bars_since_breakout <= 8 and abs(score) >= 25
-        )
-        late_evidence = sum((
-            extension is not None and extension >= 1.6,
-            macd_fading,
-            adx_rolling_over,
-            opposite_breakout,
-        ))
-        if recent_breakout:
-            stage, stage_fa = "early", "ابتدای روند"
-        elif late_evidence >= 2:
-            stage, stage_fa = "late", "انتهای روند"
-        else:
-            stage, stage_fa = "middle", "میانهٔ روند"
-
-    if stage == "range":
+    noisy_or_weak = adx_now is not None and adx_now < 15 and efficiency_ratio < 0.18
+    if direction == "neutral" or noisy_or_weak:
         direction = "neutral"
+        sign = 0
+        stage, stage_fa = "range", "رنج"
+    elif exhaustion_confirmed:
+        stage, stage_fa = "late", "انتهای روند"
+    elif (breakout_dir == sign and bars_since_breakout is not None and bars_since_breakout <= 8
+          and abs(score) >= 25):
+        stage, stage_fa = "early", "ابتدای روند"
+    else:
+        stage, stage_fa = "middle", "میانهٔ روند"
 
     higher_alignment = 1 if higher_direction == direction and direction != "neutral" else (
         -1 if higher_direction in ("bullish", "bearish") and direction in ("bullish", "bearish") else 0)
     coverage = available_weight / 100.0
     confidence = abs(score) * (0.72 + 0.28 * coverage)
     confidence += 8 if higher_alignment > 0 else (-8 if higher_alignment < 0 else 0)
-    if stage in ("range", "transition"):
+    if stage == "range":
         confidence = min(confidence, 68.0)
     confidence = round(max(0.0, min(99.0, confidence)), 1)
     strength = ("بسیار زیاد" if adx_now is not None and adx_now >= 35 else
