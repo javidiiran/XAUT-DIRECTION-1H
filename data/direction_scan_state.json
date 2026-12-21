@@ -9,7 +9,7 @@
     "PF_XBTUSD": {
       "1h": {
         "direction": "bearish",
-        "stage": "strong_trend",
+        "stage": "middle",
         "four_hour_confirmed": true,
         "market_direction_allowed": true,
         "start_15m_ready": true,
