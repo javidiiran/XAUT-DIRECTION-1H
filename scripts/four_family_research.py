@@ -1,4 +1,4 @@
-"""Four-family BTC 1H research engine: VPIN, price jumps, time-series momentum and volatility."""
+"""DIRECTION Motor 2: independent four-family BTC 1H research engine."""
 from __future__ import annotations
 
 import argparse
@@ -332,6 +332,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
                                   "single_family": single_family, "ablation": ablations}
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "motor": {"id": "motor_02", "name": "Four-family research", "independent": True, "report_schema": "direction.motor.v1"},
         "scope": {"symbol": "PF_XBTUSD", "primary_timeframe": "1h", "candle_interval_hours": 1, "feature_history_hours": 72, "horizons_hours": list(HORIZONS),
                   "classes": list(CLASSES), "production_engine_modified": False},
         "family_availability": availability,
@@ -358,7 +359,7 @@ def main() -> None:
     parser.add_argument("--vix-csv", default=None, help="CSV columns timestamp,vix.")
     parser.add_argument("--btc-iv-csv", default=None, help="CSV columns timestamp,implied_vol.")
     parser.add_argument("--vpin-bucket-volume", type=float, default=None)
-    parser.add_argument("--output", default="reports/four_family_research.json")
+    parser.add_argument("--output", default="reports/motor_02/four_family_research.json")
     args = parser.parse_args()
     if args.symbol != "PF_XBTUSD":
         raise SystemExit("BTC-only research: --symbol must be PF_XBTUSD.")
