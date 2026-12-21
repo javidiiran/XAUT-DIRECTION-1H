@@ -769,6 +769,140 @@ def tehran_from_iso(value: Any) -> str:
         return "نامشخص"
 
 
+BTC_DIRECTION_WINDOW_SECONDS = 3 * 60 * 60
+
+
+def _load_btc_regime(client: KrakenPublicClient) -> dict[str, Any]:
+    """Use the same closed-candle BTC 1H/4H inputs and classifier as Nexus-1H."""
+    candles_1h = closed_candles(client.get_candles("PF_XBTUSD", "1h", 240), 3600)
+    candles_4h = closed_candles(client.get_candles("PF_XBTUSD", "4h", 24 * 60), 4 * 3600)
+    if len(candles_1h) < 80 or len(candles_4h) < 55:
+        raise RuntimeError("داده بسته‌شده BTC برای تشخیص همسان با NEXUS-1H کافی نیست.")
+    return analyze_btc_market_regime(candles_1h, candles_4h)
+
+
+def _publish_nexus_btc_lifecycle_transition(
+    btc_regime: dict[str, Any], state: dict[str, Any]
+) -> bool:
+    """Mirror Nexus-1H BTC direction/stage transition notifications and state keys."""
+    profile = ((btc_regime.get("timeframes") or {}).get("1h") or {})
+    if profile.get("status") != "ok":
+        return False
+    direction = str(profile.get("direction") or "").strip().lower()
+    stage_raw = str(profile.get("stage") or "").strip().lower()
+    direction_map = {
+        "bullish": "صعودی", "bearish": "نزولی",
+        "neutral": "خنثی", "range": "خنثی", "sideways": "خنثی",
+    }
+    if direction not in direction_map:
+        return False
+    stage_map = {
+        "early": "شروع / انتقال", "developing": "شروع / انتقال",
+        "transition": "شروع / انتقال",
+        "middle": "ادامه", "persistent": "ادامه",
+        "late": "خستگی", "late_or_extended": "خستگی",
+    }
+    stage_fa = stage_map.get(stage_raw) if direction in ("bullish", "bearish") else None
+    direction_key = "btc_lifecycle_1h_direction"
+    stage_key = "btc_lifecycle_1h_stage_key"
+    previous_direction = state.get(direction_key)
+    previous_stage_key = state.get(stage_key)
+    current_stage_key = f"{direction}:{stage_raw}" if stage_fa else None
+    direction_changed = previous_direction is not None and previous_direction != direction
+    stage_changed = (
+        previous_direction == direction
+        and current_stage_key is not None
+        and previous_stage_key is not None
+        and previous_stage_key != current_stage_key
+    )
+    if previous_direction is None:
+        state[direction_key] = direction
+        if current_stage_key:
+            state[stage_key] = current_stage_key
+        return False
+    if direction_changed or stage_changed:
+        dot = "🟢" if direction == "bullish" else "🔴" if direction == "bearish" else "🟡"
+        lines = [
+            f"{dot} ₿ NEXUS FUTURES | گزارش مستقل تغییر روند بیت‌کوین (1H)",
+            f"جهت فعلی BTC: {direction_map[direction]}",
+        ]
+        if direction_changed:
+            lines.append(
+                f"تغییر جهت: {direction_map.get(previous_direction, 'نامشخص')} ← {direction_map[direction]}"
+            )
+            if stage_fa:
+                lines.append(f"مرحله آغازین جهت جدید: {stage_fa}")
+        elif stage_changed:
+            previous_stage = str(previous_stage_key).split(":", 1)[-1]
+            lines.append(
+                f"تغییر مرحله روند {direction_map[direction]}: "
+                f"{stage_map.get(previous_stage, 'نامشخص')} ← {stage_fa}"
+            )
+        previous_stage = (
+            str(previous_stage_key).split(":", 1)[-1].strip().lower()
+            if previous_stage_key else None
+        )
+        early_stages = {"early", "developing", "transition"}
+        entered_early_stage = (
+            direction in ("bullish", "bearish")
+            and stage_raw in early_stages
+            and previous_stage not in early_stages
+        )
+        direction_flip = (
+            direction_changed
+            and previous_direction in ("bullish", "bearish")
+            and direction in ("bullish", "bearish")
+        )
+        open_signal_window = direction_flip or entered_early_stage
+        if open_signal_window:
+            window_start = datetime.now(timezone.utc)
+            window_end = window_start.timestamp() + BTC_DIRECTION_WINDOW_SECONDS
+            state["btc_direction_signal_window"] = {
+                "direction": direction,
+                "stage": stage_raw,
+                "started_at": window_start.isoformat(),
+                "expires_at": datetime.fromtimestamp(window_end, timezone.utc).isoformat(),
+                "trigger": (
+                    "reported_btc_1h_direction_flip"
+                    if direction_flip else "reported_btc_1h_new_trend_start"
+                ),
+                "previous_direction": previous_direction,
+                "previous_stage": previous_stage,
+            }
+            lines.append(
+                "مهلت صدور سیگنال فقط سه ساعت از زمان شروع روند جدید BTC باز است؛ "
+                "فهرست تا زمان وجود روند مشخص صعودی/نزولی به‌روزرسانی می‌شود."
+            )
+        elif direction_changed and direction not in ("bullish", "bearish"):
+            state["btc_direction_signal_window"] = {
+                "direction": direction,
+                "started_at": None,
+                "expires_at": None,
+                "trigger": "btc_direction_became_neutral",
+            }
+            lines.append("با خنثی شدن جهت BTC، تشکیل فهرست و صدور سیگنال متوقف می‌شود.")
+        elif stage_changed:
+            lines.append("تغییر مرحله به میانه/انتهای روند، پنجره سه‌ساعته را تمدید یا دوباره فعال نمی‌کند.")
+        lines.append(
+            "فهرست با وجود روند مشخص BTC به‌روزرسانی می‌شود؛ صدور سیگنال علاوه بر هم‌جهتی، "
+            "به پنجره سه‌ساعته شروع روند وابسته است."
+        )
+        try:
+            send_message("\n".join(lines))
+        except Exception as exc:
+            print(
+                f"NEXUS BTC lifecycle notification failed: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
+            return False
+    state[direction_key] = direction
+    if current_stage_key:
+        state[stage_key] = current_stage_key
+    elif direction == "neutral":
+        state[stage_key] = None
+    return True
+
+
 def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | None = None) -> None:
     configured_symbols = list(dict.fromkeys(str(s).upper() for s in state.get("selected_symbols", []) if s))
     enabled = state.get("asset_enabled") or {}
@@ -776,11 +910,19 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
     timeframes = {symbol: "1h" for symbol in symbols}
     state["selected_timeframes"] = {symbol: "1h" for symbol in configured_symbols}
     invalid = [symbol for symbol in symbols if timeframes.get(symbol) not in TIMEFRAMES]
-    if not configured_symbols or not symbols or invalid:
-        print(f"DIRECTION scan skipped: no active selected assets or missing per-asset timeframe: {invalid}.", flush=True)
-        return
     scan_state = scan_state if scan_state is not None else read_scan_state()
     last_state = scan_state.setdefault("last_state", {})
+    client = KrakenPublicClient(timeout=25, workers=3)
+    try:
+        btc_regime = _load_btc_regime(client)
+        setattr(client, "_direction_btc_regime", btc_regime)
+        _publish_nexus_btc_lifecycle_transition(btc_regime, scan_state)
+    except Exception as exc:
+        print(f"DIRECTION BTC lifecycle check failed: {type(exc).__name__}: {exc}", flush=True)
+    if not configured_symbols or not symbols or invalid:
+        print(f"DIRECTION asset scan skipped; BTC lifecycle monitor remains active: {invalid}.", flush=True)
+        write_scan_state(scan_state)
+        return
     previous_snapshot = read_latest_snapshot() or {}
     previous_assets = previous_snapshot.get("assets") if isinstance(previous_snapshot.get("assets"), dict) else {}
     snapshot = {
@@ -793,7 +935,6 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
     # Keep comparison baselines for paused assets; clear only assets actually removed.
     for stale_symbol in set(last_state) - set(configured_symbols):
         last_state.pop(stale_symbol, None)
-    client = KrakenPublicClient(timeout=25, workers=3)
     for symbol in symbols:
         timeframe = timeframes[symbol]
         try:
@@ -821,15 +962,9 @@ def scan_selected_assets(state: dict[str, Any], scan_state: dict[str, Any] | Non
             for key in ("four_hour_confirmed", "market_direction_allowed", "start_15m_ready", "start_30m_ready"):
                 if key in result:
                     signature[key] = result.get(key)
-            changed = last_state.get(symbol, {}).get(timeframe) != signature
-            if changed:
-                send_message(f"🔔 تغییر خروجی موتور NEXUS-1H\n\n{report_text}")
-                charts = fetch_direction_charts(symbol, client)
-                if len(charts) != 3:
-                    raise RuntimeError("تعداد تصاویر تولیدشده کمتر از سه تصویر است")
-                for chart_tf, image_bytes in charts:
-                    send_photo(symbol, chart_tf, image_bytes)
-                last_state.setdefault(symbol, {})[timeframe] = signature
+            # Asset snapshots remain available to the existing technical/report UI.
+            # Automatic direction/stage alerts are emitted only by the Nexus-identical BTC lifecycle.
+            last_state.setdefault(symbol, {})[timeframe] = signature
         except Exception as exc:
             previous = previous_assets.get(symbol) if isinstance(previous_assets, dict) else None
             snapshot["assets"][symbol] = {
