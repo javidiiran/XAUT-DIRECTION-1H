@@ -295,6 +295,24 @@ class DirectionTests(unittest.TestCase):
         self.assertIn("با خنثی شدن جهت BTC", report)
         self.assertIsNone(state["btc_lifecycle_1h_stage_key"])
 
+    def test_btc_lifecycle_monitor_runs_even_when_no_assets_are_selected(self):
+        state = {}
+        scan_state = {
+            "btc_lifecycle_1h_direction": "bullish",
+            "btc_lifecycle_1h_stage_key": "bullish:middle",
+        }
+        bearish = {"timeframes": {"1h": {"status": "ok", "direction": "bearish", "stage": "early"}}}
+        with patch("direction_bot.KrakenPublicClient"), \
+             patch("direction_bot._load_btc_regime", return_value=bearish), \
+             patch("direction_bot.send_message") as send, \
+             patch("direction_bot.write_scan_state") as save_state, \
+             patch("direction_bot.write_latest_snapshot") as save_snapshot:
+            scan_selected_assets(state, scan_state)
+        send.assert_called_once()
+        save_state.assert_called_once_with(scan_state)
+        save_snapshot.assert_not_called()
+        self.assertIn("تغییر جهت: صعودی ← نزولی", send.call_args.args[0])
+
     def test_classifier_works_on_asset_candles(self):
         result = _classify_timeframe(sample_candles())
         self.assertEqual(result["status"], "ok")
