@@ -34,7 +34,12 @@ FAMILIES = {
                    "bipower_variation_24", "vix_level", "vix_change_6",
                    "btc_implied_vol", "btc_iv_change_6"),
     "trend_structure": ("ema_spread_6_24", "ema_spread_24_72", "rsi_14", "macd_hist_atr",
-                        "dmi_spread_14", "atr_pct_14", "close_location_24", "donchian_position_24"),
+                        "dmi_spread_14", "plus_di_14", "minus_di_14", "adx_14",
+                        "atr_pct_14", "close_location_24", "donchian_position_24"),
+    "volume_flow": ("relative_volume_24", "volume_z_24", "obv_slope_24",
+                    "cmf_20", "mfi_14", "vwap_deviation_24"),
+    "mean_reversion": ("bollinger_z_20", "bollinger_width_20",
+                       "stochastic_k_14", "stochastic_d_3"),
     "futures_context": ("funding_rate", "funding_rate_change_6", "open_interest_change_6",
                         "open_interest_change_24", "open_interest_price_divergence_24",
                         "futures_basis_pct"),
@@ -194,8 +199,10 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         if i < 72:
             continue
         stamp = int(candle["timestamp"])
+        feature_cutoff = stamp + 3_600_000  # candle close; all inputs must be observable by this instant
         features: dict[str, Any] = {
             "timestamp": stamp,
+            "feature_cutoff_timestamp": feature_cutoff,
             "feature_timeframe": "1h",
             "feature_history_hours": 72,
         }
@@ -263,14 +270,53 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         features["macd_hist_atr"] = (macd_line - prior_macd) / max(float(np.mean(tr[i-13:i+1])), 1e-12)
         plus_dm = np.maximum(np.diff(highs[i-14:i+1]), 0.0)
         minus_dm = np.maximum(-np.diff(lows[i-14:i+1]), 0.0)
-        features["dmi_spread_14"] = 100.0 * float(np.sum(plus_dm) - np.sum(minus_dm)) / max(float(np.sum(plus_dm) + np.sum(minus_dm)), 1e-12)
+        plus_di = 100.0 * float(np.sum(plus_dm)) / max(float(np.sum(tr[i-13:i+1])), 1e-12)
+        minus_di = 100.0 * float(np.sum(minus_dm)) / max(float(np.sum(tr[i-13:i+1])), 1e-12)
+        features["plus_di_14"] = plus_di
+        features["minus_di_14"] = minus_di
+        features["dmi_spread_14"] = plus_di - minus_di
+        dx_values = []
+        for end in range(max(14, i-26), i+1):
+            p = np.maximum(np.diff(highs[end-13:end+1]), 0.0)
+            m = np.maximum(-np.diff(lows[end-13:end+1]), 0.0)
+            tr_sum = max(float(np.sum(tr[end-13:end+1])), 1e-12)
+            pdi, mdi = 100.0*float(np.sum(p))/tr_sum, 100.0*float(np.sum(m))/tr_sum
+            dx_values.append(100.0*abs(pdi-mdi)/max(pdi+mdi, 1e-12))
+        features["adx_14"] = float(np.mean(dx_values[-14:]))
         atr14 = max(float(np.mean(tr[i-13:i+1])), 1e-12)
         features["atr_pct_14"] = atr14 / max(closes[i], 1e-12)
         hi24, lo24 = float(np.max(highs[i-23:i+1])), float(np.min(lows[i-23:i+1]))
         features["close_location_24"] = (closes[i] - lo24) / max(hi24 - lo24, 1e-12)
         features["donchian_position_24"] = features["close_location_24"]
-        features["vpin"], features["vpin_imbalance"] = _latest_vpin(vpin, stamp)
-        flow = [t for t in normalized_trades if stamp - 24*3_600_000 < t[0] <= stamp]
+        # Volume/flow proxies from candle data; these are not substitutes for aggressor-side trade flow.
+        vol_window = volumes[i-23:i+1]
+        features["relative_volume_24"] = float(volumes[i] / max(float(np.median(vol_window)), 1e-12))
+        features["volume_z_24"] = float((volumes[i] - np.mean(vol_window)) / max(float(np.std(vol_window, ddof=1)), 1e-12))
+        signed_volume = np.sign(log_returns[i-23:i+1]) * vol_window
+        features["obv_slope_24"] = float(np.polyfit(np.arange(24, dtype=float), np.cumsum(signed_volume), 1)[0] / max(float(np.mean(vol_window)), 1e-12))
+        typical = (highs + lows + closes) / 3.0
+        mf_multiplier = ((closes[i-19:i+1] - lows[i-19:i+1]) - (highs[i-19:i+1] - closes[i-19:i+1])) / np.maximum(highs[i-19:i+1] - lows[i-19:i+1], 1e-12)
+        mf_volume = mf_multiplier * volumes[i-19:i+1]
+        features["cmf_20"] = float(np.sum(mf_volume) / max(float(np.sum(volumes[i-19:i+1])), 1e-12))
+        typical_flow = typical[i-13:i+1] * volumes[i-13:i+1]
+        flow_delta = np.diff(typical[i-13:i+1])
+        positive_flow = float(np.sum(typical_flow[1:][flow_delta > 0]))
+        negative_flow = float(np.sum(typical_flow[1:][flow_delta < 0]))
+        features["mfi_14"] = 100.0 - 100.0 / (1.0 + positive_flow / max(negative_flow, 1e-12))
+        rolling_vwap = float(np.sum(typical[i-23:i+1] * vol_window) / max(float(np.sum(vol_window)), 1e-12))
+        features["vwap_deviation_24"] = closes[i] / max(rolling_vwap, 1e-12) - 1.0
+        bb_window = closes[i-19:i+1]
+        bb_mean, bb_std = float(np.mean(bb_window)), float(np.std(bb_window, ddof=1))
+        features["bollinger_z_20"] = (closes[i] - bb_mean) / max(bb_std, 1e-12)
+        features["bollinger_width_20"] = 4.0 * bb_std / max(bb_mean, 1e-12)
+        stoch_values = []
+        for end in range(i-2, i+1):
+            hh, ll = float(np.max(highs[end-13:end+1])), float(np.min(lows[end-13:end+1]))
+            stoch_values.append(100.0 * (closes[end] - ll) / max(hh - ll, 1e-12))
+        features["stochastic_k_14"] = stoch_values[-1]
+        features["stochastic_d_3"] = float(np.mean(stoch_values))
+        features["vpin"], features["vpin_imbalance"] = _latest_vpin(vpin, feature_cutoff)
+        flow = [t for t in normalized_trades if feature_cutoff - 24*3_600_000 < t[0] <= feature_cutoff]
         for window in (6, 24):
             selected = [t for t in flow if t[0] > stamp-window*3_600_000]
             buy_vol = sum(t[2] for t in selected if t[1] == "buy")
@@ -286,16 +332,16 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         features["open_interest_change_24"] = None
         features["open_interest_price_divergence_24"] = None
         features["futures_basis_pct"] = None
-        prior_vpin = [ts for ts in vpin if ts <= stamp - 6 * 3_600_000]
+        prior_vpin = [ts for ts in vpin if ts <= feature_cutoff - 6 * 3_600_000]
         if features["vpin_imbalance"] is not None and prior_vpin:
             features["vpin_trend"] = features["vpin_imbalance"] - vpin[max(prior_vpin)][1]
         else:
             features["vpin_trend"] = None
-        features["vix_level"] = _latest_external(vix or [], stamp)
-        vix_old = _latest_external(vix or [], stamp - 6 * 3_600_000)
+        features["vix_level"] = _latest_external(vix or [], feature_cutoff)
+        vix_old = _latest_external(vix or [], feature_cutoff - 6 * 3_600_000)
         features["vix_change_6"] = (features["vix_level"] - vix_old) if features["vix_level"] is not None and vix_old is not None else None
-        features["btc_implied_vol"] = _latest_external(btc_iv or [], stamp)
-        iv_old = _latest_external(btc_iv or [], stamp - 6 * 3_600_000)
+        features["btc_implied_vol"] = _latest_external(btc_iv or [], feature_cutoff)
+        iv_old = _latest_external(btc_iv or [], feature_cutoff - 6 * 3_600_000)
         features["btc_iv_change_6"] = (features["btc_implied_vol"] - iv_old) if features["btc_implied_vol"] is not None and iv_old is not None else None
         output.append(features)
     return output
@@ -327,9 +373,21 @@ def label_future(candles: list[dict[str, float]], feature_rows: list[dict[str, A
         atr_pct = (sum(tr_window) / len(tr_window)) / current if tr_window else 0.0
         forward_return = future / current - 1.0
         barrier = max(0.001, threshold_atr * atr_pct * math.sqrt(horizon))
-        label = "bullish" if forward_return >= barrier else "bearish" if forward_return <= -barrier else "neutral"
+        path_closes = np.asarray([float(candles[j]["close"]) for j in range(i, target_i + 1)], dtype=float)
+        path_returns = np.diff(np.log(path_closes))
+        directional_efficiency = abs(float(np.log(future / current))) / max(float(np.sum(np.abs(path_returns))), 1e-12)
+        if forward_return > 0:
+            persistence = float(np.mean(path_returns > 0)) if len(path_returns) else 0.0
+        elif forward_return < 0:
+            persistence = float(np.mean(path_returns < 0)) if len(path_returns) else 0.0
+        else:
+            persistence = 0.0
+        label = ("bullish" if forward_return >= barrier and directional_efficiency >= 0.30 and persistence >= 0.52
+                 else "bearish" if forward_return <= -barrier and directional_efficiency >= 0.30 and persistence >= 0.52
+                 else "neutral")
         result.append({**features, "actual": label, "forward_return": forward_return,
-                       "label_end_timestamp": int(candles[target_i]["timestamp"])})
+                       "path_efficiency": directional_efficiency, "directional_persistence": persistence,
+                       "label_barrier": barrier, "label_end_timestamp": int(candles[target_i]["timestamp"])})
     return result
 
 
@@ -414,7 +472,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     features = build_features(candles, trades, vix, btc_iv, vpin_bucket_volume)
     context = sorted(futures_context or [], key=lambda row: int(row["timestamp"]))
     for row in features:
-        stamp = int(row["timestamp"])
+        stamp = int(row["feature_cutoff_timestamp"])
         eligible = [item for item in context if int(item["timestamp"]) <= stamp]
         if eligible:
             current = eligible[-1]
@@ -450,8 +508,10 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
                   "classes": list(CLASSES), "production_engine_modified": False},
         "family_availability": availability,
         "feature_timing": {"unit": "closed 1-hour candles", "lookbacks_hours": [1, 3, 6, 12, 24, 48, 72], "rule": "Each feature row is computed at the close of a 1H candle using its trailing hourly history; 6h/12h/24h are future target horizons, not the feature timeframe."},
-        "label": {"method": "future close return vs contemporaneous ATR-scaled barrier",
-                  "threshold_atr": 0.75, "neutral": "inside symmetric return barrier"},
+        "label": {"method": "future close return vs contemporaneous ATR-scaled barrier plus path efficiency and directional persistence",
+                  "threshold_atr": 0.75, "minimum_path_efficiency": 0.30,
+                  "minimum_directional_persistence": 0.52,
+                  "neutral": "inside barrier or insufficient directional persistence/path efficiency"},
         "validation": {"method": "expanding walk-forward, chronological blocks, purged overlapping labels",
                        "minimum_training_rows": 500, "test_block_hours": 168,
                        "metrics": ["precision", "recall", "f1", "balanced_accuracy", "macro_f1", "matthews_correlation", "log_loss", "multiclass_brier_score", "class_coverage", "confusion_matrix"]},
@@ -459,6 +519,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
                         "VIX is an external risk proxy, not a BTC volatility index. BTC implied volatility is separately optional.",
                         "Missing external families are median-imputed with missingness indicators; their availability is explicitly reported.",
+                        "Candle-derived volume indicators are contextual proxies and do not replace aggressor-side trade flow.",
                         "80% performance is not assumed; it must be demonstrated by each horizon's unseen predictions.",
                         "This is research only; no order execution or production integration."],
     }
