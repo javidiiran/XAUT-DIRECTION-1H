@@ -670,11 +670,18 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     features = build_features(candles, trades, vix, btc_iv, vpin_bucket_volume)
     apply_futures_context(features, futures_context or [])
     results = {}
+    context_fields = ("funding_rate", "funding_rate_change_6", "open_interest_change_6",
+                      "open_interest_change_24", "open_interest_price_divergence_24", "futures_basis_pct")
+    futures_field_availability = {
+        key: any(_finite(row.get(key)) is not None for row in (futures_context or []))
+        for key in context_fields
+    }
     availability = {
         "order_flow": {"available": bool(trades), "note": "CVD and trade imbalance require timestamped aggressor-side fills; VPIN additionally requires bucket volume." if trades else "Unavailable: no trade-level fills supplied; candle volume is not a substitute."},
         "vpin": {"available": bool(trades and vpin_bucket_volume),
                  "note": "True aggressor-side volume buckets" if trades and vpin_bucket_volume else "Unavailable: trade-level buy/sell volume and bucket size not supplied; candle volume is not VPIN."},
-        "futures_context": {"available": bool(futures_context), "note": "Timestamped funding/OI/basis observations supplied." if futures_context else "Unavailable: historical funding, open interest and basis series not supplied; current ticker values must not be backfilled into history."},
+        "futures_context": {"available": any(futures_field_availability.values()), "fields": futures_field_availability,
+                           "note": "Only individually available timestamped fields are used; Open Interest remains missing unless a historical archive is supplied."},
         "price_jump": {"available": True, "note": "Trailing realized-volatility jump threshold; point-in-time only."},
         "time_series_momentum": {"available": True, "note": "1/3/6/12/24/48-hour returns and volatility-scaled variants."},
         "volatility": {"available": True, "note": "BTC realized volatility; VIX and BTC implied volatility are optional external series, not inferred from candles."},
