@@ -96,7 +96,7 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertEqual(bearish["alert"], "bearish_start")
 
 
-    def test_weighted_alarm_has_own_chronological_oos_metrics_and_repeat_suppression(self):
+    def test_weighted_alarm_has_historical_backtest_metrics_and_repeat_suppression(self):
         base = 1_800_000_000_000
         bullish = {"tsmom_vol_scaled_6": 2.0, "tsmom_slope_6": 0.002,
                    "tsmom_acceleration_6": 0.002, "ema_spread_6_24": 0.02,
