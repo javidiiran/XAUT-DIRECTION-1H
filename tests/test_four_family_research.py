@@ -211,6 +211,16 @@ class FourFamilyResearchTests(unittest.TestCase):
         # The test protects the external context from future-data leakage.
         self.assertEqual(report["scope"]["primary_timeframe"], "1h")
 
+    def test_robust_price_jump_detects_large_move_against_trailing_mad(self):
+        candles = self.make_candles(160)
+        candles[100]["close"] *= 1.03
+        candles[100]["high"] = max(candles[100]["high"], candles[100]["close"] * 1.001)
+        features = build_features(candles)
+        jump = next(row for row in features if row["timestamp"] == candles[100]["timestamp"])
+        self.assertGreater(jump["jump_robust_z"], 4.0)
+        self.assertGreaterEqual(jump["jump_robust_count_24"], 1)
+        self.assertGreater(jump["jump_robust_signed_z"], 0.0)
+
     def test_wilder_rsi_and_dmi_have_expected_directional_behavior(self):
         rising = np.linspace(100.0, 140.0, 50)
         falling = rising[::-1].copy()
