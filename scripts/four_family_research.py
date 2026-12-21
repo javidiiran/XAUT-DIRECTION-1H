@@ -62,6 +62,10 @@ TECHNICAL_ADDONS = {
     "supertrend_direction": "trend_structure",
     "bollinger_z_20": "trend_structure", "bollinger_width_20": "volatility",
     "atr_pct_14": "volatility",
+    "smc_bos_signed": "trend_structure", "smc_liquidity_sweep_signed": "trend_structure",
+    "smc_order_block_distance_atr": "trend_structure",
+    "sqzmom_value_atr": "trend_structure", "sqzmom_squeeze_on": "volatility",
+    "sqzmom_momentum_slope_3": "trend_structure",
 }
 MODEL_VARIANTS = {
     "01_macd_rsi": {"addons": ("macd_line_atr", "macd_signal_atr", "macd_hist_slope_3", "rsi_7", "rsi_21"), "family_weights": (25, 25, 20, 30)},
@@ -74,6 +78,9 @@ MODEL_VARIANTS = {
     "08_macd_rsi_volume": {"addons": ("macd_line_atr", "macd_hist_slope_3", "rsi_7"), "family_weights": (25, 25, 15, 35)},
     "09_supertrend_atr": {"addons": ("supertrend_direction", "supertrend_distance_atr", "rsi_7", "macd_line_atr", "atr_pct_14"), "family_weights": (20, 30, 30, 20)},
     "10_diversified": {"addons": tuple(TECHNICAL_ADDONS), "family_weights": (25, 25, 25, 25)},
+    "11_smc_sqzmom": {"addons": ("smc_bos_signed", "smc_liquidity_sweep_signed",
+        "smc_order_block_distance_atr", "sqzmom_value_atr", "sqzmom_squeeze_on",
+        "sqzmom_momentum_slope_3"), "family_weights": (25, 30, 20, 25)},
 }
 
 
@@ -584,6 +591,44 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         typical_mean = float(np.mean(typical_window))
         typical_mad = float(np.mean(np.abs(typical_window - typical_mean)))
         features["cci_20"] = (typical_now - typical_mean) / max(0.015 * typical_mad, 1e-12)
+        # SMC-inspired, strictly point-in-time structure/liquidity features.
+        prior_swing_high = float(np.max(highs[i-20:i]))
+        prior_swing_low = float(np.min(lows[i-20:i]))
+        bos_up = closes[i] > prior_swing_high
+        bos_down = closes[i] < prior_swing_low
+        features["smc_bos_signed"] = 1.0 if bos_up else (-1.0 if bos_down else 0.0)
+        sweep_high = highs[i] > prior_swing_high and closes[i] < prior_swing_high
+        sweep_low = lows[i] < prior_swing_low and closes[i] > prior_swing_low
+        features["smc_liquidity_sweep_signed"] = 1.0 if sweep_low else (-1.0 if sweep_high else 0.0)
+        # Last opposite candle before a confirmed 20-bar structure break as a proxy OB zone.
+        ob_distance = (closes[i] - (opens[i-1] + closes[i-1]) / 2.0) / max(float(atr_series[i]), 1e-12)
+        features["smc_order_block_distance_atr"] = float(np.clip(ob_distance, -10.0, 10.0))
+        # LazyBear-style squeeze momentum: Bollinger bands inside/outside Keltner channel.
+        sq_close = closes[i-19:i+1]
+        sq_high = highs[i-19:i+1]
+        sq_low = lows[i-19:i+1]
+        sq_mid = float(np.mean(sq_close))
+        sq_std = float(np.std(sq_close, ddof=0))
+        sq_atr = float(np.mean(tr[i-19:i+1]))
+        bb_upper, bb_lower = sq_mid + 2.0 * sq_std, sq_mid - 2.0 * sq_std
+        kc_mid = float(_ema(closes[:i+1], 20)[-1])
+        kc_upper, kc_lower = kc_mid + 1.5 * sq_atr, kc_mid - 1.5 * sq_atr
+        features["sqzmom_squeeze_on"] = 1.0 if bb_upper < kc_upper and bb_lower > kc_lower else 0.0
+        sq_range_mid = (float(np.max(sq_high)) + float(np.min(sq_low))) / 2.0
+        sq_baseline = (sq_range_mid + sq_mid) / 2.0
+        sq_momentum_series = sq_close - sq_baseline
+        sq_x = np.arange(20, dtype=float)
+        sq_fit = np.polyfit(sq_x, sq_momentum_series, 1)
+        sq_momentum = float(np.polyval(sq_fit, sq_x[-1]))
+        features["sqzmom_value_atr"] = sq_momentum / max(float(atr_series[i]), 1e-12)
+        prev_sq = closes[i-1-19:i-1+1]
+        prev_mid = float(np.mean(prev_sq))
+        prev_range_mid = (float(np.max(highs[i-1-19:i-1+1])) + float(np.min(lows[i-1-19:i-1+1]))) / 2.0
+        prev_baseline = (prev_range_mid + prev_mid) / 2.0
+        prev_sq_mom = prev_sq - prev_baseline
+        prev_fit = np.polyfit(sq_x, prev_sq_mom, 1)
+        prev_momentum = float(np.polyval(prev_fit, sq_x[-1]))
+        features["sqzmom_momentum_slope_3"] = (sq_momentum - prev_momentum) / max(float(atr_series[i]), 1e-12)
         st_mult = 3.0
         midpoint = (highs[i] + lows[i]) / 2.0
         basic_upper = midpoint + st_mult * float(atr_series[i])
