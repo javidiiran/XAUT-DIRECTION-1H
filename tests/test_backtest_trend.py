@@ -1,5 +1,5 @@
 import unittest
-from scripts.backtest_trend import (_confusion_metrics, _multiclass_metrics, _stage_metrics, _selective_metrics, _nested_selective_walk_forward, closed_rows)
+from scripts.backtest_trend import (_confusion_metrics, _multiclass_metrics, _stage_metrics, _selective_metrics, _nested_selective_walk_forward, _directional_efficiency_label, closed_rows)
 
 
 class BacktestTrendTests(unittest.TestCase):
@@ -67,6 +67,12 @@ class BacktestTrendTests(unittest.TestCase):
         self.assertAlmostEqual(result["by_class"]["bearish"]["f1"], 1.0, places=4)
         self.assertAlmostEqual(result["by_class"]["neutral"]["f1"], 2 / 3, places=4)
         self.assertEqual(result["confusion_matrix"]["bullish"]["neutral"], 1)
+
+    def test_directional_efficiency_label_requires_persistent_path(self):
+        persistent = [{"close": value} for value in (100, 110, 109.9, 110.0, 109.9)]
+        choppy = [{"close": value} for value in (100, 110, 109.9, 110.0, 109.9)]
+        self.assertEqual(_directional_efficiency_label(persistent, 0, 4, 100, 1, 2.0, .80, .60), "neutral")
+        self.assertEqual(_directional_efficiency_label(choppy, 0, 4, 100, 1, 2.0, .80, .80), "neutral")
 
     def test_selective_metrics_applies_confidence_and_score_abstention(self):
         rows = [
