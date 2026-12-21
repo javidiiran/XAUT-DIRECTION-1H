@@ -29,7 +29,10 @@
 
 GITHUB_TOKEN توسط GitHub Actions تأمین می‌شود. Workflow اسکن بازار هر پنج دقیقه اجرا می‌شود. Listener با Guardian به‌صورت خودکار فعال نگه داشته می‌شود؛ برای شروع دستی آن نیز می‌توان Workflow «DIRECTION - Persistent Telegram listener» را اجرا کرد.
 
-## وضعیت موتور فعال و آرشیو\nفقط موتور NEXUS-1H مرجع خروجی جهت، مرحله، گزارش و هشدار است. Model 10 و موتورهای قبلی در شاخه آرشیو `archive/direction-two-previous-engines-2026-12-21` نگهداری می‌شوند و در چرخه فعال فراخوانی نمی‌شوند. Workflow آزمایش زنده Model 10 نیز از مسیر فعال Actions خارج شده است.\n\n## فایل‌های مرجع کپی‌شده
+## وضعیت موتور فعال و آرشیو
+فقط موتور NEXUS-1H مرجع خروجی جهت، مرحله، گزارش و هشدار است. Model 10 و موتورهای قبلی در شاخه آرشیو `archive/direction-two-previous-engines-2026-12-21` نگهداری می‌شوند و در چرخه فعال فراخوانی نمی‌شوند. Workflow آزمایش زنده Model 10 نیز از مسیر فعال Actions خارج شده است.
+
+## فایل‌های مرجع کپی‌شده
 منطق بازار و طبقه‌بندی: nexus/btc_regime.py و nexus/market_data.py.
 تشخیص باکس SMC و فرمت تصویر: nexus/chart_reports.py و nexus/telegram_charts.py.
 این فایل‌ها در مخزن DIRECTION مستقل‌اند؛ هیچ فایلی در مخازن NEXUS ویرایش نمی‌شود.
