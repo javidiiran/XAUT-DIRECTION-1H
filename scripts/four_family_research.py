@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from bisect import bisect_right
 import json
 import math
 import time
@@ -211,14 +212,15 @@ def add_open_interest_changes(rows: list[dict[str, Any]]) -> list[dict[str, Any]
     """Derive 6h/24h percentage changes from timestamped OI closes, allowing 4h sampling."""
     ordered = sorted(rows, key=lambda row: int(row["timestamp"]))
     result = []
+    timestamps = [int(row["timestamp"]) for row in ordered]
     for index, row in enumerate(ordered):
         stamp = int(row["timestamp"])
         current = _finite(row.get("open_interest_value"))
         item = dict(row)
         for hours in (6, 24):
             target = stamp - hours * 3_600_000
-            prior = next((candidate for candidate in reversed(ordered[:index])
-                          if int(candidate["timestamp"]) <= target), None)
+            prior_index = bisect_right(timestamps, target, 0, index) - 1
+            prior = ordered[prior_index] if prior_index >= 0 else None
             prior_value = _finite(prior.get("open_interest_value")) if prior else None
             prior_stamp = int(prior["timestamp"]) if prior else 0
             if (current is not None and prior_value is not None and prior_value > 0
@@ -783,7 +785,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     context_fields = ("funding_rate", "funding_rate_change_6", "open_interest_change_6",
                       "open_interest_change_24", "open_interest_price_divergence_24", "futures_basis_pct")
     futures_field_availability = {
-        key: any(_finite(row.get(key)) is not None for row in (futures_context or []))
+        key: any(_finite(row.get(key)) is not None for row in features)
         for key in context_fields
     }
     availability = {
@@ -890,8 +892,9 @@ def main() -> None:
         except Exception as exc:
             basis_status = f"unavailable: {type(exc).__name__}: {exc}"
         try:
-            context_sources.append(fetch_historical_open_interest_context(client, "PF_XBTUSD"))
-            oi_status = "available"
+            oi_rows = fetch_historical_open_interest_context(client, "PF_XBTUSD")
+            context_sources.append(oi_rows)
+            oi_status = "available" if oi_rows else "empty_response"
         except Exception as exc:
             oi_status = f"unavailable: {type(exc).__name__}: {exc}"
     futures_context = merge_timestamped_context(*context_sources)
