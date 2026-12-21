@@ -998,15 +998,17 @@ def main() -> None:
                                            args.horizon_bars, baseline_cache=baseline_cache,
                                            label_atr_threshold=args.label_atr_threshold))
             horizon_checks = []
+            horizon_architecture_results = []
             for horizon in (1, 3, 6, 12, 24):
                 if horizon == args.horizon_bars:
                     continue
+                run_architectures = horizon in (3, 6, 12)
                 horizon_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                                                   horizon, baseline_cache=baseline_cache,
                                                   compute_selective=False,
                                                   label_atr_threshold=args.label_atr_threshold,
                                                   compute_architectures=False,
-                                                  compute_multiclass=False)
+                                                  compute_multiclass=run_architectures)
                 horizon_checks.append({
                     "horizon_hours": horizon,
                     "samples": horizon_result["samples"],
@@ -1014,10 +1016,16 @@ def main() -> None:
                     "accuracy": horizon_result["candidate"]["accuracy"],
                     "directional_precision": horizon_result["candidate"]["directional_precision"],
                     "directional_coverage": horizon_result["candidate"]["directional_coverage"],
-                    "selective_walk_forward": horizon_result["selective_walk_forward"],
-                    "machine_learning_walk_forward": horizon_result["machine_learning_walk_forward"],
                 })
+                if run_architectures:
+                    horizon_architecture_results.append({
+                        "horizon_hours": horizon,
+                        "label_definition": f"future {horizon}h close return normalized by current 1H ATR; +/- {args.label_atr_threshold:.2f} ATR barriers",
+                        "samples": horizon_result["samples"],
+                        "three_direction_architectures": horizon_result["three_direction_architectures"],
+                    })
             results[-1]["horizon_robustness"] = horizon_checks
+            results[-1]["horizon_architecture_comparison"] = horizon_architecture_results
             first_passage = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                 args.horizon_bars, baseline_cache=baseline_cache, compute_architectures=False,
                 label_atr_threshold=args.label_atr_threshold, label_mode="first_passage",
