@@ -1,7 +1,7 @@
 import unittest
 from scripts.four_family_research import (
     _vpin_series, build_features, closed_candles, label_trend_onset, score_trend_onset, run_research,
-    normalize_public_execution_events, merge_timestamped_context, apply_futures_context,
+    normalize_public_execution_events, merge_timestamped_context, apply_futures_context, _parse_timestamp_ms,
     walk_forward, ONSET_LOOKAHEAD_HOURS, FAMILIES, suppress_repeated_onset,
 )
 
@@ -182,6 +182,10 @@ class FourFamilyResearchTests(unittest.TestCase):
         features = build_features(self.make_candles(100))
         self.assertEqual(features[-1]["feature_cutoff_timestamp"],
                          features[-1]["timestamp"] + 3_600_000)
+
+    def test_kraken_chart_timestamps_are_normalized_as_milliseconds(self):
+        self.assertEqual(_parse_timestamp_ms(1_800_000_000_000), 1_800_000_000_000)
+        self.assertEqual(_parse_timestamp_ms(1_800_000_000), 1_800_000_000_000)
 
     def test_kraken_execution_parser_uses_taker_aggressor_side(self):
         payload = {"elements": [
