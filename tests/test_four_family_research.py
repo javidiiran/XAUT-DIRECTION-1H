@@ -101,7 +101,7 @@ class FourFamilyResearchTests(unittest.TestCase):
         candles = self.make_candles(120)
         end = candles[-1]["timestamp"]
         trades = [
-            {"timestamp": end - 30 * 60_000 + i * 1000,
+            {"timestamp": end + 30 * 60_000 + i * 1000,
              "side": "buy" if i % 3 else "sell", "volume": 2.0}
             for i in range(30)
         ]
