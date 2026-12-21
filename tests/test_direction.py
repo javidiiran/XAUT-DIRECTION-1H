@@ -85,7 +85,7 @@ class DirectionTests(unittest.TestCase):
         result = classify_asset_timeframe(directional_candles())
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["direction"], "bullish")
-        self.assertIn(result["trend_stage"], ("strong_trend", "developing_trend", "weak_or_range", "mixed"))
+        self.assertIn(result["trend_stage"], ("early", "middle", "late", "range"))
 
     def test_nexus_engine1_requires_4h_confirmation_and_btc_direction_gate(self):
         h1 = directional_candles(260, 3600000, 1)
@@ -255,7 +255,7 @@ class DirectionTests(unittest.TestCase):
         result = _classify_timeframe(sample_candles())
         self.assertEqual(result["status"], "ok")
         self.assertIn(result["direction"], ("bullish", "bearish", "neutral"))
-        self.assertIn(result["stage"], ("early", "middle", "late", "range", "transition"))
+        self.assertIn(result["stage"], ("early", "middle", "late", "range"))
 
     def test_chart_is_nexus_size_and_uses_100_candles(self):
         h1 = sample_candles(120, 3600000)
