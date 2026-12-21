@@ -86,14 +86,22 @@ def _confusion_metrics(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
     for label in labels:
         predicted_count = sum(matrix[actual][label] for actual in labels)
         actual_count = sum(matrix[label].values())
+        precision = matrix[label][label] / predicted_count if predicted_count else None
+        recall = matrix[label][label] / actual_count if actual_count else None
         per_class[label] = {
-            "precision": round(matrix[label][label] / predicted_count, 4) if predicted_count else None,
-            "recall": round(matrix[label][label] / actual_count, 4) if actual_count else None,
+            "precision": round(precision, 4) if precision is not None else None,
+            "recall": round(recall, 4) if recall is not None else None,
+            "f1": round(2 * precision * recall / (precision + recall), 4)
+                  if precision is not None and recall is not None and precision + recall else None,
             "support": actual_count,
         }
+    recalls = [per_class[label]["recall"] for label in labels if per_class[label]["recall"] is not None]
+    f1_values = [per_class[label]["f1"] for label in labels if per_class[label]["f1"] is not None]
     return {
         "samples": len(valid),
         "accuracy": round(correct / len(valid), 4) if valid else None,
+        "balanced_accuracy": round(sum(recalls) / len(recalls), 4) if len(recalls) == len(labels) else None,
+        "macro_f1": round(sum(f1_values) / len(f1_values), 4) if len(f1_values) == len(labels) else None,
         "directional_precision": round(directional_correct / len(directional), 4) if directional else None,
         "directional_coverage": round(len(directional) / len(valid), 4) if valid else None,
         "classes": per_class, "confusion_matrix_actual_rows": matrix,
@@ -616,13 +624,19 @@ def _multiclass_metrics(rows: list[dict[str, Any]], threshold: float = 0.0) -> d
     for label in labels:
         predicted=sum(matrix[a][label] for a in labels)
         actual=sum(matrix[label].values())
+        precision=matrix[label][label]/predicted if predicted else None
+        recall=matrix[label][label]/actual if actual else None
         by[label]={"support":actual,"predicted":predicted,
-            "precision":round(matrix[label][label]/predicted,4) if predicted else None,
-            "recall":round(matrix[label][label]/actual,4) if actual else None}
+            "precision":round(precision,4) if precision is not None else None,
+            "recall":round(recall,4) if recall is not None else None,
+            "f1":round(2*precision*recall/(precision+recall),4)
+                if precision is not None and recall is not None and precision+recall else None}
     recalls=[by[label]["recall"] for label in labels if by[label]["recall"] is not None]
+    f1_values=[by[label]["f1"] for label in labels if by[label]["f1"] is not None]
     return {"samples":len(rows),"signals":total,"coverage":round(total/len(rows),4) if rows else 0.0,
         "accuracy":round(correct/total,4) if total else None,
-        "macro_recall":round(sum(recalls)/len(recalls),4) if recalls else None,
+        "balanced_accuracy":round(sum(recalls)/len(recalls),4) if len(recalls)==len(labels) else None,
+        "macro_f1":round(sum(f1_values)/len(f1_values),4) if len(f1_values)==len(labels) else None,
         "by_class":by,"confusion_matrix":matrix}
 
 
@@ -745,7 +759,8 @@ def _nested_multiclass_walk_forward(rows: list[dict[str, Any]], kind: str) -> di
     per_class=metric["by_class"]
     target=(len(chosen)>=100 and coverage>=0.15 and metric["accuracy"] is not None
         and metric["accuracy"]>=0.80
-        and all(per_class[d]["predicted"]>=20 for d in ("bullish","bearish","neutral")))
+        and all(per_class[d]["predicted"]>=30 and per_class[d]["precision"] is not None
+                and per_class[d]["precision"]>=0.80 for d in ("bullish","bearish","neutral")))
     return {"architecture":kind,"out_of_sample":{"test_samples":tested_samples,
         "signals":len(chosen),"coverage":round(coverage,4),"accuracy":metric["accuracy"],
         "macro_recall":metric["macro_recall"],"by_class":per_class,"confusion_matrix":metric["confusion_matrix"],
@@ -1002,7 +1017,8 @@ def main() -> None:
             for horizon in (1, 3, 6, 12, 24):
                 if horizon == args.horizon_bars:
                     continue
-                run_architectures = horizon in (3, 6, 12)
+                # Compare the same three-class architectures independently at 6h, 12h and 24h.
+                run_architectures = horizon in (6, 12, 24)
                 horizon_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                                                   horizon, baseline_cache=baseline_cache,
                                                   compute_selective=False,
@@ -1097,8 +1113,7 @@ def main() -> None:
         "inactive_features": {"ob": "Order-block proxy is currently calculated but does not affect the fused score or trigger; no-OB ablation is therefore intentionally not presented as a meaningful model comparison."},
         "variant_design": "Full model plus isolated timeframe, indicator-family, structure, SMC and single-group variants. Each variant is evaluated on the same closed-candle timestamps and forward labels. Confidence/score thresholds are selected only on prior folds and tested on the next unseen fold.",
         "machine_learning_design": "Regularized logistic regression on 27 BTC-only hourly and auxiliary 15m/30m features. Each weekly test fold is unseen; feature scaling and model fitting use prior rows only; confidence threshold is selected on a purged later validation slice before the test fold. Neutral labels are excluded from binary directional training.",
-        "tree_architecture_design": "BTC-only Random Forest and Histogram Gradient Boosting, fit independently inside each expanding weekly fold. Model and threshold selection use purged earlier training/validation data only; the next fold remains unseen.",
-        "limitations": [
+        "tree_architecture_design": "BTC-only Random Forest and Histogram Gradient Boosting, fit independently inside each expanding weekly fold. Model and threshold selection use purged earlier training/validation data only; the next fold remains unseen.",        "limitations": [
             "Research evaluation only; fees, funding, spread and slippage are not modeled.",
             "The 6h return label is a proxy, not a universal trend ground truth.",
             "Stage follow-through and exhaustion rates are heuristic outcome proxies.",
