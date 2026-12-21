@@ -19,7 +19,7 @@
     "PF_UNIUSD": {
       "1h": {
         "direction": "neutral",
-        "stage": "weak_or_range",
+        "stage": "range",
         "four_hour_confirmed": false,
         "market_direction_allowed": false,
         "start_15m_ready": false,
