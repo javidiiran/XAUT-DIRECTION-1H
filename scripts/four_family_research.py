@@ -28,7 +28,7 @@ FAMILIES = {
     "order_flow": ("vpin", "vpin_imbalance", "vpin_trend", "cvd_6", "cvd_24",
                    "trade_imbalance_6", "trade_imbalance_24", "buy_sell_volume_ratio_6"),
     "price_jump": ("jump_z", "jump_count_24", "jump_count_72", "jump_signed_24",
-                   "jump_cluster", "jump_intensity_72", "jump_size_mean_24", "jump_bipower_ratio"),
+                   "jump_cluster", "jump_intensity_72", "jump_size_mean_24", "jump_bipower_ratio", "jump_signed_z"),
     "time_series_momentum": ("tsmom_1", "tsmom_3", "tsmom_6", "tsmom_12", "tsmom_24", "tsmom_48",
                              "tsmom_vol_scaled_6", "tsmom_vol_scaled_24", "tsmom_consistency",
                              "tsmom_slope_6", "tsmom_slope_24", "tsmom_efficiency_6",
@@ -330,6 +330,7 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         sigma = float(np.std(trailing, ddof=1)) if len(trailing) > 2 else 0.0
         jump_z = abs(float(log_returns[i])) / max(sigma, 1e-8)
         features["jump_z"] = jump_z
+        features["jump_signed_z"] = math.copysign(jump_z, float(log_returns[i])) if log_returns[i] != 0 else 0.0
         jump_flags = np.abs(log_returns[i-71:i+1]) > (4.0 * max(sigma, 1e-8))
         features["jump_count_24"] = int(np.sum(jump_flags[-24:]))
         features["jump_count_72"] = int(np.sum(jump_flags))
@@ -496,7 +497,7 @@ def score_trend_onset(features: dict[str, Any]) -> dict[str, Any]:
         "structure": (25, [("ema_spread_6_24",1,0.01),("macd_hist_atr",1,1),
                           ("dmi_spread_14",1,50)]),
         "order_flow": (20, [("trade_imbalance_6",1,1),("vpin_imbalance",1,1),("cmf_20",1,1)]),
-        "volatility_jump": (15, [("jump_signed_24",1,3),("jump_z",1,4)]),
+        "volatility_jump": (15, [("jump_signed_24",1,3),("jump_signed_z",1,4)]),
         "futures": (10, [("funding_rate_change_6",-1,0.001),("futures_basis_pct",-1,0.002)]),
         "range_exhaustion": (5, [("bollinger_z_20",1,2),("stochastic_k_14",1,100)]),
     }
