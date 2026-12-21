@@ -171,7 +171,7 @@ class FourFamilyResearchTests(unittest.TestCase):
             {"timestamp": end + 30 * 60_000 + i * 1000,
              "side": "buy" if i % 3 else "sell", "volume": 2.0}
             for i in range(30)
-        ]
+        ] + [{"timestamp": end + 2 * 3_600_000, "side": "buy", "volume": 999.0}]
         features = build_features(candles, trades=trades, vpin_bucket_volume=10)
         last = features[-1]
         self.assertIsNotNone(last["cvd_6"])
