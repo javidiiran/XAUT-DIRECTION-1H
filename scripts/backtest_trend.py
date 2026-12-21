@@ -1064,7 +1064,7 @@ def main() -> None:
             first_passage = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                 args.horizon_bars, baseline_cache=baseline_cache, compute_architectures=False,
                 label_atr_threshold=args.label_atr_threshold, label_mode="first_passage",
-                compute_selective=False, compute_multiclass=False)
+                compute_selective=False, compute_multiclass=True)
             results[-1]["first_passage_comparison"] = {
                 "label_definition": "first future closed 1H candle crossing +/- ATR barrier within horizon; neutral if neither side is crossed",
                 "samples": first_passage["samples"],
@@ -1076,7 +1076,7 @@ def main() -> None:
             }
             directional_efficiency = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                 args.horizon_bars, baseline_cache=baseline_cache, compute_selective=False,
-                compute_architectures=False, compute_multiclass=False,
+                compute_architectures=False, compute_multiclass=True,
                 label_atr_threshold=args.label_atr_threshold, label_mode="directional_efficiency",
                 label_efficiency_floor=0.30)
             results[-1]["directional_efficiency_label_comparison"] = {
