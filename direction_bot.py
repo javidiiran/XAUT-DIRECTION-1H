@@ -300,7 +300,7 @@ def fetch_futures_contracts() -> list[dict[str, Any]]:
         if str(row.get("symbol", "")).upper().startswith("PF_")
         and row.get("tag") == "perpetual"
         and not row.get("suspended", False)
-        and "isUnderlyingMarketClosed" not in row
+        and not row.get("isUnderlyingMarketClosed", False)
     ]
 
 
