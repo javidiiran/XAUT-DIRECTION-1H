@@ -492,7 +492,7 @@ def label_trend_onset(candles: list[dict[str, float]], feature_rows: list[dict[s
     return result
 
 
-def score_trend_onset(features: dict[str, Any]) -> dict[str, Any]:
+def score_trend_onset(features: dict[str, Any], enabled_families: set[str] | None = None) -> dict[str, Any]:
     """Transparent 0-100 weighted score for the beginning of a 1H BTC trend."""
     components = {
         "momentum": (25, [("tsmom_vol_scaled_6",1,2),("tsmom_slope_6",1,0.0005),("tsmom_acceleration_6",1,0.002)]),
@@ -505,6 +505,8 @@ def score_trend_onset(features: dict[str, Any]) -> dict[str, Any]:
     }
     weighted, available, detail = 0.0, 0.0, {}
     for family,(weight,items) in components.items():
+        if enabled_families is not None and family not in enabled_families:
+            continue
         vals=[]
         for key,direction,scale in items:
             value=_finite(features.get(key))
@@ -578,6 +580,37 @@ def suppress_repeated_onset(current: dict[str, Any], previous: dict[str, Any] | 
         result["alert"] = "no_new_start"
         result["suppressed_reason"] = "same-direction start condition was already active at the previous 1H close"
     return result
+
+
+def walk_forward_weighted_score(rows: list[dict[str, Any]],
+                                enabled_families: set[str] | None = None) -> dict[str, Any]:
+    """Evaluate the fixed, predeclared score chronologically without fitting on future labels."""
+    ordered = sorted(rows, key=lambda row: int(row["timestamp"]))
+    actual, predicted, probabilities = [], [], []
+    previous_score = None
+    for row in ordered:
+        current = score_trend_onset(row, enabled_families)
+        emitted = suppress_repeated_onset(current, previous_score)
+        previous_score = current
+        alert = emitted.get("alert")
+        prediction = ("bullish" if alert == "bullish_start" else
+                      "bearish" if alert == "bearish_start" else "neutral")
+        bullish = float(current.get("bullish_score", 0.0)) / 100.0
+        bearish = float(current.get("bearish_score", 0.0)) / 100.0
+        directional_strength = abs(bullish - bearish)
+        probabilities.append([
+            directional_strength * bearish,
+            1.0 - directional_strength,
+            directional_strength * bullish,
+        ])
+        actual.append(row["actual"])
+        predicted.append(prediction)
+    return {
+        "status": "evaluated" if actual else "insufficient_labeled_rows",
+        "families": sorted(enabled_families) if enabled_families is not None else ["momentum", "structure", "order_flow", "volatility_jump", "futures", "range_exhaustion"],
+        "oos": _metrics(actual, predicted, probabilities),
+        "prediction_policy": "fixed predeclared score; no fitting or threshold selection on evaluated labels; same-direction repeat alerts suppressed",
+    }
 
 
 def _feature_keys(families: list[str]) -> list[str]:
@@ -704,6 +737,16 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
     }
     labeled = label_trend_onset(candles, features)
     full = walk_forward(labeled, list(FAMILIES))
+    score_families = {"momentum", "structure", "order_flow", "volatility_jump", "futures", "range_exhaustion"}
+    weighted_score = walk_forward_weighted_score(labeled)
+    weighted_score_ablation = {
+        f"without_{omitted}": walk_forward_weighted_score(labeled, score_families - {omitted})
+        for omitted in sorted(score_families)
+    }
+    weighted_score_single = {
+        family: walk_forward_weighted_score(labeled, {family})
+        for family in sorted(score_families)
+    }
     weight_variants = {
         "unweighted": walk_forward(labeled, list(FAMILIES), class_weight=None),
         "moderate_2x": walk_forward(labeled, list(FAMILIES),
@@ -726,7 +769,9 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
         "onset_definition":{"training_lookahead_hours":ONSET_LOOKAHEAD_HOURS,"prior_6h_move_atr_max":0.85,"future_return_atr_min":ONSET_MIN_RETURN_ATR,"path_efficiency_min":ONSET_MIN_PATH_EFFICIENCY,"directional_persistence_min":ONSET_MIN_DIRECTIONAL_PERSISTENCE},
         "scoring_architecture":{"scale":"0-100","weights":{"momentum":25,"structure":25,"order_flow":20,"volatility_jump":15,"futures":10,"range_exhaustion":5},"alert_threshold":70,"minimum_directional_margin":20,"repeat_alert_policy":"one alert only on transition; suppress same-direction condition already present on previous closed 1H candle","missing_families":"renormalize available weights"},
         "validation":{"method":"expanding walk-forward, chronological blocks, purged overlapping trend-onset labels","minimum_training_rows":500,"test_block_hours":336,"metrics":["precision","recall","f1","balanced_accuracy","macro_f1","matthews_correlation","log_loss","multiclass_brier_score","class_coverage","confusion_matrix"]},
-        "results":{"trend_onset":{"samples":len(labeled),"combined":full,"class_weight_variants":weight_variants,"single_family":single_family,"ablation":ablations},"latest_weighted_score":latest_score},
+        "results":{"trend_onset":{"samples":len(labeled),"combined":full,"class_weight_variants":weight_variants,"single_family":single_family,"ablation":ablations},
+                   "weighted_score_oos":{"combined":weighted_score,"single_family":weighted_score_single,"ablation":weighted_score_ablation},
+                   "latest_weighted_score":latest_score},
         "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
                         "VIX is an external risk proxy, not a BTC volatility index. BTC implied volatility is separately optional.",
                         "Missing external families are median-imputed with missingness indicators; their availability is explicitly reported.",
