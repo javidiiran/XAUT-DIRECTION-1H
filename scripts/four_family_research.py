@@ -5,6 +5,7 @@ import argparse
 import csv
 import json
 import math
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_m
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from nexus.market_data import KrakenPublicClient
+from nexus.market_data import CHARTS_BASE, REST_BASE, KrakenPublicClient
 
 HORIZONS = (6, 12, 24)
 CLASSES = ("bearish", "neutral", "bullish")
@@ -92,6 +93,101 @@ def load_time_series_csv(path: str | None, value_column: str) -> list[tuple[int,
             if value is not None:
                 output.append((stamp, value))
     return sorted(output)
+
+
+def _parse_timestamp_ms(value: Any) -> int:
+    if isinstance(value, (int, float)) or str(value).replace(".", "", 1).isdigit():
+        stamp = int(float(value))
+        return stamp * 1000 if stamp < 10_000_000_000 else stamp
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return int(parsed.timestamp() * 1000)
+
+
+def normalize_public_execution_events(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract taker-side aggressor direction from Kraken public execution events."""
+    normalized = []
+    for element in payload.get("elements", []):
+        execution = (((element.get("event") or {}).get("Execution") or {}).get("execution") or {})
+        taker = execution.get("takerOrder") or {}
+        side = str(taker.get("direction", "")).lower()
+        volume = _finite(execution.get("quantity"))
+        timestamp = execution.get("timestamp") or element.get("timestamp")
+        if side in ("buy", "sell") and volume is not None and volume > 0 and timestamp is not None:
+            normalized.append({"timestamp": _parse_timestamp_ms(timestamp), "side": side, "volume": volume})
+    return normalized
+
+
+def fetch_public_execution_trades(client: KrakenPublicClient, symbol: str,
+                                  since_ms: int, before_ms: int,
+                                  max_pages: int = 5000) -> list[dict[str, Any]]:
+    """Fetch public historical executions using Kraken continuation tokens."""
+    url = f"https://futures.kraken.com/api/history/v3/market/{symbol}/executions"
+    token, seen_tokens, output = None, set(), []
+    for _ in range(max_pages):
+        params = {"since": int(since_ms), "before": int(before_ms), "sort": "asc", "count": 1000}
+        if token:
+            params["continuation_token"] = token
+        payload = client._get(url, params)
+        output.extend(normalize_public_execution_events(payload))
+        next_token = payload.get("continuationToken") or payload.get("nextContinuationToken")
+        if not payload.get("elements") or not next_token or next_token in seen_tokens:
+            break
+        seen_tokens.add(next_token)
+        token = next_token
+        time.sleep(0.12)
+    return sorted(output, key=lambda row: row["timestamp"])
+
+
+def fetch_historical_funding_context(client: KrakenPublicClient, symbol: str) -> list[dict[str, Any]]:
+    payload = client._get(f"{REST_BASE}/historical-funding-rates", {"symbol": symbol})
+    rates = payload.get("rates") or []
+    normalized = []
+    for row in rates:
+        try:
+            stamp = _parse_timestamp_ms(row["timestamp"])
+            rate = _finite(row.get("relativeFundingRate"))
+            if rate is None:
+                rate = _finite(row.get("fundingRate"))
+            if rate is not None:
+                normalized.append((stamp, rate))
+        except (KeyError, TypeError, ValueError):
+            continue
+    normalized.sort()
+    result = []
+    for index, (stamp, rate) in enumerate(normalized):
+        previous = [value for ts, value in normalized[:index] if ts <= stamp - 6 * 3_600_000]
+        result.append({"timestamp": stamp, "funding_rate": rate,
+                       "funding_rate_change_6": rate - previous[-1] if previous else None})
+    return result
+
+
+def fetch_historical_basis_context(client: KrakenPublicClient, symbol: str,
+                                   lookback_hours: int) -> list[dict[str, Any]]:
+    """Derive historical futures basis from paired mark and spot candles, never current ticker snapshots."""
+    now = int(datetime.now(timezone.utc).timestamp())
+    start = now - int(lookback_hours) * 3600
+    series = {}
+    for tick_type in ("mark", "spot"):
+        payload = client._get(f"{CHARTS_BASE}/{tick_type}/{symbol}/1h", {"from": start, "to": now})
+        candles = payload.get("candles") or []
+        series[tick_type] = {int(float(row["time"])): _finite(row.get("close"))
+                             for row in candles if row.get("time") is not None}
+    result = []
+    for stamp in sorted(set(series["mark"]) & set(series["spot"])):
+        mark, spot = series["mark"][stamp], series["spot"][stamp]
+        if mark is not None and spot is not None and spot > 0:
+            result.append({"timestamp": stamp * 1000 + 3_600_000,
+                           "futures_basis_pct": mark / spot - 1.0})
+    return result
+
+
+def merge_timestamped_context(*sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: dict[int, dict[str, Any]] = {}
+    for source in sources:
+        for row in source:
+            stamp = int(row["timestamp"])
+            merged.setdefault(stamp, {"timestamp": stamp}).update(row)
+    return [merged[key] for key in sorted(merged)]
 
 
 def _latest_external(series: list[tuple[int, float]], stamp: int, max_age_ms: int = 6 * 3_600_000) -> float | None:
@@ -534,6 +630,8 @@ def main() -> None:
     parser.add_argument("--btc-iv-csv", default=None, help="CSV columns timestamp,implied_vol.")
     parser.add_argument("--vpin-bucket-volume", type=float, default=None)
     parser.add_argument("--futures-context-csv", default=None, help="CSV columns timestamp,funding_rate,funding_rate_change_6,open_interest_change_6,open_interest_change_24,open_interest_price_divergence_24,futures_basis_pct.")
+    parser.add_argument("--fetch-trades-days", type=int, default=0, help="Fetch public taker-side executions for the most recent N days (0 disables this potentially large download).")
+    parser.add_argument("--no-fetch-futures-context", action="store_true", help="Disable automatic historical funding and mark/spot basis retrieval.")
     parser.add_argument("--output", default="reports/motor_02/four_family_research.json")
     args = parser.parse_args()
     if args.symbol != "PF_XBTUSD":
@@ -541,17 +639,45 @@ def main() -> None:
     client = KrakenPublicClient()
     candles = closed_candles(client.get_candles("PF_XBTUSD", "1h", args.lookback_hours))
     trades = json.loads(Path(args.trades_json).read_text(encoding="utf-8")) if args.trades_json else None
+    trade_source_status = "provided_json" if trades is not None else "not_requested"
+    if trades is None and args.fetch_trades_days > 0:
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        trades = fetch_public_execution_trades(
+            client, "PF_XBTUSD", now_ms - args.fetch_trades_days * 86_400_000, now_ms)
+        trade_source_status = "kraken_public_execution_events"
     vix = load_time_series_csv(args.vix_csv, "vix")
     btc_iv = load_time_series_csv(args.btc_iv_csv, "implied_vol")
-    futures_context = []
+    context_sources = []
     if args.futures_context_csv:
         with open(args.futures_context_csv, newline="", encoding="utf-8-sig") as handle:
-            futures_context = list(csv.DictReader(handle))
-            for row in futures_context:
-                row["timestamp"] = int(float(row["timestamp"]))
-                if row["timestamp"] < 10_000_000_000:
-                    row["timestamp"] *= 1000
+            csv_context = list(csv.DictReader(handle))
+            for row in csv_context:
+                row["timestamp"] = _parse_timestamp_ms(row["timestamp"])
+            context_sources.append(csv_context)
+    funding_status, basis_status = "disabled", "disabled"
+    if not args.no_fetch_futures_context:
+        try:
+            context_sources.append(fetch_historical_funding_context(client, "PF_XBTUSD"))
+            funding_status = "available"
+        except Exception as exc:
+            funding_status = f"unavailable: {type(exc).__name__}: {exc}"
+        try:
+            context_sources.append(fetch_historical_basis_context(client, "PF_XBTUSD", args.lookback_hours))
+            basis_status = "available"
+        except Exception as exc:
+            basis_status = f"unavailable: {type(exc).__name__}: {exc}"
+    futures_context = merge_timestamped_context(*context_sources)
     report = run_research(candles, trades, vix, btc_iv, args.vpin_bucket_volume, futures_context)
+    report["data_sources"] = {
+        "trades": {"status": trade_source_status, "rows": len(trades or []),
+                   "note": "Public execution events use takerOrder.direction as aggressor side; VPIN still requires --vpin-bucket-volume."},
+        "historical_funding": {"status": funding_status},
+        "historical_mark_spot_basis": {"status": basis_status},
+        "open_interest": {"status": "external_timestamped_history_required",
+                          "note": "Kraken current ticker openInterest is not backfilled into historical candles."},
+        "vix_csv": {"status": "provided" if vix else "not_provided"},
+        "btc_implied_vol_csv": {"status": "provided" if btc_iv else "not_provided"},
+    }
     report["data"] = {"closed_1h_candles": len(candles), "first_timestamp": candles[0]["timestamp"] if candles else None,
                       "last_timestamp": candles[-1]["timestamp"] if candles else None}
     output = Path(args.output)
