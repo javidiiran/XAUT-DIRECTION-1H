@@ -5,7 +5,7 @@
 | شناسه | نام | وضعیت | ورودی/دامنه | گزارش |
 |---|---|---|---|---|
 | motor_01 | موتور اول DIRECTION | موجود/بدون تغییر در این PR | مطابق پیاده‌سازی مستقل خودش | گزارش مستقل خودش |
-| motor_02 | Four-family research | ساخته‌شده؛ اعتبارسنجی در انتظار | BTC Futures، PF_XBTUSD، کندل 1h | reports/motor_02/four_family_research.json |
+| motor_02 | Multi-family research | پیاده‌سازی گسترش‌یافته؛ ارزیابی تجربی در انتظار | BTC Futures، PF_XBTUSD، کندل 1h؛ افق 6h/12h/24h | reports/motor_02/four_family_research.json |
 | motor_03+ | رزرو برای موتورهای پژوهشی بعدی | هنوز ساخته نشده | مستقل و تعریف‌شده هنگام ساخت | پوشهٔ اختصاصی هر موتور |
 
 ## قواعد معماری
