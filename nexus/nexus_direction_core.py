@@ -444,8 +444,8 @@ def _swing_trigger_15m(c: list[dict], direction: str, live_price: float | None =
 def classify_asset_timeframe(candles: list[dict]) -> dict[str, Any]:
     """Exact NEXUS Engine 1 per-asset 1H/4H timeframe classifier."""
     if len(candles) < 55:
-        return {"status": "insufficient_history", "direction": "unknown", "trend_score": 0,
-                "trend_stage": "weak_or_range", "momentum_pct": {"1bar": None, "6bar": None, "24bar": None}}
+        return {"status": "insufficient_history", "direction": "neutral", "trend_score": 0,
+                "trend_stage": "range", "momentum_pct": {"1bar": None, "6bar": None, "24bar": None}}
     values = [float(x["close"]) for x in candles]
     last = values[-1]
     e20, e50, e200 = _ema(values, 20), _ema(values, 50), _ema(values, 200)
