@@ -666,9 +666,9 @@ def _fit_multiclass_tree(train: list[dict[str, Any]], kind: str):
         balanced_indices=np.concatenate([
             rng.choice(indices,size=target_count,replace=True) for indices in class_indices
         ])
-        model=make_pipeline(StandardScaler(),MLPClassifier(hidden_layer_sizes=(64,32),
-            activation="relu",alpha=0.01,learning_rate_init=0.0007,
-            max_iter=250,early_stopping=True,n_iter_no_change=15,
+        model=make_pipeline(StandardScaler(),MLPClassifier(hidden_layer_sizes=(32,),
+            activation="relu",alpha=0.03,learning_rate_init=0.0007,
+            max_iter=120,early_stopping=True,n_iter_no_change=12,
             random_state=47))
         model.fit([x[int(i)] for i in balanced_indices],labels[balanced_indices])
     else:
