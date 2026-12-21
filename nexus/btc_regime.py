@@ -298,7 +298,10 @@ def _classify_timeframe(candles: list[dict], higher_direction: str | None = None
     elif structure_aligned and ema_aligned and adx_now is not None and adx_now >= 18 and abs(score) >= 40:
         stage, stage_fa = "middle", "وسط روند"
     else:
-        stage, stage_fa = "transition", "گذار / روند نامطمئن"
+        stage, stage_fa = "range", "رنج"
+
+    if stage == "range":
+        direction = "neutral"
 
     higher_alignment = 1 if higher_direction == direction and direction != "neutral" else (
         -1 if higher_direction in ("bullish", "bearish") and direction in ("bullish", "bearish") else 0)
