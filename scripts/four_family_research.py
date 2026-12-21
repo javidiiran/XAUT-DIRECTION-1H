@@ -236,14 +236,19 @@ def add_open_interest_changes(rows: list[dict[str, Any]]) -> list[dict[str, Any]
 
 def fetch_historical_open_interest_context(client: KrakenPublicClient, symbol: str) -> list[dict[str, Any]]:
     """Fetch Kraken's 4h history plus denser recent 1h OI analytics."""
-    collected = []
+    collected, errors = [], []
     for interval in (14_400, 3_600):
-        payload = client._get(
-            f"{CHARTS_BASE}/analytics/{symbol}/open-interest",
-            {"interval": interval, "count": 2000},
-        )
-        collected.extend(parse_open_interest_analytics(payload, interval))
-        time.sleep(0.12)
+        try:
+            payload = client._get(
+                f"{CHARTS_BASE}/analytics/{symbol}/open-interest",
+                {"interval": interval, "count": 2000},
+            )
+            collected.extend(parse_open_interest_analytics(payload, interval))
+            time.sleep(0.12)
+        except Exception as exc:
+            errors.append(f"{interval}s: {type(exc).__name__}: {exc}")
+    if not collected and errors:
+        raise RuntimeError("; ".join(errors))
     deduped = {}
     for row in sorted(collected, key=lambda item: int(item["timestamp"])):
         deduped[int(row["timestamp"])] = row
