@@ -16,6 +16,7 @@ import requests
 
 from nexus.market_data import KrakenPublicClient
 from nexus.btc_regime import _classify_timeframe
+from direction_model10 import classify_direction_model10
 from nexus.multitimeframe import fuse_lower_timeframes, normalize_seven_state
 from nexus.telegram_charts import fetch_direction_charts
 from nexus.report_indicators import build_extended_report
@@ -29,7 +30,7 @@ LISTENER_WORKFLOW = "direction-listener.yml"
 LISTENER_WINDOW_SECONDS = 5 * 60 * 60 + 40 * 60
 LONG_POLL_SECONDS = 15
 TELEGRAM_API = "https://api.telegram.org"
-TIMEFRAMES = {"1h": ("1h", 3600, 260), "4h": ("4h", 14400, 1040), "1d": ("1d", 86400, 6240)}
+TIMEFRAMES = {"1h": ("1h", 3600, 800), "4h": ("4h", 14400, 1040), "1d": ("1d", 86400, 6240)}
 TEHRAN = ZoneInfo("Asia/Tehran")
 HTTP = requests.Session()
 
@@ -583,6 +584,16 @@ def format_report(symbol: str, timeframe: str, result: dict[str, Any], extended_
         f"ADX(14): {result.get('adx14') if result.get('adx14') is not None else '—'}\n"
         f"RSI(14): {result.get('rsi14') if result.get('rsi14') is not None else '—'}\n"
         f"زمان تهران: {tehran_now()}"
+        + (
+            f"\n\nموتور جهت: Motor 2 / Model 10 | آموزش: {result.get('model10_training_samples')} نمونه"
+            f" | ویژگی‌ها: {result.get('model10_feature_count')}\n"
+            f"احتمال‌ها: نزولی {result['model10_probabilities']['bearish']}٪ | "
+            f"خنثی {result['model10_probabilities']['neutral']}٪ | "
+            f"صعودی {result['model10_probabilities']['bullish']}٪"
+            if result.get("model10_probabilities") else
+            "\n\nمدل ۱۰ در دسترس نبود؛ جهت با موتور قبلی محاسبه شد."
+            if result.get("model10_status") else ""
+        )
         + (f"\n\n{extended_report}" if extended_report else "")
     )
 
@@ -609,6 +620,49 @@ def analyze_symbol(client: KrakenPublicClient, symbol: str, timeframe: str) -> d
                 tf, interval = jobs[job]
                 lower_raw[tf] = closed_candles(job.result(), interval)
         result = fuse_lower_timeframes(candles, result, lower_raw)
+        model10 = classify_direction_model10(candles)
+        result["model10_status"] = model10.get("status")
+        if model10.get("status") == "ok":
+            legacy_direction = result.get("direction")
+            model_direction = model10["direction"]
+            result.update({
+                "direction": model_direction,
+                "direction_fa": (
+                    "صعودی" if model_direction == "bullish"
+                    else "نزولی" if model_direction == "bearish"
+                    else "خنثی"
+                ),
+                "trend_score": model10["trend_score"],
+                "confidence": model10["confidence"],
+                "confidence_label_fa": (
+                    "بسیار بالا" if model10["confidence"] >= 85
+                    else "بالا" if model10["confidence"] >= 70
+                    else "متوسط" if model10["confidence"] >= 50
+                    else "پایین"
+                ),
+                "trend_strength_fa": (
+                    "قوی" if model10["confidence"] >= 75
+                    else "متوسط" if model10["confidence"] >= 55
+                    else "ضعیف"
+                ),
+                "model10_probabilities": model10["probabilities"],
+                "model10_training_samples": model10["training_samples"],
+                "model10_feature_count": model10["feature_count"],
+                "model10_id": model10["model_id"],
+            })
+            if model_direction == "neutral":
+                result["stage"] = "range"
+                result["stage_fa"] = "رنج / بدون روند معتبر"
+            elif legacy_direction != model_direction:
+                result["stage"] = "transition"
+                result["stage_fa"] = "گذار / روند نامطمئن"
+        else:
+            result["model10_fallback_reason"] = model10.get("reason", model10.get("status"))
+            print(
+                f"Model 10 unavailable for {symbol}; retaining legacy 1H direction: "
+                f"{result['model10_fallback_reason']}",
+                flush=True,
+            )
     else:
         result = normalize_seven_state(result)
 
