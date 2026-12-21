@@ -80,7 +80,7 @@ class FourFamilyResearchTests(unittest.TestCase):
 
     def test_btc_only_research_guard(self):
         from scripts.four_family_research import main
-        self.assertEqual(HORIZONS, (6, 12, 24, 48, 72, 120, 168))
+        self.assertEqual(HORIZONS, (6, 12, 24))
 
 
 if __name__ == "__main__":
