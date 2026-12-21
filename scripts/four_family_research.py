@@ -31,14 +31,14 @@ FAMILIES = {
                    "jump_cluster", "jump_intensity_72", "jump_size_mean_24", "jump_bipower_ratio", "jump_signed_z"),
     "time_series_momentum": ("tsmom_1", "tsmom_3", "tsmom_6", "tsmom_12", "tsmom_24", "tsmom_48",
                              "tsmom_vol_scaled_6", "tsmom_vol_scaled_24", "tsmom_consistency",
-                             "tsmom_slope_6", "tsmom_slope_24", "tsmom_efficiency_6",
+                             "tsmom_slope_6", "tsmom_slope_24", "tsmom_acceleration_6", "tsmom_efficiency_6",
                              "tsmom_efficiency_24", "tsmom_positive_fraction_24"),
     "volatility": ("btc_realized_vol_6", "btc_realized_vol_24", "btc_realized_vol_72",
                    "volatility_ratio", "btc_range_pct", "downside_vol_24", "upside_vol_24",
                    "bipower_variation_24", "vix_level", "vix_change_6",
                    "btc_implied_vol", "btc_iv_change_6"),
     "trend_structure": ("ema_spread_6_24", "ema_spread_24_72", "rsi_14", "macd_hist_atr",
-                        "dmi_spread_14", "plus_di_14", "minus_di_14", "adx_14",
+                        "dmi_spread_14", "plus_di_14", "minus_di_14", "adx_14", "adx_slope_6",
                         "atr_pct_14", "close_location_24", "donchian_position_24"),
     "volume_flow": ("relative_volume_24", "volume_z_24", "obv_slope_24",
                     "cmf_20", "mfi_14", "vwap_deviation_24"),
@@ -313,6 +313,7 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         for window in (1, 3, 6, 12, 24, 48):
             ret = closes[i] / closes[i-window] - 1.0
             features[f"tsmom_{window}"] = ret
+        features["tsmom_acceleration_6"] = features["tsmom_6"] - (closes[i-6] / closes[i-12] - 1.0)
         for window in (6, 24):
             scale = float(np.std(log_returns[i-window+1:i+1], ddof=1))
             features[f"tsmom_vol_scaled_{window}"] = features[f"tsmom_{window}"] / max(scale * math.sqrt(window), 1e-8)
@@ -388,6 +389,7 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
             pdi, mdi = 100.0*float(np.sum(p))/tr_sum, 100.0*float(np.sum(m))/tr_sum
             dx_values.append(100.0*abs(pdi-mdi)/max(pdi+mdi, 1e-12))
         features["adx_14"] = float(np.mean(dx_values[-14:]))
+        features["adx_slope_6"] = float(np.polyfit(np.arange(6, dtype=float), np.asarray(dx_values[-6:], dtype=float), 1)[0]) if len(dx_values) >= 6 else 0.0
         atr14 = max(float(np.mean(tr[i-13:i+1])), 1e-12)
         features["atr_pct_14"] = atr14 / max(closes[i], 1e-12)
         hi24, lo24 = float(np.max(highs[i-23:i+1])), float(np.min(lows[i-23:i+1]))
@@ -493,7 +495,7 @@ def label_trend_onset(candles: list[dict[str, float]], feature_rows: list[dict[s
 def score_trend_onset(features: dict[str, Any]) -> dict[str, Any]:
     """Transparent 0-100 weighted score for the beginning of a 1H BTC trend."""
     components = {
-        "momentum": (25, [("tsmom_vol_scaled_6",1,2),("tsmom_slope_6",1,0.0005)]),
+        "momentum": (25, [("tsmom_vol_scaled_6",1,2),("tsmom_slope_6",1,0.0005),("tsmom_acceleration_6",1,0.002)]),
         "structure": (25, [("ema_spread_6_24",1,0.01),("macd_hist_atr",1,1),
                           ("dmi_spread_14",1,50),("cmf_20",1,1)]),
         "order_flow": (20, [("trade_imbalance_6",1,1),("vpin_imbalance",1,1)]),
