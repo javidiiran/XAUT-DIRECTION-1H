@@ -1,0 +1,367 @@
+"""Four-family BTC 1H research engine: VPIN, price jumps, time-series momentum and volatility."""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+from nexus.market_data import KrakenPublicClient
+
+HORIZONS = (6, 12, 24)
+CLASSES = ("bearish", "neutral", "bullish")
+FAMILIES = {
+    "vpin": ("vpin", "vpin_imbalance", "vpin_trend"),
+    "price_jump": ("jump_z", "jump_count_24", "jump_count_72", "jump_signed_24", "jump_cluster"),
+    "time_series_momentum": ("tsmom_1", "tsmom_3", "tsmom_6", "tsmom_12", "tsmom_24", "tsmom_48",
+                             "tsmom_vol_scaled_6", "tsmom_vol_scaled_24", "tsmom_consistency"),
+    "volatility": ("btc_realized_vol_6", "btc_realized_vol_24", "btc_realized_vol_72",
+                   "volatility_ratio", "btc_range_pct", "vix_level", "vix_change_6",
+                   "btc_implied_vol", "btc_iv_change_6"),
+}
+
+
+def _finite(value: Any) -> float | None:
+    try:
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def closed_candles(raw: list[dict[str, Any]], now_ms: int | None = None) -> list[dict[str, float]]:
+    now_ms = now_ms or int(datetime.now(timezone.utc).timestamp() * 1000)
+    rows = []
+    for candle in raw:
+        try:
+            stamp = int(float(candle["time"]))
+            if stamp < 10_000_000_000:
+                stamp *= 1000
+            if stamp + 3_600_000 > now_ms:
+                continue
+            row = {"timestamp": stamp}
+            for key in ("open", "high", "low", "close", "volume"):
+                row[key] = float(candle.get(key) or 0.0)
+            if row["close"] > 0 and row["high"] >= row["low"] > 0:
+                rows.append(row)
+        except (KeyError, TypeError, ValueError):
+            continue
+    deduped = {row["timestamp"]: row for row in rows}
+    return [deduped[key] for key in sorted(deduped)]
+
+
+def load_time_series_csv(path: str | None, value_column: str) -> list[tuple[int, float]]:
+    if not path:
+        return []
+    output = []
+    with open(path, newline="", encoding="utf-8-sig") as handle:
+        for row in csv.DictReader(handle):
+            stamp = int(float(row["timestamp"]))
+            if stamp < 10_000_000_000:
+                stamp *= 1000
+            value = _finite(row.get(value_column))
+            if value is not None:
+                output.append((stamp, value))
+    return sorted(output)
+
+
+def _latest_external(series: list[tuple[int, float]], stamp: int, max_age_ms: int = 6 * 3_600_000) -> float | None:
+    candidate = None
+    for ts, value in series:
+        if ts > stamp:
+            break
+        candidate = (ts, value)
+    if candidate is None or stamp - candidate[0] > max_age_ms:
+        return None
+    return candidate[1]
+
+
+def _vpin_series(trades: list[dict[str, Any]], bucket_volume: float, window: int = 50) -> dict[int, tuple[float, float]]:
+    """True volume-bucket VPIN from aggressor-side trades; never infer sides from candles."""
+    if bucket_volume <= 0:
+        raise ValueError("VPIN bucket_volume must be positive.")
+    normalized = []
+    for trade in trades:
+        stamp = int(float(trade["timestamp"]))
+        if stamp < 10_000_000_000:
+            stamp *= 1000
+        side = str(trade.get("side", "")).lower()
+        volume = _finite(trade.get("volume"))
+        if side not in ("buy", "sell") or volume is None or volume <= 0:
+            continue
+        normalized.append((stamp, side, volume))
+    normalized.sort()
+    buckets = []
+    buy = sell = total = 0.0
+    bucket_end = None
+    for stamp, side, volume in normalized:
+        remaining = volume
+        while remaining > 1e-12:
+            take = min(remaining, bucket_volume - total)
+            if side == "buy":
+                buy += take
+            else:
+                sell += take
+            total += take
+            remaining -= take
+            bucket_end = stamp
+            if total >= bucket_volume - 1e-12:
+                buckets.append((bucket_end, abs(buy - sell) / bucket_volume, (buy - sell) / bucket_volume))
+                buy = sell = total = 0.0
+    result = {}
+    for index, (stamp, imbalance, signed) in enumerate(buckets):
+        start = max(0, index - window + 1)
+        sample = buckets[start:index + 1]
+        result[stamp] = (sum(item[1] for item in sample) / len(sample),
+                         sum(item[2] for item in sample) / len(sample))
+    return result
+
+
+def _latest_vpin(series: dict[int, tuple[float, float]], stamp: int, max_age_ms: int = 3_600_000):
+    eligible = [ts for ts in series if ts <= stamp]
+    if not eligible:
+        return None, None
+    latest = max(eligible)
+    if stamp - latest > max_age_ms:
+        return None, None
+    return series[latest]
+
+
+def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]] | None = None,
+                   vix: list[tuple[int, float]] | None = None,
+                   btc_iv: list[tuple[int, float]] | None = None,
+                   vpin_bucket_volume: float | None = None) -> list[dict[str, Any]]:
+    """Create point-in-time features. External series are backward-asof joined only."""
+    if len(candles) < 80:
+        raise ValueError("At least 80 closed 1H candles are required.")
+    closes = np.asarray([float(x["close"]) for x in candles], dtype=float)
+    highs = np.asarray([float(x["high"]) for x in candles], dtype=float)
+    lows = np.asarray([float(x["low"]) for x in candles], dtype=float)
+    opens = np.asarray([float(x["open"]) for x in candles], dtype=float)
+    volumes = np.asarray([float(x.get("volume", 0)) for x in candles], dtype=float)
+    log_returns = np.diff(np.log(closes), prepend=np.log(closes[0]))
+    tr = np.maximum(highs - lows, np.maximum(np.abs(highs - np.roll(closes, 1)),
+                                             np.abs(lows - np.roll(closes, 1))))
+    tr[0] = highs[0] - lows[0]
+    rv = {}
+    for window in (6, 24, 72):
+        rv[window] = np.full(len(candles), np.nan)
+        for i in range(window, len(candles)):
+            rv[window][i] = float(np.std(log_returns[i-window+1:i+1], ddof=1) * math.sqrt(24*365))
+    vpin = _vpin_series(trades or [], float(vpin_bucket_volume or 0)) if trades and vpin_bucket_volume else {}
+    output = []
+    for i, candle in enumerate(candles):
+        if i < 72:
+            continue
+        stamp = int(candle["timestamp"])
+        features: dict[str, Any] = {"timestamp": stamp}
+        for window in (1, 3, 6, 12, 24, 48):
+            ret = closes[i] / closes[i-window] - 1.0
+            features[f"tsmom_{window}"] = ret
+        for window in (6, 24):
+            scale = float(np.std(log_returns[i-window+1:i+1], ddof=1))
+            features[f"tsmom_vol_scaled_{window}"] = features[f"tsmom_{window}"] / max(scale * math.sqrt(window), 1e-8)
+        signs = np.sign(log_returns[i-23:i+1])
+        features["tsmom_consistency"] = abs(float(np.mean(signs)))
+        # Jump threshold is estimated from trailing realized variation only.
+        trailing = log_returns[i-72:i]
+        sigma = float(np.std(trailing, ddof=1)) if len(trailing) > 2 else 0.0
+        jump_z = abs(float(log_returns[i])) / max(sigma, 1e-8)
+        features["jump_z"] = jump_z
+        jump_flags = np.abs(log_returns[i-71:i+1]) > (4.0 * max(sigma, 1e-8))
+        features["jump_count_24"] = int(np.sum(jump_flags[-24:]))
+        features["jump_count_72"] = int(np.sum(jump_flags))
+        signed_jumps = log_returns[i-23:i+1][np.abs(log_returns[i-23:i+1]) > 4.0 * max(sigma, 1e-8)]
+        features["jump_signed_24"] = float(np.sum(np.sign(signed_jumps))) if len(signed_jumps) else 0.0
+        features["jump_cluster"] = float(np.sum(jump_flags[-6:]))
+        features["btc_realized_vol_6"] = float(rv[6][i])
+        features["btc_realized_vol_24"] = float(rv[24][i])
+        features["btc_realized_vol_72"] = float(rv[72][i])
+        features["volatility_ratio"] = float(rv[6][i] / max(rv[72][i], 1e-10))
+        features["btc_range_pct"] = float(np.mean((highs[i-5:i+1] - lows[i-5:i+1]) / closes[i-5:i+1]))
+        features["vpin"], features["vpin_imbalance"] = _latest_vpin(vpin, stamp)
+        prior_vpin = [ts for ts in vpin if ts <= stamp - 6 * 3_600_000]
+        if features["vpin_imbalance"] is not None and prior_vpin:
+            features["vpin_trend"] = features["vpin_imbalance"] - vpin[max(prior_vpin)][1]
+        else:
+            features["vpin_trend"] = None
+        features["vix_level"] = _latest_external(vix or [], stamp)
+        vix_old = _latest_external(vix or [], stamp - 6 * 3_600_000)
+        features["vix_change_6"] = (features["vix_level"] - vix_old) if features["vix_level"] is not None and vix_old is not None else None
+        features["btc_implied_vol"] = _latest_external(btc_iv or [], stamp)
+        iv_old = _latest_external(btc_iv or [], stamp - 6 * 3_600_000)
+        features["btc_iv_change_6"] = (features["btc_implied_vol"] - iv_old) if features["btc_implied_vol"] is not None and iv_old is not None else None
+        output.append(features)
+    return output
+
+
+def label_future(candles: list[dict[str, float]], feature_rows: list[dict[str, Any]],
+                 horizon: int, threshold_atr: float = 0.75) -> list[dict[str, Any]]:
+    """Three-class future-return labels; threshold is known at prediction time."""
+    if horizon not in HORIZONS:
+        raise ValueError(f"horizon must be one of {HORIZONS}")
+    index_by_ts = {int(row["timestamp"]): i for i, row in enumerate(candles)}
+    result = []
+    for features in feature_rows:
+        i = index_by_ts.get(int(features["timestamp"]))
+        if i is None or i + horizon >= len(candles):
+            continue
+        current = float(candles[i]["close"])
+        future = float(candles[i+horizon]["close"])
+        tr_window = []
+        for j in range(max(1, i-13), i+1):
+            previous = float(candles[j-1]["close"])
+            tr_window.append(max(float(candles[j]["high"])-float(candles[j]["low"]),
+                                 abs(float(candles[j]["high"])-previous),
+                                 abs(float(candles[j]["low"])-previous)))
+        atr_pct = (sum(tr_window) / len(tr_window)) / current if tr_window else 0.0
+        forward_return = future / current - 1.0
+        barrier = max(0.001, threshold_atr * atr_pct * math.sqrt(horizon))
+        label = "bullish" if forward_return >= barrier else "bearish" if forward_return <= -barrier else "neutral"
+        result.append({**features, "actual": label, "forward_return": forward_return,
+                       "label_end_timestamp": int(candles[i+horizon]["timestamp"])})
+    return result
+
+
+def _metrics(actual: list[str], predicted: list[str]) -> dict[str, Any]:
+    matrix = confusion_matrix(actual, predicted, labels=list(CLASSES))
+    precision, recall, f1, support = precision_recall_fscore_support(
+        actual, predicted, labels=list(CLASSES), zero_division=0)
+    return {
+        "samples": len(actual),
+        "accuracy": float(accuracy_score(actual, predicted)) if actual else None,
+        "balanced_accuracy": float(balanced_accuracy_score(actual, predicted)) if actual and len(set(actual)) == 3 else None,
+        "macro_f1": float(f1_score(actual, predicted, labels=list(CLASSES), average="macro", zero_division=0)) if actual else None,
+        "classes": {label: {"precision": float(precision[i]), "recall": float(recall[i]),
+                            "f1": float(f1[i]), "support": int(support[i]),
+                            "predicted": int(np.sum(np.asarray(predicted) == label))}
+                    for i, label in enumerate(CLASSES)},
+        "confusion_matrix_actual_rows": {a: {p: int(matrix[i, j]) for j, p in enumerate(CLASSES)}
+                                         for i, a in enumerate(CLASSES)},
+    }
+
+
+def _feature_keys(families: list[str]) -> list[str]:
+    return [key for family in families for key in FAMILIES[family]]
+
+
+def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int = 500,
+                 test_block: int = 168) -> dict[str, Any]:
+    """Expanding chronological OOS; purge any training label overlapping each test block."""
+    keys = _feature_keys(families)
+    usable = [r for r in rows if any(_finite(r.get(k)) is not None for k in keys)]
+    usable.sort(key=lambda r: int(r["timestamp"]))
+    predictions, folds = [], []
+    cursor = min_train
+    while cursor < len(usable):
+        test = usable[cursor:cursor + test_block]
+        test_start = int(test[0]["timestamp"])
+        train = [r for r in usable[:cursor] if int(r["label_end_timestamp"]) < test_start]
+        if len(train) >= min_train and test:
+            X_train = [[_finite(r.get(k)) if _finite(r.get(k)) is not None else np.nan for k in keys] for r in train]
+            X_test = [[_finite(r.get(k)) if _finite(r.get(k)) is not None else np.nan for k in keys] for r in test]
+            y_train = [r["actual"] for r in train]
+            if len(set(y_train)) == 3:
+                model = make_pipeline(SimpleImputer(strategy="median", add_indicator=True),
+                                      StandardScaler(), LogisticRegression(
+                                          max_iter=1500, class_weight="balanced", C=0.5,
+                                          multi_class="multinomial", random_state=17))
+                model.fit(X_train, y_train)
+                predicted = model.predict(X_test).tolist()
+                predictions.extend((r["actual"], p) for r, p in zip(test, predicted))
+                folds.append({"train_samples": len(train), "test_samples": len(test),
+                              "test_start": test_start, "test_end": int(test[-1]["timestamp"])})
+        cursor += test_block
+    if not predictions:
+        return {"status": "insufficient_history_or_class_coverage", "families": families,
+                "feature_count": len(keys), "oos": _metrics([], [])}
+    metrics = _metrics([x[0] for x in predictions], [x[1] for x in predictions])
+    return {"status": "evaluated", "families": families, "feature_count": len(keys),
+            "oos": metrics, "folds": folds}
+
+
+def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] | None = None,
+                 vix: list[tuple[int, float]] | None = None,
+                 btc_iv: list[tuple[int, float]] | None = None,
+                 vpin_bucket_volume: float | None = None) -> dict[str, Any]:
+    features = build_features(candles, trades, vix, btc_iv, vpin_bucket_volume)
+    results = {}
+    availability = {
+        "vpin": {"available": bool(trades and vpin_bucket_volume),
+                 "note": "True aggressor-side volume buckets" if trades and vpin_bucket_volume else "Unavailable: trade-level buy/sell volume and bucket size not supplied; candle volume is not VPIN."},
+        "price_jump": {"available": True, "note": "Trailing realized-volatility jump threshold; point-in-time only."},
+        "time_series_momentum": {"available": True, "note": "1/3/6/12/24/48-hour returns and volatility-scaled variants."},
+        "volatility": {"available": True, "note": "BTC realized volatility; VIX and BTC implied volatility are optional external series, not inferred from candles."},
+        "vix_external_series": bool(vix),
+        "btc_implied_vol_series": bool(btc_iv),
+    }
+    for horizon in HORIZONS:
+        labeled = label_future(candles, features, horizon)
+        full = walk_forward(labeled, list(FAMILIES))
+        ablations = {}
+        for omitted in FAMILIES:
+            selected = [name for name in FAMILIES if name != omitted]
+            ablations[f"without_{omitted}"] = walk_forward(labeled, selected)
+        single_family = {name: walk_forward(labeled, [name]) for name in FAMILIES}
+        results[f"{horizon}h"] = {"samples": len(labeled), "combined": full,
+                                  "single_family": single_family, "ablation": ablations}
+    return {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "scope": {"symbol": "PF_XBTUSD", "primary_timeframe": "1h", "horizons_hours": list(HORIZONS),
+                  "classes": list(CLASSES), "production_engine_modified": False},
+        "family_availability": availability,
+        "label": {"method": "future close return vs contemporaneous ATR-scaled barrier",
+                  "threshold_atr": 0.75, "neutral": "inside symmetric return barrier"},
+        "validation": {"method": "expanding walk-forward, chronological blocks, purged overlapping labels",
+                       "minimum_training_rows": 500, "test_block_hours": 168,
+                       "metrics": ["precision", "recall", "f1", "balanced_accuracy", "macro_f1", "confusion_matrix"]},
+        "results": results,
+        "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
+                        "VIX is an external risk proxy, not a BTC volatility index. BTC implied volatility is separately optional.",
+                        "Missing external families are median-imputed with missingness indicators; their availability is explicitly reported.",
+                        "80% performance is not assumed; it must be demonstrated by each horizon's unseen predictions.",
+                        "This is research only; no order execution or production integration."],
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Research BTC 1H with VPIN, price jumps, time-series momentum and volatility families.")
+    parser.add_argument("--symbol", default="PF_XBTUSD")
+    parser.add_argument("--lookback-hours", type=int, default=8760)
+    parser.add_argument("--trades-json", default=None, help="JSON list of historical trades with timestamp, side=buy/sell and volume.")
+    parser.add_argument("--vix-csv", default=None, help="CSV columns timestamp,vix.")
+    parser.add_argument("--btc-iv-csv", default=None, help="CSV columns timestamp,implied_vol.")
+    parser.add_argument("--vpin-bucket-volume", type=float, default=None)
+    parser.add_argument("--output", default="reports/four_family_research.json")
+    args = parser.parse_args()
+    if args.symbol != "PF_XBTUSD":
+        raise SystemExit("BTC-only research: --symbol must be PF_XBTUSD.")
+    client = KrakenPublicClient()
+    candles = closed_candles(client.get_candles("PF_XBTUSD", "1h", args.lookback_hours))
+    trades = json.loads(Path(args.trades_json).read_text(encoding="utf-8")) if args.trades_json else None
+    vix = load_time_series_csv(args.vix_csv, "vix")
+    btc_iv = load_time_series_csv(args.btc_iv_csv, "implied_vol")
+    report = run_research(candles, trades, vix, btc_iv, args.vpin_bucket_volume)
+    report["data"] = {"closed_1h_candles": len(candles), "first_timestamp": candles[0]["timestamp"] if candles else None,
+                      "last_timestamp": candles[-1]["timestamp"] if candles else None}
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps({"output": str(output), "candles": len(candles),
+                      "family_availability": report["family_availability"],
+                      "horizons": {h: report["results"][h]["combined"]["oos"] for h in report["results"]}},
+                     ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
