@@ -268,6 +268,27 @@ def _latest_external(series: list[tuple[int, float]], stamp: int, max_age_ms: in
     return candidate[1]
 
 
+def estimate_vpin_bucket_volume(candles: list[dict[str, Any]],
+                               daily_buckets: int = 30,
+                               buckets_per_day: int = 50) -> float | None:
+    """Estimate equal-volume bucket size from recent BTC-base daily futures volume."""
+    daily: dict[int, float] = {}
+    counts: dict[int, int] = {}
+    for candle in candles:
+        stamp = int(candle["timestamp"])
+        day = stamp // 86_400_000
+        volume = _finite(candle.get("volume"))
+        if volume is not None and volume > 0:
+            daily[day] = daily.get(day, 0.0) + volume
+            counts[day] = counts.get(day, 0) + 1
+    complete_days = [daily[day] for day in sorted(daily) if counts.get(day, 0) >= 20]
+    recent = complete_days[-daily_buckets:]
+    if len(recent) < 7 or buckets_per_day <= 0:
+        return None
+    bucket = float(np.median(recent)) / buckets_per_day
+    return bucket if math.isfinite(bucket) and bucket > 0 else None
+
+
 def _vpin_series(trades: list[dict[str, Any]], bucket_volume: float, window: int = 50) -> dict[int, tuple[float, float]]:
     """True volume-bucket VPIN from aggressor-side trades; never infer sides from candles."""
     if bucket_volume <= 0:
@@ -865,11 +886,16 @@ def main() -> None:
     candles = closed_candles(client.get_candles("PF_XBTUSD", "1h", args.lookback_hours))
     trades = json.loads(Path(args.trades_json).read_text(encoding="utf-8")) if args.trades_json else None
     trade_source_status = "provided_json" if trades is not None else "not_requested"
+    vpin_bucket_volume = args.vpin_bucket_volume
+    vpin_bucket_source = "user_supplied" if vpin_bucket_volume is not None else "not_available"
     if trades is None and args.fetch_trades_days > 0:
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         trades = fetch_public_execution_trades(
             client, "PF_XBTUSD", now_ms - args.fetch_trades_days * 86_400_000, now_ms)
         trade_source_status = "kraken_public_execution_events"
+    if trades and vpin_bucket_volume is None:
+        vpin_bucket_volume = estimate_vpin_bucket_volume(candles)
+        vpin_bucket_source = "median_recent_30d_daily_volume_divided_by_50" if vpin_bucket_volume else "insufficient_volume_history"
     vix = load_time_series_csv(args.vix_csv, "vix")
     btc_iv = load_time_series_csv(args.btc_iv_csv, "implied_vol")
     context_sources = []
@@ -898,10 +924,12 @@ def main() -> None:
         except Exception as exc:
             oi_status = f"unavailable: {type(exc).__name__}: {exc}"
     futures_context = merge_timestamped_context(*context_sources)
-    report = run_research(candles, trades, vix, btc_iv, args.vpin_bucket_volume, futures_context)
+    report = run_research(candles, trades, vix, btc_iv, vpin_bucket_volume, futures_context)
     report["data_sources"] = {
         "trades": {"status": trade_source_status, "rows": len(trades or []),
-                   "note": "Public execution events use takerOrder.direction as aggressor side; VPIN still requires --vpin-bucket-volume."},
+                   "note": "Public execution events use takerOrder.direction as aggressor side; quantities and linear PF_XBTUSD candle volume are both in BTC base units."},
+        "vpin_bucket": {"status": vpin_bucket_source, "volume": vpin_bucket_volume,
+                        "note": "When not supplied, bucket volume is median recent complete daily BTC volume divided by 50."},
         "historical_funding": {"status": funding_status},
         "historical_mark_spot_basis": {"status": basis_status},
         "open_interest": {"status": oi_status,
