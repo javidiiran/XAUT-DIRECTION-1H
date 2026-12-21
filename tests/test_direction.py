@@ -5,7 +5,7 @@ import unittest
 
 from unittest.mock import patch
 
-from direction_bot import closed_candles, fetch_futures_contracts, inline_remove_symbols, main_menu, main_menu_keyboard, process_callback, remove_selected_symbol, report_current_status, resolve_contract, scan_selected_assets
+from direction_bot import _publish_nexus_btc_lifecycle_transition, closed_candles, fetch_futures_contracts, inline_remove_symbols, main_menu, main_menu_keyboard, process_callback, remove_selected_symbol, report_current_status, resolve_contract, scan_selected_assets
 from nexus.market_data import KrakenPublicClient
 from nexus.btc_regime import _classify_timeframe
 from nexus.nexus_direction_core import analyze_asset, classify_asset_timeframe, _aggregate_15m_to_30m
@@ -250,6 +250,50 @@ class DirectionTests(unittest.TestCase):
         self.assertTrue(all("Technical Rating / Impulse" in saved["assets"][symbol]["report_text"] for symbol in symbols))
         send.assert_not_called()
         charts.assert_not_called()
+
+    def test_nexus_lifecycle_report_baselines_then_reports_stage_change(self):
+        state = {}
+        early = {"timeframes": {"1h": {"status": "ok", "direction": "bullish", "stage": "early"}}}
+        middle = {"timeframes": {"1h": {"status": "ok", "direction": "bullish", "stage": "middle"}}}
+        with patch("direction_bot.send_message") as send:
+            self.assertFalse(_publish_nexus_btc_lifecycle_transition(early, state))
+            send.assert_not_called()
+            self.assertTrue(_publish_nexus_btc_lifecycle_transition(middle, state))
+        report = send.call_args.args[0]
+        self.assertIn("NEXUS FUTURES | گزارش مستقل تغییر روند بیت‌کوین (1H)", report)
+        self.assertIn("تغییر مرحله روند صعودی: شروع / انتقال ← ادامه", report)
+        self.assertEqual(state["btc_lifecycle_1h_direction"], "bullish")
+        self.assertEqual(state["btc_lifecycle_1h_stage_key"], "bullish:middle")
+
+    def test_nexus_lifecycle_report_mirrors_direction_flip_and_three_hour_window(self):
+        state = {
+            "btc_lifecycle_1h_direction": "bullish",
+            "btc_lifecycle_1h_stage_key": "bullish:middle",
+        }
+        bearish = {"timeframes": {"1h": {"status": "ok", "direction": "bearish", "stage": "early"}}}
+        with patch("direction_bot.send_message") as send:
+            self.assertTrue(_publish_nexus_btc_lifecycle_transition(bearish, state))
+        report = send.call_args.args[0]
+        self.assertIn("تغییر جهت: صعودی ← نزولی", report)
+        self.assertIn("مرحله آغازین جهت جدید: شروع / انتقال", report)
+        self.assertEqual(state["btc_direction_signal_window"]["direction"], "bearish")
+        self.assertEqual(
+            state["btc_direction_signal_window"]["trigger"],
+            "reported_btc_1h_direction_flip",
+        )
+
+    def test_nexus_lifecycle_report_uses_neutral_transition_without_stage(self):
+        state = {
+            "btc_lifecycle_1h_direction": "bearish",
+            "btc_lifecycle_1h_stage_key": "bearish:middle",
+        }
+        neutral = {"timeframes": {"1h": {"status": "ok", "direction": "neutral", "stage": "range"}}}
+        with patch("direction_bot.send_message") as send:
+            self.assertTrue(_publish_nexus_btc_lifecycle_transition(neutral, state))
+        report = send.call_args.args[0]
+        self.assertIn("جهت فعلی BTC: خنثی", report)
+        self.assertIn("با خنثی شدن جهت BTC", report)
+        self.assertIsNone(state["btc_lifecycle_1h_stage_key"])
 
     def test_classifier_works_on_asset_candles(self):
         result = _classify_timeframe(sample_candles())
