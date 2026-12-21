@@ -460,7 +460,7 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
     tr = np.maximum(highs - lows, np.maximum(np.abs(highs - np.roll(closes, 1)),
                                              np.abs(lows - np.roll(closes, 1))))
     tr[0] = highs[0] - lows[0]
-    ema6, ema24, ema72 = _ema(closes, 6), _ema(closes, 24), _ema(closes, 72)
+    ema6, ema12, ema24, ema26, ema72 = _ema(closes, 6), _ema(closes, 12), _ema(closes, 24), _ema(closes, 26), _ema(closes, 72)
     macd_line = _ema(closes, 12) - _ema(closes, 26)
     macd_signal = _ema(macd_line, 9)
     macd_hist = macd_line - macd_signal
@@ -488,6 +488,9 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
             continue
     normalized_trades.sort()
     output = []
+    supertrend_direction_state = 1.0
+    supertrend_upper_state = None
+    supertrend_lower_state = None
     for i, candle in enumerate(candles):
         if i < 72:
             continue
@@ -566,9 +569,7 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         features["macd_signal_atr"] = float(macd_signal[i]) / max(float(atr_series[i]), 1e-12)
         features["macd_hist_atr"] = float(macd_hist[i]) / max(float(atr_series[i]), 1e-12)
         features["macd_hist_slope_3"] = float(np.polyfit(np.arange(3, dtype=float), macd_hist[i-2:i+1], 1)[0]) / max(float(atr_series[i]), 1e-12)
-        ema12_i = _ema(closes[:i+1], 12)[-1]
-        ema26_i = _ema(closes[:i+1], 26)[-1]
-        features["ema_spread_12_26"] = float(ema12_i / max(ema26_i, 1e-12) - 1.0)
+        features["ema_spread_12_26"] = float(ema12[i] / max(ema26[i], 1e-12) - 1.0)
         stoch_high = float(np.max(highs[i-13:i+1]))
         stoch_low = float(np.min(lows[i-13:i+1]))
         features["stochastic_k_14"] = 100.0 * (closes[i] - stoch_low) / max(stoch_high - stoch_low, 1e-12)
@@ -584,11 +585,23 @@ def build_features(candles: list[dict[str, float]], trades: list[dict[str, Any]]
         typical_mad = float(np.mean(np.abs(typical_window - typical_mean)))
         features["cci_20"] = (typical_now - typical_mean) / max(0.015 * typical_mad, 1e-12)
         st_mult = 3.0
-        st_upper = closes[i] + st_mult * float(atr_series[i])
-        st_lower = closes[i] - st_mult * float(atr_series[i])
-        prior_direction = 1.0 if closes[i-1] >= _ema(closes[:i], 24)[-1] else -1.0
-        features["supertrend_direction"] = prior_direction if closes[i] >= (st_upper + st_lower) / 2 else -prior_direction
-        features["supertrend_distance_atr"] = (closes[i] - (st_lower if features["supertrend_direction"] > 0 else st_upper)) / max(float(atr_series[i]), 1e-12)
+        midpoint = (highs[i] + lows[i]) / 2.0
+        basic_upper = midpoint + st_mult * float(atr_series[i])
+        basic_lower = midpoint - st_mult * float(atr_series[i])
+        if supertrend_upper_state is None:
+            supertrend_upper_state, supertrend_lower_state = basic_upper, basic_lower
+        else:
+            previous_close = closes[i-1]
+            final_upper = basic_upper if basic_upper < supertrend_upper_state or previous_close > supertrend_upper_state else supertrend_upper_state
+            final_lower = basic_lower if basic_lower > supertrend_lower_state or previous_close < supertrend_lower_state else supertrend_lower_state
+            if supertrend_direction_state < 0 and closes[i] > final_upper:
+                supertrend_direction_state = 1.0
+            elif supertrend_direction_state > 0 and closes[i] < final_lower:
+                supertrend_direction_state = -1.0
+            supertrend_upper_state, supertrend_lower_state = final_upper, final_lower
+        features["supertrend_direction"] = supertrend_direction_state
+        active_band = supertrend_lower_state if supertrend_direction_state > 0 else supertrend_upper_state
+        features["supertrend_distance_atr"] = (closes[i] - active_band) / max(float(atr_series[i]), 1e-12)
         plus_di, minus_di = float(plus_di_series[i]), float(minus_di_series[i])
         features["plus_di_14"] = plus_di
         features["minus_di_14"] = minus_di
@@ -900,8 +913,11 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
                 scaler = StandardScaler()
                 X_train_scaled = scaler.fit_transform(imputer.fit_transform(X_train))
                 X_test_scaled = scaler.transform(imputer.transform(X_test))
-                weights = np.asarray([math.sqrt(max(float((feature_weights or {}).get(key, 1.0)), 0.01))
-                                      for key in keys], dtype=float)
+                indicator_count = (len(imputer.indicator_.features_)
+                                   if getattr(imputer, "indicator_", None) is not None else 0)
+                base_weights = [math.sqrt(max(float((feature_weights or {}).get(key, 1.0)), 0.01))
+                                for key in keys]
+                weights = np.asarray(base_weights + [1.0] * indicator_count, dtype=float)
                 X_train_scaled *= weights
                 X_test_scaled *= weights
                 model = LogisticRegression(max_iter=1500, class_weight=class_weight, C=0.5, random_state=17)
