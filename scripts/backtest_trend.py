@@ -935,8 +935,8 @@ def main() -> None:
     parser.add_argument("--symbols", default="PF_XBTUSD")
     parser.add_argument("--days", type=int, default=90)
     parser.add_argument("--sample-step", type=int, default=1)
-    parser.add_argument("--horizon-bars", type=int, default=12)
-    parser.add_argument("--label-atr-threshold", type=float, default=0.75)
+    parser.add_argument("--horizon-bars", type=int, default=1)
+    parser.add_argument("--label-atr-threshold", type=float, default=0.50)
     parser.add_argument("--output", default="artifacts/trend_walk_forward.json")
     args = parser.parse_args()
     if args.days < 20:
@@ -997,7 +997,7 @@ def main() -> None:
                                            args.horizon_bars, baseline_cache=baseline_cache,
                                            label_atr_threshold=args.label_atr_threshold))
             horizon_checks = []
-            for horizon in (3, 12, 24):
+            for horizon in (1, 3, 6, 12, 24):
                 if horizon == args.horizon_bars:
                     continue
                 horizon_result = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
@@ -1020,7 +1020,7 @@ def main() -> None:
             first_passage = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                 args.horizon_bars, baseline_cache=baseline_cache, compute_architectures=False,
                 label_atr_threshold=args.label_atr_threshold, label_mode="first_passage",
-                compute_multiclass=True)
+                compute_selective=False, compute_multiclass=False)
             results[-1]["first_passage_comparison"] = {
                 "label_definition": "first future closed 1H candle crossing +/- ATR barrier within horizon; neutral if neither side is crossed",
                 "samples": first_passage["samples"],
@@ -1032,11 +1032,11 @@ def main() -> None:
             }
             directional_efficiency = evaluate_symbol(symbol, hourly, m30, m15, args.sample_step,
                 args.horizon_bars, baseline_cache=baseline_cache, compute_selective=False,
-                compute_architectures=False, compute_multiclass=True,
+                compute_architectures=False, compute_multiclass=False,
                 label_atr_threshold=args.label_atr_threshold, label_mode="directional_efficiency",
                 label_efficiency_floor=0.30)
             results[-1]["directional_efficiency_label_comparison"] = {
-                "label_definition": "bullish/bearish only when 12h net move crosses ATR barrier and path efficiency >= 0.30; all other paths neutral",
+                "label_definition": f"bullish/bearish only when {args.horizon_bars}h net move crosses ATR barrier and path efficiency >= 0.30; all other paths neutral",
                 "three_direction_architectures": directional_efficiency["three_direction_architectures"],
             }
             threshold_sweep = []
