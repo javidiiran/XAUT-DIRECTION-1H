@@ -1,8 +1,8 @@
 import unittest
 from scripts.four_family_research import (
-    _vpin_series, build_features, closed_candles, label_future, run_research,
+    _vpin_series, build_features, closed_candles, label_trend_onset, score_trend_onset, run_research,
     normalize_public_execution_events, merge_timestamped_context, apply_futures_context,
-    walk_forward, HORIZONS, FAMILIES,
+    walk_forward, ONSET_LOOKAHEAD_HOURS, FAMILIES,
 )
 
 
@@ -47,19 +47,34 @@ class FourFamilyResearchTests(unittest.TestCase):
         for family in FAMILIES:
             self.assertTrue(FAMILIES[family])
 
-    def test_future_labels_are_three_class_and_horizon_specific(self):
-        candles = self.make_candles()
+    def test_trend_onset_labels_are_three_class_and_hourly(self):
+        candles = self.make_candles(420)
         features = build_features(candles)
-        for horizon in HORIZONS:
-            labels = label_future(candles, features, horizon)
-            self.assertTrue(labels)
-            self.assertTrue(set(row["actual"] for row in labels).issubset({"bullish","bearish","neutral"}))
-            self.assertEqual(labels[-1]["label_end_timestamp"], candles[-1]["timestamp"])
+        labels = label_trend_onset(candles, features)
+        self.assertTrue(labels)
+        self.assertEqual(ONSET_LOOKAHEAD_HOURS, 6)
+        self.assertTrue(set(row["actual"] for row in labels).issubset({"bullish","bearish","neutral"}))
+        for row in labels:
+            self.assertLessEqual(row["prior_move_atr"], 0.85) if row["actual"] != "neutral" else None
+            self.assertEqual(row["label_end_timestamp"], row["timestamp"] + 6*3_600_000)
+
+    def test_weighted_onset_score_has_fixed_directional_scale(self):
+        features = {"tsmom_vol_scaled_6": 2.0, "tsmom_slope_6": 0.002,
+                    "tsmom_efficiency_6": 0.9, "ema_spread_6_24": 0.02,
+                    "macd_hist_atr": 1.0, "dmi_spread_14": 30.0,
+                    "trade_imbalance_6": 0.8, "cmf_20": 0.5,
+                    "jump_signed_24": 2.0, "relative_volume_24": 2.0,
+                    "volatility_ratio": 1.5}
+        score = score_trend_onset(features)
+        self.assertGreater(score["bullish_score"], score["bearish_score"])
+        self.assertEqual(score["alert"], "bullish_start")
+        self.assertAlmostEqual(score["bullish_score"] + score["bearish_score"], 100.0)
+
 
     def test_walk_forward_never_trains_on_overlapping_forward_labels(self):
         candles = self.make_candles(900)
         features = build_features(candles)
-        rows = label_future(candles, features, 6)
+        rows = label_trend_onset(candles, features)
         result = walk_forward(rows, ["time_series_momentum"], min_train=100, test_block=80)
         self.assertIn(result["status"], ("evaluated", "insufficient_history_or_class_coverage"))
         if result["status"] == "evaluated":
@@ -81,7 +96,7 @@ class FourFamilyResearchTests(unittest.TestCase):
 
     def test_btc_only_research_guard(self):
         from scripts.four_family_research import main
-        self.assertEqual(HORIZONS, (6, 12, 24))
+        self.assertEqual(ONSET_LOOKAHEAD_HOURS, 6)
 
 
     def test_expanded_families_and_optional_market_data_are_explicit(self):
@@ -127,7 +142,7 @@ class FourFamilyResearchTests(unittest.TestCase):
         report = run_research(candles, futures_context=rows)
         self.assertTrue(report["family_availability"]["futures_context"]["available"])
         # The test protects the external context from future-data leakage.
-        self.assertEqual(report["scope"]["horizons_hours"], [6, 12, 24])
+        self.assertEqual(report["scope"]["primary_timeframe"], "1h")
 
     def test_momentum_efficiency_is_bounded(self):
         features = build_features(self.make_candles(180))
@@ -140,7 +155,7 @@ class FourFamilyResearchTests(unittest.TestCase):
     def test_path_aware_labels_record_efficiency_and_persistence(self):
         candles = self.make_candles(420)
         features = build_features(candles)
-        rows = label_future(candles, features, 6)
+        rows = label_trend_onset(candles, features)
         self.assertTrue(rows)
         for row in rows:
             self.assertGreaterEqual(row["path_efficiency"], 0.0)
