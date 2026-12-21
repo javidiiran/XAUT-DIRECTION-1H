@@ -1,5 +1,5 @@
 import unittest
-from scripts.backtest_trend import (_confusion_metrics, _stage_metrics, _selective_metrics, _nested_selective_walk_forward, closed_rows)
+from scripts.backtest_trend import (_confusion_metrics, _multiclass_metrics, _stage_metrics, _selective_metrics, _nested_selective_walk_forward, closed_rows)
 
 
 class BacktestTrendTests(unittest.TestCase):
@@ -53,6 +53,20 @@ class BacktestTrendTests(unittest.TestCase):
         self.assertAlmostEqual(result["classes"]["bearish"]["f1"], 1.0, places=4)
         self.assertAlmostEqual(result["classes"]["neutral"]["f1"], 2 / 3, places=4)
         self.assertIn("macro_f1", result)
+
+    def test_multiclass_metrics_reports_f1_balanced_accuracy_and_confusion_matrix(self):
+        rows = [
+            {"actual": "bullish", "class_probabilities": {"bullish": .8, "bearish": .1, "neutral": .1}},
+            {"actual": "bullish", "class_probabilities": {"bullish": .2, "bearish": .1, "neutral": .7}},
+            {"actual": "bearish", "class_probabilities": {"bullish": .1, "bearish": .8, "neutral": .1}},
+            {"actual": "neutral", "class_probabilities": {"bullish": .1, "bearish": .1, "neutral": .8}},
+        ]
+        result = _multiclass_metrics(rows)
+        self.assertAlmostEqual(result["balanced_accuracy"], (0.5 + 1.0 + 1.0) / 3, places=4)
+        self.assertAlmostEqual(result["by_class"]["bullish"]["f1"], 2 / 3, places=4)
+        self.assertAlmostEqual(result["by_class"]["bearish"]["f1"], 1.0, places=4)
+        self.assertAlmostEqual(result["by_class"]["neutral"]["f1"], 2 / 3, places=4)
+        self.assertEqual(result["confusion_matrix"]["bullish"]["neutral"], 1)
 
     def test_selective_metrics_applies_confidence_and_score_abstention(self):
         rows = [
