@@ -217,7 +217,7 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertAlmostEqual(float(_wilder_rsi(rising)[-1]), 100.0)
         self.assertAlmostEqual(float(_wilder_rsi(falling)[-1]), 0.0)
         highs = rising + 1.0
-        lows = rising - 1.0
+        lows = rising - np.linspace(1.0, 2.0, len(rising))
         tr = np.full(len(rising), 2.0)
         plus_di, minus_di, adx, atr = _wilder_dmi(highs, lows, tr)
         self.assertGreater(float(plus_di[-1]), float(minus_di[-1]))
