@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix, f1_score, precision_recall_fscore_support, matthews_corrcoef, log_loss
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -248,7 +248,15 @@ def label_future(candles: list[dict[str, float]], feature_rows: list[dict[str, A
     return result
 
 
-def _metrics(actual: list[str], predicted: list[str]) -> dict[str, Any]:
+def _metrics(actual: list[str], predicted: list[str], probabilities: list[list[float]] | None = None) -> dict[str, Any]:
+    if not actual:
+        return {
+            "samples": 0, "accuracy": None, "balanced_accuracy": None, "macro_f1": None,
+            "matthews_correlation": None, "log_loss": None, "multiclass_brier_score": None,
+            "class_coverage": [],
+            "classes": {label: {"precision": None, "recall": None, "f1": None, "support": 0, "predicted": 0} for label in CLASSES},
+            "confusion_matrix_actual_rows": {a: {p: 0 for p in CLASSES} for a in CLASSES},
+        }
     matrix = confusion_matrix(actual, predicted, labels=list(CLASSES))
     precision, recall, f1, support = precision_recall_fscore_support(
         actual, predicted, labels=list(CLASSES), zero_division=0)
@@ -256,7 +264,11 @@ def _metrics(actual: list[str], predicted: list[str]) -> dict[str, Any]:
         "samples": len(actual),
         "accuracy": float(accuracy_score(actual, predicted)) if actual else None,
         "balanced_accuracy": float(balanced_accuracy_score(actual, predicted)) if actual and len(set(actual)) == 3 else None,
-        "macro_f1": float(f1_score(actual, predicted, labels=list(CLASSES), average="macro", zero_division=0)) if actual else None,
+        "macro_f1": float(f1_score(actual, predicted, labels=list(CLASSES), average="macro", zero_division=0)),
+        "matthews_correlation": float(matthews_corrcoef(actual, predicted)),
+        "log_loss": float(log_loss(actual, probabilities, labels=list(CLASSES))) if probabilities else None,
+        "multiclass_brier_score": float(np.mean(np.sum((np.asarray(probabilities) - np.asarray([[1.0 if label == cls else 0.0 for cls in CLASSES] for label in actual])) ** 2, axis=1))) if probabilities else None,
+        "class_coverage": [label for label in CLASSES if support[CLASSES.index(label)] > 0],
         "classes": {label: {"precision": float(precision[i]), "recall": float(recall[i]),
                             "f1": float(f1[i]), "support": int(support[i]),
                             "predicted": int(np.sum(np.asarray(predicted) == label))}
@@ -276,7 +288,7 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
     keys = _feature_keys(families)
     usable = [r for r in rows if any(_finite(r.get(k)) is not None for k in keys)]
     usable.sort(key=lambda r: int(r["timestamp"]))
-    predictions, folds = [], []
+    predictions, probability_predictions, folds = [], [], []
     cursor = min_train
     while cursor < len(usable):
         test = usable[cursor:cursor + test_block]
@@ -290,17 +302,21 @@ def walk_forward(rows: list[dict[str, Any]], families: list[str], min_train: int
                 model = make_pipeline(SimpleImputer(strategy="median", add_indicator=True),
                                       StandardScaler(), LogisticRegression(
                                           max_iter=1500, class_weight="balanced", C=0.5,
-                                          multi_class="multinomial", random_state=17))
+                                          random_state=17))
                 model.fit(X_train, y_train)
                 predicted = model.predict(X_test).tolist()
+                raw_probabilities = model.predict_proba(X_test)
+                class_index = {label: index for index, label in enumerate(model.classes_)}
+                aligned_probabilities = [[float(row[class_index[label]]) if label in class_index else 0.0 for label in CLASSES] for row in raw_probabilities]
                 predictions.extend((r["actual"], p) for r, p in zip(test, predicted))
+                probability_predictions.extend(aligned_probabilities)
                 folds.append({"train_samples": len(train), "test_samples": len(test),
                               "test_start": test_start, "test_end": int(test[-1]["timestamp"])})
         cursor += test_block
     if not predictions:
         return {"status": "insufficient_history_or_class_coverage", "families": families,
                 "feature_count": len(keys), "oos": _metrics([], [])}
-    metrics = _metrics([x[0] for x in predictions], [x[1] for x in predictions])
+    metrics = _metrics([x[0] for x in predictions], [x[1] for x in predictions], probability_predictions)
     return {"status": "evaluated", "families": families, "feature_count": len(keys),
             "oos": metrics, "folds": folds}
 
@@ -341,7 +357,7 @@ def run_research(candles: list[dict[str, float]], trades: list[dict[str, Any]] |
                   "threshold_atr": 0.75, "neutral": "inside symmetric return barrier"},
         "validation": {"method": "expanding walk-forward, chronological blocks, purged overlapping labels",
                        "minimum_training_rows": 500, "test_block_hours": 168,
-                       "metrics": ["precision", "recall", "f1", "balanced_accuracy", "macro_f1", "confusion_matrix"]},
+                       "metrics": ["precision", "recall", "f1", "balanced_accuracy", "macro_f1", "matthews_correlation", "log_loss", "multiclass_brier_score", "class_coverage", "confusion_matrix"]},
         "results": results,
         "limitations": ["VPIN requires true aggressor-side trades; candle-volume approximation is prohibited.",
                         "VIX is an external risk proxy, not a BTC volatility index. BTC implied volatility is separately optional.",
