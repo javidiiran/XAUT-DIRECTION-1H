@@ -27,7 +27,7 @@ class FourFamilyResearchTests(unittest.TestCase):
         self.assertEqual(len(result), 1)
 
     def test_vpin_bucket_volume_uses_median_complete_daily_btc_volume(self):
-        base = 1_800_000_000_000
+        base = (1_800_000_000_000 // 86_400_000 + 1) * 86_400_000
         candles = [
             {"timestamp": base + day * 86_400_000 + hour * 3_600_000, "volume": 100.0 + day}
             for day in range(10) for hour in range(24)
@@ -137,6 +137,18 @@ class FourFamilyResearchTests(unittest.TestCase):
         candles.pop(50)
         with self.assertRaises(ValueError):
             build_features(candles)
+
+    def test_multiclass_log_loss_respects_named_probability_column_order(self):
+        from scripts.four_family_research import _metrics
+        actual = ["bearish", "neutral", "bullish"]
+        predicted = ["bearish", "neutral", "bullish"]
+        probabilities = [
+            [0.8, 0.1, 0.1],
+            [0.1, 0.8, 0.1],
+            [0.1, 0.1, 0.8],
+        ]
+        result = _metrics(actual, predicted, probabilities)
+        self.assertLess(result["log_loss"], 0.25)
 
     def test_empty_oos_metrics_are_reported_without_crashing(self):
         from scripts.four_family_research import _metrics
