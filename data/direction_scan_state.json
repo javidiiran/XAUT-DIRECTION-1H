@@ -12,8 +12,8 @@
     },
     "PF_XBTUSD": {
       "1h": {
-        "direction": "bullish",
-        "stage": "middle",
+        "direction": "neutral",
+        "stage": "range",
         "four_hour_confirmed": false,
         "market_direction_allowed": false,
         "start_15m_ready": false,
@@ -31,15 +31,12 @@
       }
     }
   },
-  "btc_lifecycle_1h_direction": "bullish",
-  "btc_lifecycle_1h_stage_key": "bullish:middle",
+  "btc_lifecycle_1h_direction": "neutral",
+  "btc_lifecycle_1h_stage_key": null,
   "btc_direction_signal_window": {
-    "direction": "bullish",
-    "stage": "middle",
-    "started_at": "2026-12-22T08:22:18.057179+00:00",
-    "expires_at": "2026-12-22T11:22:18.057179+00:00",
-    "trigger": "reported_btc_1h_direction_flip",
-    "previous_direction": "bearish",
-    "previous_stage": "late"
+    "direction": "neutral",
+    "started_at": null,
+    "expires_at": null,
+    "trigger": "btc_direction_became_neutral"
   }
 }
