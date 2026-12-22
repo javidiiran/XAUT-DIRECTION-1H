@@ -9,7 +9,7 @@
     "PF_XBTUSD": {
       "1h": {
         "direction": "bearish",
-        "stage": "middle",
+        "stage": "late",
         "four_hour_confirmed": false,
         "market_direction_allowed": false,
         "start_15m_ready": false,
@@ -28,5 +28,5 @@
     }
   },
   "btc_lifecycle_1h_direction": "bearish",
-  "btc_lifecycle_1h_stage_key": "bearish:middle"
+  "btc_lifecycle_1h_stage_key": "bearish:late"
 }
