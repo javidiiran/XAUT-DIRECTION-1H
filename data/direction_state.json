@@ -14,7 +14,7 @@
     "PF_XBTUSD": {},
     "PF_UNIUSD": {}
   },
-  "telegram_offset": 618574126,
+  "telegram_offset": 618574127,
   "pending": null,
   "selected_timeframes": {
     "PF_XAUTUSD": "1h",
@@ -23,6 +23,6 @@
   },
   "asset_enabled": {
     "PF_XAUTUSD": false,
-    "PF_UNIUSD": false
+    "PF_UNIUSD": true
   }
 }
