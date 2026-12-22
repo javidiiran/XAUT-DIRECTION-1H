@@ -2,14 +2,18 @@
   "last_state": {
     "PF_XAUTUSD": {
       "1h": {
-        "direction": "bullish",
-        "stage": "range"
+        "direction": "bearish",
+        "stage": "early",
+        "four_hour_confirmed": true,
+        "market_direction_allowed": false,
+        "start_15m_ready": false,
+        "start_30m_ready": false
       }
     },
     "PF_XBTUSD": {
       "1h": {
-        "direction": "bearish",
-        "stage": "late",
+        "direction": "bullish",
+        "stage": "middle",
         "four_hour_confirmed": false,
         "market_direction_allowed": false,
         "start_15m_ready": false,
@@ -27,6 +31,15 @@
       }
     }
   },
-  "btc_lifecycle_1h_direction": "bearish",
-  "btc_lifecycle_1h_stage_key": "bearish:late"
+  "btc_lifecycle_1h_direction": "bullish",
+  "btc_lifecycle_1h_stage_key": "bullish:middle",
+  "btc_direction_signal_window": {
+    "direction": "bullish",
+    "stage": "middle",
+    "started_at": "2026-12-22T08:22:18.057179+00:00",
+    "expires_at": "2026-12-22T11:22:18.057179+00:00",
+    "trigger": "reported_btc_1h_direction_flip",
+    "previous_direction": "bearish",
+    "previous_stage": "late"
+  }
 }
