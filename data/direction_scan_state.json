@@ -12,8 +12,8 @@
     },
     "PF_XBTUSD": {
       "1h": {
-        "direction": "neutral",
-        "stage": "range",
+        "direction": "bullish",
+        "stage": "middle",
         "four_hour_confirmed": false,
         "market_direction_allowed": false,
         "start_15m_ready": false,
@@ -31,8 +31,8 @@
       }
     }
   },
-  "btc_lifecycle_1h_direction": "neutral",
-  "btc_lifecycle_1h_stage_key": null,
+  "btc_lifecycle_1h_direction": "bullish",
+  "btc_lifecycle_1h_stage_key": "bullish:middle",
   "btc_direction_signal_window": {
     "direction": "neutral",
     "started_at": null,
