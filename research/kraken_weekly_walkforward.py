@@ -259,12 +259,22 @@ def select_case_control(data,btc_symbol,start_ms):
               "up_event_time_ms":up_event,"down_event_time_ms":down_event,
               "event_time_ms":reference_time,"median_event_notional_proxy":notional}
         (movers if maxup>=TARGET or maxdown<=-TARGET else quiet).append(item)
-    ups=sorted([{**x,"event_time_ms":x["up_event_time_ms"],"event_direction":"up"}
-                 for x in movers if x["max_forward_up_12h"]>=TARGET],
-                key=lambda x:x["max_forward_up_12h"],reverse=True)[:4]
-    downs=sorted([{**x,"event_time_ms":x["down_event_time_ms"],"event_direction":"down"}
-                  for x in movers if x["max_forward_down_12h"]<=-TARGET],
-                 key=lambda x:x["max_forward_down_12h"])[:4]
+    up_items=[]
+    for x in movers:
+        if x["max_forward_up_12h"]<TARGET:continue
+        event_time=x["up_event_time_ms"]
+        pre=[r for r in data[x["symbol"]] if event_time-12*3600000<=r["time"]<event_time]
+        up_items.append({**x,"event_time_ms":event_time,"event_direction":"up",
+                         "median_event_notional_proxy":median([r["volume"]*r["close"] for r in pre])})
+    down_items=[]
+    for x in movers:
+        if x["max_forward_down_12h"]>-TARGET:continue
+        event_time=x["down_event_time_ms"]
+        pre=[r for r in data[x["symbol"]] if event_time-12*3600000<=r["time"]<event_time]
+        down_items.append({**x,"event_time_ms":event_time,"event_direction":"down",
+                           "median_event_notional_proxy":median([r["volume"]*r["close"] for r in pre])})
+    ups=sorted(up_items,key=lambda x:x["max_forward_up_12h"],reverse=True)[:4]
+    downs=sorted(down_items,key=lambda x:x["max_forward_down_12h"])[:4]
     used={x["symbol"] for x in ups+downs}; controls=[]
     for case in ups+downs:
         target=case["median_event_notional_proxy"] or 0
