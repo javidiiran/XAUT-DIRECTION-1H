@@ -115,3 +115,8 @@ The key pre-move pattern to test is **participation/flow abnormality rising whil
 - Nghiem et al. (2021), *Expert Systems with Applications*: market signals were more predictive than administrative social signals in their pump-target forecasting experiments; performance changed with market conditions. This supports making exchange-native market data the core and monitoring regime drift.
 - Kitvanitphasu et al. (online 2025 / issue 2026), *Research in International Business and Finance*: reports that VPIN significantly predicts future Bitcoin price jumps in its high-frequency study. This is promising but asset- and sample-specific; VPIN must earn weight through Kraken-specific ablation tests.
 
+
+6. Rajaei, M. J., and Mahmoud, Q. H. (2023). A Survey on Pump and Dump Detection in the Cryptocurrency Market Using Machine Learning. Future Internet, 15(8), 267. https://doi.org/10.3390/fi15080267
+7. Silantyev, E. (2019). Order flow analysis of cryptocurrency markets. Digital Finance, 1, 191–218. https://doi.org/10.1007/s42521-019-00007-w
+8. Nghiem, H., Muric, G., Morstatter, F., and Ferrara, E. (2021). Detecting cryptocurrency pump-and-dump frauds using market and social signals. Expert Systems with Applications, 182, 115284. https://doi.org/10.1016/j.eswa.2021.115284
+9. Kitvanitphasu, A., Kyaw, K., Likitapiwat, T., and Treepongkaruna, S. (2026). Bitcoin wild moves: Evidence from order flow toxicity and price jumps. Research in International Business and Finance, 81, 103163. https://doi.org/10.1016/j.ribaf.2025.103163
