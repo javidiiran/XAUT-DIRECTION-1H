@@ -319,8 +319,8 @@ def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
             z=robust_z(bar["volume"],[x["volume"] for x in candles[i-84:i]])
             ratios=[rel1,rel7]
             strongest=max(ratios)
-            activity=clamp(0.65*clamp(math.log2(max(1.0,median(ratios)))/2)
-                           +0.35*clamp((z or 0.0)/5.0))
+            activity=0.65*math.tanh(max(0.0,math.log2(max(1.0,median(ratios)))/3.0)) \
+                     +0.35*math.tanh(max(0.0,(z or 0.0))/10.0)
             extreme=strongest>=2.5 or (strongest>=1.8 and z is not None and z>=3.0)
             past1=bar["close"]/candles[i-12]["close"]-1
             past3=bar["close"]/candles[i-36]["close"]-1
@@ -329,7 +329,7 @@ def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
             direction=1 if past1>0 else -1
             btc_now=btc_by.get(ts); btc_old=btc_by.get(ts-12*BAR_MS)
             btc1=btc_now["close"]/btc_old["close"]-1 if btc_now and btc_old and btc_old["close"] else None
-            signal=pre_move and extreme and activity>=0.60
+            signal=pre_move and extreme and activity>=0.30
             labels={}; ambiguous=False
             for hours in (3,6,12):
                 y,amb,minutes=future_label(candles,i,direction,hours*12)
