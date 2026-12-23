@@ -123,51 +123,49 @@ class RiskClassificationEngine:
         rv = (evidence.get("risk") or {}).get("values", {})
         if rv.get("data_quality_gate") == "blocked":
             return None
-        path_result = self._path_family(mv.get("path_metrics", {}), 1 if event.direction == "up" else -1 if event.direction == "down" else 0)
-        if path_result is None:
-            return None
-        direction = 1 if event.direction == "up" else -1 if event.direction == "down" else 0
-        if direction == 0:
-            return None
-        path_score, horizon, path = path_result
-        families = {
-            "price_path": path_score,
-            "activity": self._activity_family(av),
-            "order_flow": self._flow_family(fv, direction),
-            "derivatives": self._derivatives_family(dv, direction),
-        }
-        available = {k: v for k, v in families.items() if v is not None}
-        # Require price path plus at least one independent confirmation family.
-        confirmations = sum(1 for k, v in available.items() if k != "price_path" and v >= 0.35)
-        if confirmations < 1:
-            return None
-        weights = {"price_path": 0.40, "activity": 0.20, "order_flow": 0.25, "derivatives": 0.15}
-        denominator = sum(weights[k] for k in available)
-        raw_score = 100.0 * sum(weights[k] * v for k, v in available.items()) / denominator
-        # Exhaustion risk is based on retracement plus opposing flow, never a fixed return cap.
-        retrace = path.get("retracement_fraction")
-        flow = fv.get("notional_imbalance")
-        opposing_flow = isinstance(flow, (int, float)) and float(flow) * direction < -0.10
-        exhaustion = 0.0
-        if isinstance(retrace, (int, float)):
-            exhaustion += 0.65 * self._clamp((float(retrace) - 0.03) / 0.20)
-        if opposing_flow:
-            exhaustion += 0.35
-        final_score = raw_score * (1.0 - min(0.65, exhaustion))
-        if final_score < self.min_candidate_score:
-            return None
-        return {
-            "eligible": True, "direction": event.direction, "ranking_score": round(final_score, 2),
-            "score_type": "heuristic_evidence_rank_not_probability",
-            "best_observed_path_horizon": horizon, "observed_path_return": path.get("net_return"),
-            "path_persistence": path.get("signed_persistence"), "path_efficiency": path.get("path_efficiency"),
-            "retracement_fraction": retrace, "exhaustion_penalty_fraction": round(exhaustion, 3),
-            "independent_confirmation_families": confirmations,
-            "family_scores": {k: round(v, 4) if v is not None else None for k, v in families.items()},
-            "missing_families": [k for k, v in families.items() if v is None],
-            "reasons": ["directional price-path evidence", "at least one independent confirmation family",
-                        "no hard rejection merely because the move has already advanced"],
-        }
+        options = []
+        for direction, label in ((1, "up"), (-1, "down")):
+            path_result = self._path_family(mv.get("path_metrics", {}), direction)
+            if path_result is None:
+                continue
+            path_score, horizon, path = path_result
+            families = {
+                "price_path": path_score,
+                "activity": self._activity_family(av),
+                "order_flow": self._flow_family(fv, direction),
+                "derivatives": self._derivatives_family(dv, direction),
+            }
+            available = {k: v for k, v in families.items() if v is not None}
+            confirmations = sum(1 for k, v in available.items() if k != "price_path" and v >= 0.35)
+            if confirmations < 1:
+                continue
+            weights = {"price_path": 0.40, "activity": 0.20, "order_flow": 0.25, "derivatives": 0.15}
+            denominator = sum(weights[k] for k in available)
+            raw_score = 100.0 * sum(weights[k] * v for k, v in available.items()) / denominator
+            retrace = path.get("retracement_fraction")
+            flow = fv.get("notional_imbalance")
+            opposing_flow = isinstance(flow, (int, float)) and float(flow) * direction < -0.10
+            exhaustion = 0.0
+            if isinstance(retrace, (int, float)):
+                exhaustion += 0.65 * self._clamp((float(retrace) - 0.03) / 0.20)
+            if opposing_flow:
+                exhaustion += 0.35
+            final_score = raw_score * (1.0 - min(0.65, exhaustion))
+            if final_score < self.min_candidate_score:
+                continue
+            options.append({
+                "eligible": True, "direction": label, "ranking_score": round(final_score, 2),
+                "score_type": "heuristic_evidence_rank_not_probability",
+                "best_observed_path_horizon": horizon, "observed_path_return": path.get("net_return"),
+                "path_persistence": path.get("signed_persistence"), "path_efficiency": path.get("path_efficiency"),
+                "retracement_fraction": retrace, "exhaustion_penalty_fraction": round(exhaustion, 3),
+                "independent_confirmation_families": confirmations,
+                "family_scores": {k: round(v, 4) if v is not None else None for k, v in families.items()},
+                "missing_families": [k for k, v in families.items() if v is None],
+                "reasons": ["directional price-path evidence", "at least one independent confirmation family",
+                            "no hard rejection merely because the move has already advanced"],
+            })
+        return max(options, key=lambda x: x["ranking_score"]) if options else None
 
     def classify(self, snapshot, results):
         by = {r.engine: r for r in results}
