@@ -4,8 +4,8 @@
       "1h": {
         "direction": "bearish",
         "stage": "early",
-        "four_hour_confirmed": false,
-        "market_direction_allowed": false,
+        "four_hour_confirmed": true,
+        "market_direction_allowed": true,
         "start_15m_ready": false,
         "start_30m_ready": false
       }
