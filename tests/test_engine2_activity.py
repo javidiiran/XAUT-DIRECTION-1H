@@ -18,6 +18,7 @@ def test_activity_uses_prior_completed_candle_baseline():
     assert result.status == "ready"
     assert result.values["relative_volume"] == 3
     assert result.values["baseline_median_volume"] == 100
+    assert result.values["activity_score"] == 50
     assert "latest_completed_bar_volume_at_least_2x_own_baseline" in result.reasons
 
 
