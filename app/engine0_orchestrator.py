@@ -96,6 +96,8 @@ class Orchestrator:
         ranking_timestamp=events[0].timestamp_ms if events else int(time.time()*1000)
         local_trading_date=self.history.save_ranking(ranking_timestamp,ranked,timezone_name="Asia/Tehran")
         for event in events:
+            event.evidence["market_wide_top_ten_by_direction"] = ranked
+            # Keep the legacy key as a compatibility alias for existing consumers.
             event.evidence["market_wide_top_five"] = ranked
             self.history.save_event(event)
         print({"local_trading_date":local_trading_date,
