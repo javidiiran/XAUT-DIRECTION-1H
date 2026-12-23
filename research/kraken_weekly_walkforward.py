@@ -390,7 +390,7 @@ def _rank_top_ten(subset):
         for direction in ("up","down"):
             cohort=[x for x in subset if
                 datetime.fromtimestamp(x["timestamp_ms"]/1000,local_zone).date().isoformat()==day
-                and x["direction"]==direction and x["activity_plus_flow"]]
+                and x["direction"]==direction and x.get("daily_candidate",x["activity_plus_flow"])]
             best={}
             for x in cohort:
                 symbol=x["symbol"]
@@ -411,7 +411,6 @@ def _summarize_split(subset):
     for h in (3,6,12):
         report[f"activity_only_{h}h"]=metric(subset,"activity_only",f"hit_{h}h")
         report[f"activity_plus_taker_flow_{h}h"]=metric(subset,"activity_plus_flow",f"hit_{h}h")
-        report[f"top10_btc_adjusted_{h}h"]=metric(subset,"top10_btc_ranked",f"hit_{h}h")
         report[f"top10_without_btc_{h}h"]=metric(subset,"top10_unadjusted",f"hit_{h}h")
         for direction in ("up","down"):
             directional=[x for x in subset if x["direction"]==direction]
