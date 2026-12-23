@@ -406,22 +406,42 @@ def _rank_top_ten(subset):
             for x in sorted(best_no_btc.values(),key=lambda z:z["candidate_score_no_btc"],reverse=True)[:10]:
                 x["top10_unadjusted"]=True
 
+def _daily_cohort_rows(subset):
+    local_zone=ZoneInfo("Asia/Tehran")
+    grouped={}
+    for x in subset:
+        day=datetime.fromtimestamp(x["timestamp_ms"]/1000,local_zone).date().isoformat()
+        key=(day,x["symbol"],x["direction"])
+        current=grouped.get(key)
+        # Prefer the best eligible daily alert; otherwise retain the largest anomaly
+        # observation so missed opportunities remain false negatives in daily metrics.
+        priority=(1 if x.get("daily_candidate",False) else 0,x["candidate_score"])
+        if current is None or priority>(1 if current.get("daily_candidate",False) else 0,current["candidate_score"]):
+            grouped[key]=x
+    return list(grouped.values())
+
+
 def _summarize_split(subset):
     report={}
+    daily=_daily_cohort_rows(subset)
+    report["decision_rows"]=len(subset)
+    report["symbol_direction_days"]=len(daily)
+    report["daily_candidate_count"]=sum(1 for x in daily if x.get("daily_candidate",False))
     for h in (3,6,12):
         report[f"activity_only_{h}h"]=metric(subset,"activity_only",f"hit_{h}h")
+        report[f"top10_activity_only_{h}h"]=metric(daily,"top10_unadjusted",f"hit_{h}h")
         report[f"activity_plus_taker_flow_{h}h"]=metric(subset,"activity_plus_flow",f"hit_{h}h")
-        report[f"top10_without_btc_{h}h"]=metric(subset,"top10_unadjusted",f"hit_{h}h")
         for direction in ("up","down"):
             directional=[x for x in subset if x["direction"]==direction]
-            report[f"{direction}_activity_flow_{h}h"]=metric(directional,"activity_plus_flow",f"hit_{h}h")
-        regimes=(
-            ("btc_bull",lambda x:x.get("btc_return_4h") is not None and x["btc_return_4h"]>0.01),
-            ("btc_bear",lambda x:x.get("btc_return_4h") is not None and x["btc_return_4h"]<-0.01),
-            ("btc_neutral",lambda x:x.get("btc_return_4h") is not None and abs(x["btc_return_4h"])<=0.01))
-        for regime,predicate in regimes:
-            report[f"{regime}_activity_flow_{h}h"]=metric(
-                [x for x in subset if predicate(x)],"activity_plus_flow",f"hit_{h}h")
+            report[f"{direction}_activity_only_{h}h"]=metric(directional,"activity_only",f"hit_{h}h")
+            report[f"{direction}_top10_activity_only_{h}h"]=metric(
+                [x for x in daily if x["direction"]==direction],"top10_unadjusted",f"hit_{h}h")
+        for regime,predicate in (
+            ("btc_bull",lambda x:x.get("btc_return_1h") is not None and x["btc_return_1h"]>0.005),
+            ("btc_bear",lambda x:x.get("btc_return_1h") is not None and x["btc_return_1h"]<-0.005),
+            ("btc_neutral",lambda x:x.get("btc_return_1h") is not None and abs(x["btc_return_1h"])<=0.005)):
+            report[f"{regime}_activity_only_{h}h"]=metric(
+                [x for x in subset if predicate(x)],"activity_only",f"hit_{h}h")
     return report
 
 
