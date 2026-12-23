@@ -228,14 +228,15 @@ class RiskClassificationEngine:
         return result
 
     @staticmethod
-    def rank_candidates(events, limit=5):
-        """Return at most five strongest qualifying symbols; never force-fill."""
+    def rank_candidates(events):
+        """Rank every qualifying symbol; flag the five strongest indicator-change leaders."""
         candidates = []
         for event in events:
             candidate = event.evidence.get("continuation_candidate", {})
             if candidate.get("eligible"):
                 candidates.append({"symbol": event.symbol, **candidate})
         candidates.sort(key=lambda x: x["ranking_score"], reverse=True)
-        for rank, candidate in enumerate(candidates[:max(0, int(limit))], 1):
+        for rank, candidate in enumerate(candidates, 1):
             candidate["market_rank"] = rank
-        return candidates[:max(0, int(limit))]
+            candidate["top_five_indicator_leader"] = rank <= 5
+        return candidates
