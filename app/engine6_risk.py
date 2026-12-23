@@ -99,12 +99,15 @@ class RiskClassificationEngine:
             if not all(isinstance(x, (int, float)) for x in (net, persistence, efficiency)):
                 continue
             aligned_return = float(net) * direction
-            aligned_persistence = float(persistence) * direction
-            if aligned_return <= 0 or aligned_persistence <= 0:
+            path_direction = path.get("direction")
+            if aligned_return <= 0 or float(persistence) <= 0:
                 continue
+            if path_direction is not None and int(path_direction) != direction:
+                continue
+            # Engine 5 stores persistence as a direction-relative positive value.
             # Magnitude saturates at 10%; this is not a hard +5% exclusion.
             magnitude = cls._clamp(aligned_return / 0.10)
-            persistence_score = cls._clamp(aligned_persistence)
+            persistence_score = cls._clamp(float(persistence))
             efficiency_score = cls._clamp(efficiency)
             score = 0.45 * magnitude + 0.35 * persistence_score + 0.20 * efficiency_score
             retrace = path.get("retracement_fraction")
