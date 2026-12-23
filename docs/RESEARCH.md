@@ -3,7 +3,7 @@
 The scanner translates published research into measurable features, not universal trading rules. Most cited studies examine coordinated pump events or equity-market microstructure, not Kraken Futures gradual plus/minus 10 percent paths. Every threshold and combination therefore requires venue-specific chronological validation.
 
 ## Pattern A — order-flow toxicity and VPIN
-Easley, Lopez de Prado and O'Hara introduced VPIN as a volume-time order-flow-toxicity measure using buy/sell classified volume. The implementation uses Kraken taker-side trade classification and equal-notional buckets. VPIN is a context feature, never a direction vote by itself.
+Easley, Lopez de Prado and O'Hara introduced VPIN as a volume-time order-flow-toxicity measure using buy/sell classified volume. The implementation uses Kraken taker-side trade classification and equal-volume buckets. VPIN is a context feature, never a direction vote by itself.
 
 Important counter-evidence: Andersen and Bondarenko report that VPIN's apparent forecasting value can be mechanically related to trading intensity and that it may not predict volatility robustly. The scanner must compare VPIN against simpler volume and imbalance baselines and test incremental out-of-sample value before assigning it weight.
 
