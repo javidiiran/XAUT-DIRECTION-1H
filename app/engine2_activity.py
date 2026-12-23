@@ -104,7 +104,7 @@ class ActivityAnomalyEngine:
         recent = [x for x in notionals if cutoff <= x[0] <= snapshot.timestamp_ms]
         sizes = [x[1] for x in notionals]
         threshold = sorted(sizes)[min(len(sizes) - 1, int(0.95 * (len(sizes) - 1)))]
-        rush = [x for x in recent if x[1] >= threshold]
+        rush = [x for x in recent if x[1] > threshold]
         recent_notional = sum(x[1] for x in recent)
         rush_notional = sum(x[1] for x in rush)
         timestamps = [x[0] for x in notionals]
