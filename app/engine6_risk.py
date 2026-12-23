@@ -1,5 +1,5 @@
 """Engine 6: market-wide continuation ranking with transparent, non-probabilistic evidence."""
-from math import log2
+from math import log2, tanh
 from app.models import EngineResult, ScanEvent
 
 
@@ -60,14 +60,14 @@ class RiskClassificationEngine:
         ratio_score = None
         if ratios:
             strength = sorted(ratios)[len(ratios) // 2]
-            ratio_score = cls._clamp(log2(max(1.0, strength)) / log2(4.0))
+            ratio_score = tanh(max(0.0, log2(max(1.0, strength))) / 3.0)
         robust_z = [values.get(k) for k in (
             "volume_robust_z_30s", "trade_count_robust_z_30s",
             "volume_robust_z_30s_7h", "trade_count_robust_z_30s_7h")]
         robust_z = [float(x) for x in robust_z if isinstance(x, (int, float))]
-        z_score = cls._clamp(max(robust_z) / 5.0) if robust_z else None
+        z_score = tanh(max(0.0, max(robust_z)) / 10.0) if robust_z else None
         rush_share = values.get("rush_trade_share_1m")
-        rush_score = cls._clamp(float(rush_share) / 0.15) if isinstance(rush_share, (int, float)) else None
+        rush_score = cls._clamp(float(rush_share) / 0.30) if isinstance(rush_share, (int, float)) else None
         components = [x for x in (ratio_score, z_score, rush_score) if x is not None]
         if not components:
             return None
@@ -78,7 +78,7 @@ class RiskClassificationEngine:
         if isinstance(btc_volume, (int, float)) and btc_volume > 1 and isinstance(own_volume, (int, float)):
             # Discount market-wide participation shared with BTC; retain coin-specific excess.
             relative = float(own_volume) / float(btc_volume)
-            relative_score = cls._clamp(log2(max(1.0, relative)) / log2(3.0))
+            relative_score = tanh(max(0.0, log2(max(1.0, relative))) / 3.0)
             return 0.80 * own_score + 0.20 * relative_score
         return own_score
 
@@ -151,7 +151,7 @@ class RiskClassificationEngine:
         z = values.get("vpin_robust_z")
         if not isinstance(z, (int, float)):
             return None
-        return cls._clamp(float(z) / 4.0)
+        return tanh(max(0.0, float(z)) / 4.0)
 
     @classmethod
     def _btc_family(cls, context, direction):
@@ -295,7 +295,7 @@ class RiskClassificationEngine:
             extreme_participation, anomaly_details = self._extreme_participation(av)
             if not pre_move:
                 continue
-            if (not extreme_participation or activity_score is None or activity_score < 0.60
+            if (not extreme_participation or activity_score is None or activity_score < 0.30
                     or flow_score is None or flow_score < 0.62):
                 continue
             # At least one second, non-price confirmation must support the
