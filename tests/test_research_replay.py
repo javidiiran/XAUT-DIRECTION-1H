@@ -1,5 +1,5 @@
 from research.kraken_weekly_walkforward import (
-    aggregate_executions, future_label, beta_corr, metric, is_crypto_contract
+    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract
 )
 
 
