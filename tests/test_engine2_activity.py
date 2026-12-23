@@ -25,5 +25,6 @@ def test_activity_ignores_still_open_candle():
     # 10 completed bars; the 11th candle is still forming at snapshot time.
     snapshot = make_snapshot(10 * 300_000 + 60_000, [100] * 10 + [1000])
     result = ActivityAnomalyEngine(resolution="5m", baseline_bars=10, min_samples=5).evaluate(snapshot)
-    assert result.status == "warming_up"
-    assert result.values["relative_volume"] is None
+    assert result.status == "ready"
+    assert result.values["current_bar_volume"] == 100
+    assert result.values["relative_volume"] == 1
