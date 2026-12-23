@@ -2,9 +2,9 @@
   "last_state": {
     "PF_XAUTUSD": {
       "1h": {
-        "direction": "bearish",
-        "stage": "middle",
-        "four_hour_confirmed": true,
+        "direction": "neutral",
+        "stage": "range",
+        "four_hour_confirmed": false,
         "market_direction_allowed": false,
         "start_15m_ready": false,
         "start_30m_ready": false
