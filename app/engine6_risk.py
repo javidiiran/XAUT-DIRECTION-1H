@@ -100,14 +100,15 @@ class RiskClassificationEngine:
                 continue
             aligned_return = float(net) * direction
             path_direction = path.get("direction")
-            if aligned_return <= 0 or float(persistence) <= 0:
+            aligned_persistence = float(persistence) * direction
+            if aligned_return <= 0 or aligned_persistence <= 0:
                 continue
             if path_direction is not None and int(path_direction) != direction:
                 continue
-            # Engine 5 stores persistence as a direction-relative positive value.
+            # Engine 5 stores signed persistence: positive for up, negative for down.
             # Magnitude saturates at 10%; this is not a hard +5% exclusion.
             magnitude = cls._clamp(aligned_return / 0.10)
-            persistence_score = cls._clamp(float(persistence))
+            persistence_score = cls._clamp(aligned_persistence)
             efficiency_score = cls._clamp(efficiency)
             score = 0.45 * magnitude + 0.35 * persistence_score + 0.20 * efficiency_score
             retrace = path.get("retracement_fraction")
@@ -128,21 +129,26 @@ class RiskClassificationEngine:
             return None
         options = []
         for direction, label in ((1, "up"), (-1, "down")):
+            flow_score = self._flow_family(fv, direction)
+            activity_score = self._activity_family(av)
+            oi_score = self._derivatives_family(dv, direction)
             path_result = self._path_family(mv.get("path_metrics", {}), direction)
-            if path_result is None:
-                continue
-            path_score, horizon, path = path_result
-            families = {
-                "price_path": path_score,
-                "activity": self._activity_family(av),
-                "order_flow": self._flow_family(fv, direction),
-                "derivatives": self._derivatives_family(dv, direction),
-            }
+            path_score, horizon, path = path_result if path_result is not None else (None, None, {})
+            families = {"price_path": path_score, "activity": activity_score,
+                        "order_flow": flow_score, "derivatives": oi_score}
             available = {k: v for k, v in families.items() if v is not None}
             confirmations = sum(1 for k, v in available.items() if k != "price_path" and v >= 0.35)
-            if confirmations < 1:
+            # Before a large price move, require BOTH abnormal participation and aligned order flow.
+            # Once a directional path exists, one independent confirmation is sufficient.
+            pre_move = path_result is None or abs(float(path.get("net_return", 0.0))) < 0.02
+            if pre_move:
+                if activity_score is None or activity_score < 0.45 or flow_score is None or flow_score < 0.55:
+                    continue
+                if confirmations < 2:
+                    continue
+            elif path_score is None or confirmations < 1:
                 continue
-            weights = {"price_path": 0.40, "activity": 0.20, "order_flow": 0.25, "derivatives": 0.15}
+            weights = {"price_path": 0.35, "activity": 0.25, "order_flow": 0.30, "derivatives": 0.10}
             denominator = sum(weights[k] for k in available)
             raw_score = 100.0 * sum(weights[k] * v for k, v in available.items()) / denominator
             retrace = path.get("retracement_fraction")
@@ -158,15 +164,21 @@ class RiskClassificationEngine:
                 continue
             options.append({
                 "eligible": True, "direction": label, "ranking_score": round(final_score, 2),
+                "candidate_stage": "pre_move_pressure" if pre_move else "early_or_continuing_move",
                 "score_type": "heuristic_evidence_rank_not_probability",
-                "best_observed_path_horizon": horizon, "observed_path_return": path.get("net_return"),
-                "path_persistence": path.get("signed_persistence"), "path_efficiency": path.get("path_efficiency"),
-                "retracement_fraction": retrace, "exhaustion_penalty_fraction": round(exhaustion, 3),
+                "best_observed_path_horizon": horizon,
+                "observed_path_return": path.get("net_return"),
+                "path_persistence": path.get("signed_persistence"),
+                "path_efficiency": path.get("path_efficiency"),
+                "retracement_fraction": retrace,
+                "exhaustion_penalty_fraction": round(exhaustion, 3),
                 "independent_confirmation_families": confirmations,
                 "family_scores": {k: round(v, 4) if v is not None else None for k, v in families.items()},
                 "missing_families": [k for k, v in families.items() if v is None],
-                "reasons": ["directional price-path evidence", "at least one independent confirmation family",
-                            "no hard rejection merely because the move has already advanced"],
+                "reasons": (["abnormal participation versus the instrument's own baseline",
+                             "directionally aligned taker flow", "pre-move candidate; price expansion is not required"]
+                            if pre_move else
+                            ["directional price-path evidence", "independent confirmation family"]),
             })
         return max(options, key=lambda x: x["ranking_score"]) if options else None
 
