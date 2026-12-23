@@ -1,48 +1,31 @@
-# DIRECTION
+# Kraken Futures Gradual Pump & Dump Scanner
 
-پایش مستقل جهت و مرحله روند ارزهای انتخاب‌شده از بازار **Kraken Futures**.
+Clean-room seven-engine scanner for gradual directional moves on Kraken Futures.
 
-## کارکرد
-- کنترل تلگرام با دکمه‌های مستقل: «انتخاب ارز»، «حذف ارز»، «گزارش وضعیت فعلی همه ارزها» و «انتخاب تایم‌فریم».
-- انتخاب یک یا چند قرارداد فعال perpetual با نماد واقعی Kraken Futures.
-- پیشنهاد پنج نماد اخیر در زمان انتخاب ارز؛ نماد جدید ابتدا از فهرست زنده قراردادهای Kraken اعتبارسنجی می‌شود و سپس با دکمه OK اضافه می‌شود.
-- تایم‌فریم اصلی تشخیص برای تمام ارزها ثابت و ۱ ساعته است؛ ۴H فقط تأییدکنندهٔ جهت ۱H است و تایم‌فریم روزانه در دروازهٔ تشخیص فعال استفاده نمی‌شود.
-- با «حذف ارز»، فهرست نمادهای فعال نمایش داده می‌شود و با فشردن دکمه هر نماد، همان نماد فوراً از پایش حذف می‌شود.
-- پس از هر چرخه اسکن، گزارش متنی کامل هر ارز (روند، مرحله، قدرت، امتیاز، تأیید ۴H، مجاز بودن جهت BTC، وضعیت شروع 15m/30m، ADX، RSI و گزارش اندیکاتورها) در `data/direction_latest_snapshot.json` ذخیره می‌شود؛ حتی اگر جهت و مرحله تغییر نکرده باشند.
-- دکمه «گزارش وضعیت فعلی همه ارزها» فقط آخرین snapshot ذخیره‌شده را می‌خواند و برای همه ارزهای انتخابی می‌فرستد؛ هیچ درخواست Kraken یا اسکن تازه‌ای اجرا نمی‌کند. زمان و سن snapshot نیز در ابتدای گزارش درج می‌شود و اگر داده یک ارز در چرخه اخیر ناموفق باشد، آخرین گزارش موفق آن با هشدار خطا نمایش داده می‌شود.
-- تنها موتور فعال تشخیص، گزارش و هشدار: منطق NEXUS-1H کپی‌شده؛ قالب گزارش و رابط تلگرام مستقل DIRECTION باقی می‌ماند.
-- جهت هر ارز دقیقاً با منطق Engine 1 نکسس محاسبه می‌شود: EMA20/50 همراه مومنتوم ۶ کندلی؛ امتیاز روند نیز از DMI/ADX، MACD، ساختار سقف/کف، EMA200 و RSI ساخته می‌شود.
-- جهت ۴H باید جهت ۱H همان ارز را تأیید کند و جهت ۱H رژیم BTC نیز دروازهٔ مجاز بودن جهت و بررسی شروع حرکت است؛ عدم تأیید ۴H یا مخالفت BTC، شروع حرکت را غیرمجاز می‌کند.
-- تشخیص شروع حرکت از پیوت اصلاحی تأییدشده در 15m و 30m استفاده می‌کند؛ هر تایم‌فریم به پیوت معتبر و دست‌کم دو تأیید از شیب MACD، شیب SQZMOM، حجم/OBV و شکست ساختار بسته‌شده SMC نیاز دارد. 30m فقط از جفت کندل‌های کامل 15m ساخته می‌شود.
-- برای همسانی داده با NEXUS، پنجره‌های دریافت داده 1H=240 ساعت، 4H=60 روز و 15m=72 ساعت است و فقط کندل‌های بسته‌شده در محاسبه وارد می‌شوند. مسیر قبلی `multitimeframe.py` دیگر در تحلیل زنده فراخوانی نمی‌شود.
-- هشدار خودکار علاوه بر جهت و مرحله، با تغییر تأیید ۴H، مجاز بودن جهت BTC و وضعیت آماده‌شدن محرک‌های 15m/30m نیز به‌روزرسانی می‌شود.
-- هر گزارش تغییر وضعیت، جهت و مرحله فعلی همان ارز را در 1H/4H/1D و سپس Technical Rating شش تایم‌فریم و وضعیت Impulse MACD شش تایم‌فریم نشان می‌دهد.
-- Model 10 و مسیرهای تشخیص قبلی از اجرای زنده، گزارش و هشدار خارج شده‌اند و فقط برای پژوهش/بازگشت در آرشیو نگهداری می‌شوند. مسیر فعال فقط NEXUS-1H است.
-- برای هر تغییر، یک گزارش متنی و سه تصویر PNG با فرمت بصری NEXUS: نمودار قیمت ۱۰۰ کندل بسته‌شده در 1H، 30M و 15M، همراه پنل‌های ثابت Impulse MACD و RSI.
-- نگهداری تنظیمات و offset تلگرام در `data/direction_state.json`، آخرین وضعیت تغییر جهت در `data/direction_scan_state.json` و آخرین گزارش کامل چرخه در `data/direction_latest_snapshot.json`؛ Listener و اسکنر روی یک فایل مشترک نمی‌نویسند.
-- Listener تلگرام به‌صورت مستقل و long-poll اجرا می‌شود؛ هر ۵ ساعت و ۴۰ دقیقه اجرای بعدی را خودش فعال می‌کند و Guardian هر پنج دقیقه نبود Listener فعال را بررسی و جبران می‌کند.
-- اسکن بازار در Workflow جداگانه، هر پنج دقیقه اجرا می‌شود و به دریافت کلیک‌های تلگرام وابسته نیست.
+## Objective
+- Gradual pump: +10%; gradual dump: -10%.
+- Evaluation horizon: 3–12 hours.
+- Detect developing pressure before target completion, not abrupt minutes-long spikes.
+- Kraken Futures only; no Binance or spot dependency.
 
-## قراردادهای Kraken
-نماد ورودی باید به یک قرارداد واقعی و فعال Kraken Futures نگاشت شود. DIRECTION جفت‌ارز یا ارز مظنه را حدس نمی‌زند و تبدیل USD به USDT انجام نمی‌دهد. برای نمونه، قرارداد رسمی Tether Gold در فهرست Kraken Futures با نماد PF_XAUTUSD و جفت XAUT:USD شناخته می‌شود؛ اگر XAUTUSDT در فهرست قراردادها وجود نداشته باشد، همان نماد رد می‌شود و قرارداد واقعی موجود به‌عنوان راهنما نمایش داده خواهد شد.
+## Seven engines
+0. Orchestrator: schedule, health, state, deduplication.
+1. Market Data: instruments, tickers, trades, L2 order book, candles.
+2. Activity Anomaly: robust relative volume, trade count, activity acceleration.
+3. Order Flow: aggressor flow, CVD, OFI, VPIN volume buckets.
+4. Derivatives: OI, funding, liquidation and squeeze context.
+5. Gradual Move: path persistence, efficiency, abruptness and forward +10/-10 labels.
+6. Risk & Classification: liquidity/trap risk and final event classification.
 
-## راه‌اندازی
-در Settings → Secrets and variables → Actions مخزن مقصد، این دو Repository Secret را ثبت کنید:
-- TELEGRAM_BOT_TOKEN
-- TELEGRAM_CHAT_ID
+## Rules
+- Missing/unsupported exchange fields stay null; never fabricate data.
+- Historical OI/funding/liquidation snapshots must be stored before backtesting changes.
+- CVD/OFI/VPIN are derived from timestamped trades/L2 updates, not assumed API fields.
+- No look-ahead; features at time t use only data available at or before t.
+- No claimed predictive probabilities or hand-picked production weights before chronological walk-forward calibration.
+- All internal timestamps UTC.
 
-GITHUB_TOKEN توسط GitHub Actions تأمین می‌شود. Workflow اسکن بازار هر پنج دقیقه اجرا می‌شود. Listener با Guardian به‌صورت خودکار فعال نگه داشته می‌شود؛ برای شروع دستی آن نیز می‌توان Workflow «DIRECTION - Persistent Telegram listener» را اجرا کرد.
+## Run
+Python 3.11+: `pip install -r requirements.txt`, then `python -m app`; tests: `pytest -q`.
 
-## وضعیت موتور فعال و آرشیو
-فقط موتور NEXUS-1H مرجع خروجی جهت، مرحله، گزارش و هشدار است. Model 10 و موتورهای قبلی در شاخه آرشیو `archive/direction-two-previous-engines-2026-12-21` نگهداری می‌شوند و در چرخه فعال فراخوانی نمی‌شوند. Workflow آزمایش زنده Model 10 نیز از مسیر فعال Actions خارج شده است.
-
-## فایل‌های مرجع کپی‌شده
-منطق رژیم BTC: nexus/btc_regime.py؛ منطق دقیق جهت ارز و محرک شروع NEXUS Engine 1: nexus/nexus_direction_core.py؛ دریافت داده: nexus/market_data.py.
-تشخیص باکس SMC و فرمت تصویر: nexus/chart_reports.py و nexus/telegram_charts.py.
-این فایل‌ها در مخزن DIRECTION مستقل‌اند؛ هیچ فایلی در مخازن NEXUS ویرایش نمی‌شود.
-
-## ارزیابی تاریخی
-Workflow با نام `DIRECTION - Legacy MTF Walk Forward Research (manual only)` فقط برای بررسی نسخهٔ پژوهشی قبلی است و دیگر زمان‌بندی خودکار ندارد؛ خروجی آن معیار دقت موتور فعال NEXUS-aligned نیست. برای سنجش دقت موتور فعال باید بک‌تست مستقل مبتنی بر `nexus/nexus_direction_core.py` اجرا شود.
-
-## تست
-python -m unittest discover -s tests -v
+This is an initial testable scaffold, not a production-ready predictive scanner. See docs/ARCHITECTURE.md.
