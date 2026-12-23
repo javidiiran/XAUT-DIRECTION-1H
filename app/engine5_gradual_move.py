@@ -1,7 +1,6 @@
 """Engine 5: multi-horizon path persistence, efficiency and abrupt-move rejection."""
 from math import sqrt
 from app.models import EngineResult
-
 class GradualMoveEngine:
     TARGET_RETURN=0.10
     HORIZONS_HOURS=(3,6,12)
@@ -26,13 +25,16 @@ class GradualMoveEngine:
     def evaluate(self,snapshot):
         bars=sorted([x for x in snapshot.candles if x.get("resolution")=="5m"
             and x.get("time",0)+300000<=snapshot.timestamp_ms],key=lambda x:x.get("time",0))
-        metrics={f"{h}h":self._path(bars[-(h*12+1):]) for h in self.HORIZONS_HOURS}
+        metrics={}
+        for hours in self.HORIZONS_HOURS:
+            window=hours*12
+            metrics[f"{hours}h"]=self._path(bars[-(window+1):]) if len(bars)>=window+1 else None
         primary=metrics["3h"]
         base={"target_up":0.10,"target_down":-0.10,"horizon_hours":(3,12),
-              "evaluation_horizons_hours":(3,6,12),"path_metrics":metrics,
-              "btc_return_3h":snapshot.source_status.get("btc_return_3h"),
-              "relative_strength_3h":snapshot.source_status.get("relative_strength_3h"),
-              "probability_up_10pct":None,"probability_down_10pct":None}
+            "evaluation_horizons_hours":(3,6,12),"path_metrics":metrics,
+            "btc_return_3h":snapshot.source_status.get("btc_return_3h"),
+            "relative_strength_3h":snapshot.source_status.get("relative_strength_3h"),
+            "probability_up_10pct":None,"probability_down_10pct":None}
         if primary is None:
             return EngineResult("gradual_move",snapshot.symbol,snapshot.timestamp_ms,"warming_up",
                 {**base,"persistence_score":None,"efficiency_ratio":None,"gradualness_score":None,

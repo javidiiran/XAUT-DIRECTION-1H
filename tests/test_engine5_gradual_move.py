@@ -10,3 +10,5 @@ def test_gradual_path_features_and_no_fake_probability():
     assert result.status=="ready" and result.values["efficiency_ratio"]>0.9
     assert result.values["probability_up_10pct"] is None
     assert result.values["evaluation_horizons_hours"]==(3,6,12)
+    assert result.values["path_metrics"]["6h"] is None
+    assert result.values["path_metrics"]["12h"] is None
