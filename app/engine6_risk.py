@@ -50,7 +50,7 @@ class RiskClassificationEngine:
         return max(low, min(high, float(value)))
 
     @classmethod
-    def _activity_family(cls, values):
+    def _activity_family(cls, values, btc_context=None):
         # All volume/trade-count/rush measures are one correlated participation family.
         ratios = [values.get(k) for k in (
             "relative_volume", "relative_trade_count", "acceleration_ratio",
@@ -72,7 +72,15 @@ class RiskClassificationEngine:
         if not components:
             return None
         # Median of sub-signals avoids counting multiple correlated volume measures as votes.
-        return sorted(components)[len(components) // 2]
+        own_score = sorted(components)[len(components) // 2]
+        btc_volume = (btc_context or {}).get("btc_relative_volume_1m")
+        own_volume = values.get("relative_volume")
+        if isinstance(btc_volume, (int, float)) and btc_volume > 1 and isinstance(own_volume, (int, float)):
+            # Discount market-wide participation shared with BTC; retain coin-specific excess.
+            relative = float(own_volume) / float(btc_volume)
+            relative_score = cls._clamp(log2(max(1.0, relative)) / log2(3.0))
+            return 0.80 * own_score + 0.20 * relative_score
+        return own_score
 
     @classmethod
     def _flow_family(cls, values, direction):
@@ -132,8 +140,14 @@ class RiskClassificationEngine:
             if isinstance(residual, (int, float)) else None
         )
         # Blend relative strength only as a secondary coin-specific adjustment.
+        components = [(score, 0.70)]
         if relative_strength is not None:
-            score = 0.80 * score + 0.20 * relative_strength
+            components.append((relative_strength, 0.15))
+        btc_flow = context.get("btc_taker_notional_imbalance")
+        if isinstance(btc_flow, (int, float)):
+            flow_score = cls._clamp(0.5 + float(direction) * float(btc_flow) / 1.5)
+            components.append((flow_score, 0.15))
+        score = sum(value * weight for value, weight in components) / sum(weight for _, weight in components)
         return score, {
             "status": "available", "score": round(score, 4),
             "btc_trend": context.get("btc_trend"),
@@ -144,6 +158,8 @@ class RiskClassificationEngine:
             "btc_expected_asset_component_1h": expected,
             "btc_downside_asymmetry_multiplier": downside_multiplier if isinstance(beta, (int, float)) and isinstance(corr, (int, float)) and isinstance(btc_return, (int, float)) else None,
             "relative_strength_residual_1h": residual,
+            "btc_taker_notional_imbalance": context.get("btc_taker_notional_imbalance"),
+            "btc_relative_volume_1m": context.get("btc_relative_volume_1m"),
             "dependency_strength": round(dependency, 4), "basis": basis,
             "hard_veto": False,
         }
@@ -207,7 +223,7 @@ class RiskClassificationEngine:
         options = []
         for direction, label in ((1, "up"), (-1, "down")):
             flow_score = self._flow_family(fv, direction)
-            activity_score = self._activity_family(av)
+            activity_score = self._activity_family(av, btc_context)
             oi_score = self._derivatives_family(dv, direction)
             btc_score, btc_details = self._btc_family(btc_context, direction)
             path_result = self._path_family(mv.get("path_metrics", {}), direction)
