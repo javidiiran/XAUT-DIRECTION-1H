@@ -39,12 +39,13 @@ class RiskClassificationEngine:
         else:
             net=mv.get("net_return_3h");flow=fv.get("notional_imbalance")
             activity=av.get("relative_volume");trade_count=av.get("relative_trade_count")
+            micro_volume=av.get("relative_volume_30s");micro_trades=av.get("relative_trade_count_30s")
             price_direction="up" if net is not None and net>0 else "down" if net is not None and net<0 else "undetermined"
             flow_up=flow is not None and flow>0.10;flow_down=flow is not None and flow<-0.10
             flow_aligned=(price_direction=="up" and flow_up) or (price_direction=="down" and flow_down)
             flow_opposed=(price_direction=="up" and flow_down) or (price_direction=="down" and flow_up)
             if flow_aligned or flow_opposed:direction=price_direction
-            active=(activity is not None and activity>=1.5) or (trade_count is not None and trade_count>=1.5)
+            active=any(x is not None and x>=1.5 for x in (activity,trade_count,micro_volume,micro_trades))
             gradual=mv.get("gradualness_score");path=mv.get("path_metrics",{}).get("3h",{})
             retracement=path.get("retracement_fraction") if path else None;oi=dv.get("open_interest_change_fraction")
             if mv.get("abrupt_spike_flag") is True:

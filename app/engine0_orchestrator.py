@@ -9,7 +9,6 @@ from app.engine3_order_flow import OrderFlowEngine
 from app.engine4_derivatives import DerivativesEngine
 from app.engine5_gradual_move import GradualMoveEngine
 from app.engine6_risk import RiskClassificationEngine
-
 class Orchestrator:
     def __init__(self,settings,client=None,history=None,stream=None):
         self.settings=settings;self.client=client or KrakenFuturesClient(settings.base_url)
@@ -20,21 +19,18 @@ class Orchestrator:
         self.activity=ActivityAnomalyEngine(resolution="1m",baseline_bars=60,min_samples=20)
         self.flow=OrderFlowEngine();self.derivatives=DerivativesEngine()
         self.gradual=GradualMoveEngine();self.risk=RiskClassificationEngine()
-
     @staticmethod
     def _return_3h(snapshot):
-        bars=sorted([x for x in snapshot.candles if x.get("resolution")=="5m"
-            and x.get("time",0)+300000<=snapshot.timestamp_ms],key=lambda x:x["time"])
+        bars=sorted([x for x in snapshot.candles if x.get("resolution")=="5m" and
+            x.get("time",0)+300000<=snapshot.timestamp_ms],key=lambda x:x["time"])
         if len(bars)<37:return None
         start=float(bars[-37]["close"]);end=float(bars[-1]["close"])
         return end/start-1 if start>0 else None
-
     def run_once(self):
-        snapshots=self.market_engine.collect(enrich=True)
-        self.stream.start([s.symbol for s in snapshots])
+        snapshots=self.market_engine.collect(enrich=True);self.stream.start([s.symbol for s in snapshots])
         for snapshot in snapshots:
             self.stream.apply(snapshot)
-            for resolution,limit in (("1m",1800),("5m",200),("15m",100)):
+            for resolution,limit in (("30s",2400),("1m",1800),("5m",200),("15m",100)):
                 prior=self.history.load_candles(snapshot.symbol,resolution,snapshot.timestamp_ms,limit)
                 merged={c["time"]:c for c in prior}
                 merged.update({c["time"]:c for c in snapshot.candles if c.get("resolution")==resolution})
@@ -64,7 +60,6 @@ class Orchestrator:
                 "activity":event.activity_score,"flow":event.flow_score,"risk":event.risk_score,
                 "reasons":event.reasons},flush=True)
         return events
-
     def run_forever(self):
         interval=max(5,int(self.settings.scan_interval_seconds))
         while True:
@@ -72,6 +67,5 @@ class Orchestrator:
             try:self.run_once()
             except Exception as exc:print(f"scan_cycle_error={type(exc).__name__}:{exc}",flush=True)
             time.sleep(max(0.0,interval-(time.monotonic()-started)))
-
     def close(self):
         self.stream.close();self.client.close()
