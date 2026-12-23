@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv, json, math, os, statistics, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from urllib.parse import quote
 import httpx
@@ -184,6 +185,8 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,btc_trade_bins,st
         rel_count=count/cm if count is not None and cm and cm>0 else None
         cz=robust_z(float(count),[float(x) for x in prior_counts]) if count is not None else None
         ratios=[x for x in (rel1,rel7,rel_count,accel) if x is not None and x>0]
+        strongest_ratio=max(ratios) if ratios else None
+        strongest_z=max([x for x in (vz,cz) if x is not None],default=None)
         components=[]
         if ratios:components.append(clamp(math.log2(max(1.0,median(ratios)))/2))
         zs=[x for x in (vz,cz) if x is not None]
@@ -215,7 +218,10 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,btc_trade_bins,st
                 if residual is not None:btc_parts.append((clamp(0.5+direction*residual/0.04),0.15))
                 if btc_imbalance is not None:btc_parts.append((clamp(0.5+direction*btc_imbalance/1.5),0.15))
                 btc_score=sum(v*w for v,w in btc_parts)/sum(w for _,w in btc_parts)
-            eligible=pre_move and activity>=0.45 and flow>=0.55
+            extreme=(strongest_ratio is not None and strongest_ratio>=2.5) or (
+                strongest_ratio is not None and strongest_ratio>=1.8
+                and strongest_z is not None and strongest_z>=3.0)
+            eligible=pre_move and extreme and activity>=0.60 and flow>=0.62
             score_no_btc=100*(0.46*activity+0.54*flow)
             score=0.92*score_no_btc+8*btc_score if btc_score is not None else score_no_btc
             labels={}; ambiguous=False
@@ -226,7 +232,9 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,btc_trade_bins,st
                 ambiguous=ambiguous or amb
             if ambiguous:continue
             out.append({"symbol":symbol,"timestamp_ms":ts,"direction":label,
-                "activity_score":activity,"taker_imbalance":imbalance,"directional_flow_score":flow,
+                "activity_score":activity,"strongest_relative_activity":strongest_ratio,
+                "strongest_activity_robust_z":strongest_z,"extreme_participation":extreme,
+                "taker_imbalance":imbalance,"directional_flow_score":flow,
                 "btc_return_1h":br1,"btc_return_4h":br4,"btc_beta_12h":beta,
                 "btc_correlation_12h":corr,"relative_strength_residual_1h":residual,
                 "btc_relative_volume_1h":btc_rel_volume,"btc_taker_imbalance":btc_imbalance,
@@ -328,18 +336,28 @@ def _rank_top_ten(subset):
     for x in subset:
         x["top10_btc_ranked"]=False
         x["top10_unadjusted"]=False
-    for ts in sorted({x["timestamp_ms"] for x in subset}):
+    local_zone=ZoneInfo("Asia/Tehran")
+    days=sorted({datetime.fromtimestamp(x["timestamp_ms"]/1000,local_zone).date().isoformat()
+                 for x in subset})
+    for day in days:
         for direction in ("up","down"):
-            day=[x for x in subset if x["timestamp_ms"]==ts
-                 and x["direction"]==direction and x["activity_plus_flow"]]
-            for key,score_key in (("top10_btc_ranked","candidate_score"),
-                                  ("top10_unadjusted","candidate_score_no_btc")):
-                for x in sorted(day,key=lambda z:z[score_key],reverse=True)[:10]:
-                    x[key]=True
-    for x in subset:
-        x.setdefault("top10_btc_ranked",False)
-        x.setdefault("top10_unadjusted",False)
-
+            cohort=[x for x in subset if
+                datetime.fromtimestamp(x["timestamp_ms"]/1000,local_zone).date().isoformat()==day
+                and x["direction"]==direction and x["activity_plus_flow"]]
+            best={}
+            for x in cohort:
+                symbol=x["symbol"]
+                if symbol not in best or x["candidate_score"]>best[symbol]["candidate_score"]:
+                    best[symbol]=x
+            for x in sorted(best.values(),key=lambda z:z["candidate_score"],reverse=True)[:10]:
+                x["top10_btc_ranked"]=True
+            best_no_btc={}
+            for x in cohort:
+                symbol=x["symbol"]
+                if symbol not in best_no_btc or x["candidate_score_no_btc"]>best_no_btc[symbol]["candidate_score_no_btc"]:
+                    best_no_btc[symbol]=x
+            for x in sorted(best_no_btc.values(),key=lambda z:z["candidate_score_no_btc"],reverse=True)[:10]:
+                x["top10_unadjusted"]=True
 
 def _summarize_split(subset):
     report={}
