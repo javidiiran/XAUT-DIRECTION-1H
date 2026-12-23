@@ -15,9 +15,9 @@ Do not force five picks: return fewer when evidence is weak or data quality is i
 ## Engines and contracts
 - Engine 0 orchestrates collection, streaming, persistence, freshness, reconnect and deduplication. It does not create indicators.
 - Engine 1 collects the tradeable Futures instrument/ticker universe via REST, then subscribes to trade and L2 book for all eligible contracts over Kraken Unified WebSocket v2. It timestamps and normalizes data.
-- Engine 2 detects each contract's participation anomaly against its own completed 1m history: relative volume, relative trade count and 3-bar acceleration.
-- Engine 3 calculates taker-side imbalance, CVD, equal-volume VPIN and L2 OFI. OFI is emitted only from checksum-valid incremental book updates.
-- Engine 4 measures OI/funding changes against persisted observations and reports liquidation flow. OI growth is not interpreted as a direction by itself.
+- Engine 2 detects each contract's participation anomaly against its own completed 30s and 1m history: relative volume, relative trade count, median/MAD robust anomalies, 3-bar acceleration and rush-trade descriptors.
+- Engine 3 calculates taker-side imbalance, CVD, persistent equal-volume VPIN buckets with per-contract VPIN anomaly context, and L2 OFI. OFI is emitted only from checksum-valid incremental book updates.
+- Engine 4 measures OI/funding changes over 5m, 15m and 1h against timestamped persisted observations and reports liquidation flow when the feed exposes it. OI growth is not interpreted as a direction by itself.
 - Engine 5 describes 3h/6h/12h price paths using directional persistence, path efficiency, retracement, realized volatility and largest-bar share. It does not emit a forward probability.
 - Engine 6 applies hard data-quality/liquidity gates and classifies monitoring, early anomaly, directional impulse, sustained move candidate, abrupt move and liquidation/squeeze.
 
