@@ -1,5 +1,5 @@
 from research.kraken_weekly_walkforward import (
-    aggregate_executions, future_label, beta_corr, metric
+    aggregate_executions, future_label, beta_corr, metric, is_crypto_contract
 )
 
 
@@ -65,3 +65,10 @@ def test_metrics_report_false_alerts_and_lead_time():
     result=metric(rows,"signal","hit_12h")
     assert result["tp"] == 1 and result["fp"] == 1
     assert result["mean_minutes_to_target"] == 35
+
+
+def test_crypto_universe_excludes_tradfi_futures():
+    assert is_crypto_contract({"symbol":"PF_XBTUSD","tradeable":True,"tradfi":False})
+    assert not is_crypto_contract({"symbol":"PF_AAPLXUSD","tradeable":True,"tradfi":True})
+    assert not is_crypto_contract({"symbol":"PF_WTIOILUSD","tradeable":True,"tradfi":True})
+    assert not is_crypto_contract({"symbol":"PF_XBTUSD","tradeable":False,"tradfi":False})
