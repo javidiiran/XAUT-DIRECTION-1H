@@ -97,10 +97,11 @@ class ActivityAnomalyEngine:
                 continue
         if len(notionals) < 20:
             return {"trade_rate_1m": None, "rush_trade_count_1m": None,
-                    "rush_trade_share_1m": None, "median_trade_notional": None,
+                    "rush_trade_share_1m": None, "rush_trade_notional_share_1m": None,
+                    "median_trade_notional": None, "median_recent_trade_notional": None,
                     "intertrade_seconds_median": None}
         cutoff = snapshot.timestamp_ms - 60000
-        recent = [x for x in notionals if x[0] >= cutoff]
+        recent = [x for x in notionals if cutoff <= x[0] <= snapshot.timestamp_ms]
         sizes = [x[1] for x in notionals]
         threshold = sorted(sizes)[min(len(sizes) - 1, int(0.95 * (len(sizes) - 1)))]
         rush = [x for x in recent if x[1] >= threshold]
