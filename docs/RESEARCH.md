@@ -5,7 +5,7 @@ The scanner translates published research into measurable features, not universa
 ## Pattern A — order-flow toxicity and VPIN
 Easley, Lopez de Prado and O'Hara introduced VPIN as a volume-time order-flow-toxicity measure using buy/sell classified volume. The implementation uses Kraken taker-side trade classification and equal-volume buckets. VPIN is a context feature, never a direction vote by itself.
 
-Important counter-evidence: Andersen and Bondarenko report that VPIN's apparent forecasting value can be mechanically related to trading intensity and that it may not predict volatility robustly. The scanner must compare VPIN against simpler volume and imbalance baselines and test incremental out-of-sample value before assigning it weight.
+Important counter-evidence: Andersen and Bondarenko report that VPIN's apparent forecasting value can be mechanically related to trading intensity and that it may not predict volatility robustly. The scanner must compare VPIN against simpler volume and imbalance baselines and test incremental out-of-sample value before assigning it weight. The user's target is not pump-origin classification or a fixed pre-announcement lead: rank at most five strongest long/short candidates for a further >10% move over the next 12 hours. A candidate may be detected before the move or after its first 5%; continuation capacity and remaining runway matter more than origin.
 
 ## Pattern B — high-frequency pump/dump early detection
 Fantazzini and Xiao (2023) study high-frequency pump/dump detection with 30-second chunks and a 1-hour moving window, reporting an experimental setup that flags events up to about 60 minutes before public announcement. This is not a guaranteed lead time and was not a Kraken Futures gradual-move study. It motivates short-interval trade intensity, volume acceleration and early-warning labels; the scanner starts with completed 1-minute bars plus raw trades and will evaluate 30-second aggregation in replay.
@@ -30,5 +30,5 @@ Li, Shin and Wang document short-lived price/volume/volatility episodes followed
 - VPIN is a candidate toxicity feature and must be benchmarked against volume, trade count and signed imbalance.
 - Social/media and market-cap factors are intentionally absent from the live scanner until reliable data sources and timestamped historical archives are available.
 - Pump/dump labels and gradual plus/minus 10 percent labels are distinct tasks. Do not train on coordinated pump labels and claim that the model predicts organic gradual moves.
-- A 30–60 minute lead time is an evaluation target, not a hard-coded guarantee.
+- A 30–60 minute lead time is not a selection requirement. Evaluate it as a descriptive metric only; primary evaluation is the 12-hour forward continuation outcome, including candidates detected after an initial 5% move.
 - Use chronological splits with an embargo at least as long as the forward label horizon. Random splits leak overlapping future paths.
