@@ -38,7 +38,8 @@ class OrderFlowEngine:
         cvd_delta=new_cvd_delta if new_count else None
         if cvd_delta is not None: self._cvd[snapshot.symbol]=self._cvd.get(snapshot.symbol,0.0)+cvd_delta
         cvd=self._cvd.get(snapshot.symbol)
-        # VPIN uses equal-volume buckets (not equal-notional buckets).\n        bucket_size=total_trade_qty/self.bucket_count if total_trade_qty else 0
+        # VPIN uses equal-volume buckets (not equal-notional buckets).
+        bucket_size=total_trade_qty/self.bucket_count if total_trade_qty else 0
         buckets=[]; b=s=used=0.0
         if bucket_size:
             for value,side in valid:
