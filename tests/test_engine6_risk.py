@@ -20,24 +20,25 @@ def _event(symbol, net, path_direction, activity_ratio=2.5, flow=None, retrace=0
                        "path_efficiency": 0.7, "retracement_fraction": retrace,
                        "direction": path_direction}
             }}},
-            "activity": {"values": {"relative_volume": activity_ratio}},
-            "order_flow": {"values": {"notional_imbalance": flow}},
+            "activity": {"values": {"relative_volume": activity_ratio,
+                "relative_trade_count": activity_ratio,
+                "relative_volume_30s": activity_ratio,
+                "volume_robust_z_30s": 4.0}},
+            "order_flow": {"values": {"notional_imbalance": flow,
+                "ofi": (1 if path_direction > 0 else -1) if flow is not None else None}},
             "derivatives": {"values": {"open_interest_change_fraction": None}},
         })
 
 
-def test_already_moved_six_percent_can_still_qualify_for_continuation():
+def test_materially_expanded_price_path_is_not_a_pre_move_candidate():
     engine = RiskClassificationEngine()
-    candidate = engine._continuation_candidate(_event("PF_UP", 0.06, 1))
-    assert candidate is not None
-    assert candidate["eligible"] is True
-    assert candidate["direction"] == "up"
-    assert candidate["score_type"] == "heuristic_evidence_rank_not_probability"
+    candidate = engine._continuation_candidate(_event("PF_UP", 0.06, 1, flow=0.65))
+    assert candidate is None
 
 
 def test_bearish_path_is_ranked_using_direction_relative_persistence():
     engine = RiskClassificationEngine()
-    candidate = engine._continuation_candidate(_event("PF_DOWN", -0.07, -1))
+    candidate = engine._continuation_candidate(_event("PF_DOWN", -0.007, -1, flow=-0.65))
     assert candidate is not None
     assert candidate["direction"] == "down"
 
@@ -49,7 +50,7 @@ def test_no_independent_confirmation_means_no_candidate():
     assert candidate is None
 
 
-def test_rank_all_candidates_and_flag_top_five_indicator_leaders():
+def test_rank_all_candidates_and_flag_top_ten_separately_by_direction():
     events = []
     for i in range(8):
         event = _event(f"PF_{i}", 0.04 + i * 0.005, 1, activity_ratio=1.5 + i)
@@ -60,8 +61,15 @@ def test_rank_all_candidates_and_flag_top_five_indicator_leaders():
     ranked = RiskClassificationEngine.rank_candidates(events)
     assert len(ranked) == 8
     assert ranked[0]["symbol"] == "PF_7"
-    assert [x["market_rank"] for x in ranked] == list(range(1, 9))
-    assert sum(x["top_five_indicator_leader"] for x in ranked) == 5
+    assert [x["directional_market_rank"] for x in ranked] == list(range(1, 9))
+    assert sum(x["top_ten_daily_leader"] for x in ranked) == 8
+    down = _event("PF_SHORT", -0.001, -1, flow=-0.65)
+    down.evidence["continuation_candidate"] = {
+        "eligible": True, "ranking_score": 80, "direction": "down"
+    }
+    mixed = RiskClassificationEngine.rank_candidates(events + [down])
+    assert sum(x["top_ten_daily_leader"] for x in mixed if x["direction"] == "up") == 8
+    assert sum(x["top_ten_daily_leader"] for x in mixed if x["direction"] == "down") == 1
 
 
 def test_pre_move_candidate_uses_activity_and_directional_orderflow_without_large_price_move():
