@@ -140,7 +140,7 @@ def beta_corr(asset_ret,btc_ret,ts):
 
 def future_label(rows,i,direction,horizon):
     start=rows[i]["close"]
-    if start<=0 or i+horizon>=len(rows):return None,False
+    if start<=0 or i+horizon>=len(rows):return None,False,None
     up=down=None
     for j in range(i+1,i+horizon+1):
         hit_up=rows[j]["high"]/start-1>=TARGET
@@ -148,9 +148,11 @@ def future_label(rows,i,direction,horizon):
         if hit_up and up is None:up=j
         if hit_down and down is None:down=j
         if hit_up or hit_down:break
-    if up is not None and down is not None and up==down:return None,True
-    if direction>0:return up is not None and (down is None or up<down),False
-    return down is not None and (up is None or down<up),False
+    if up is not None and down is not None and up==down:return None,True,None
+    first=up if direction>0 else down
+    opposite=down if direction>0 else up
+    hit=first is not None and (opposite is None or first<opposite)
+    return hit,False,((first-i)*5 if hit else None)
 
 def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,start_ms,end_ms):
     if len(candles)<180:return []
@@ -201,8 +203,10 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,start_ms,end_ms):
             score=0.92*score_no_btc+8*btc_score if btc_score is not None else score_no_btc
             labels={}; ambiguous=False
             for hours in (3,6,12):
-                y,amb=future_label(candles,i,direction,hours*12)
-                labels[f"hit_{hours}h"]=y; ambiguous=ambiguous or amb
+                y,amb,minutes=future_label(candles,i,direction,hours*12)
+                labels[f"hit_{hours}h"]=y
+                labels[f"minutes_to_hit_{hours}h"]=minutes
+                ambiguous=ambiguous or amb
             if ambiguous:continue
             out.append({"symbol":symbol,"timestamp_ms":ts,"direction":label,
                 "activity_score":activity,"taker_imbalance":imbalance,"directional_flow_score":flow,
@@ -255,7 +259,10 @@ def metric(rows,signal,label):
     return {"n":len(vals),"signals":tp+fp,"tp":tp,"fp":fp,"fn":fn,"tn":tn,
         "precision":precision,"recall":recall,"false_alert_rate":fp/(fp+tn) if fp+tn else 0,
         "balanced_accuracy":(recall+specificity)/2,
-        "f1":2*precision*recall/(precision+recall) if precision+recall else 0}
+        "f1":2*precision*recall/(precision+recall) if precision+recall else 0,
+        "mean_minutes_to_target":statistics.mean([x[f"minutes_to_hit_{label.split('_')[1]}"] for x in vals
+            if x.get(signal) and x.get(label) and x.get(f"minutes_to_hit_{label.split('_')[1]}") is not None])
+            if any(x.get(signal) and x.get(label) and x.get(f"minutes_to_hit_{label.split('_')[1]}") is not None for x in vals) else None}
 
 def walk_forward(rows):
     ts=sorted({x["timestamp_ms"] for x in rows})
@@ -281,6 +288,14 @@ def walk_forward(rows):
             report[name][f"activity_plus_taker_flow_{h}h"]=metric(subset,"activity_plus_flow",f"hit_{h}h")
             report[name][f"top5_btc_adjusted_{h}h"]=metric(subset,"top5_btc_ranked",f"hit_{h}h")
             report[name][f"top5_without_btc_{h}h"]=metric(subset,"top5_unadjusted",f"hit_{h}h")
+            for direction in ("up","down"):
+                directional=[x for x in subset if x["direction"]==direction]
+                report[name][f"{direction}_activity_flow_{h}h"]=metric(directional,"activity_plus_flow",f"hit_{h}h")
+            for regime, predicate in (("btc_bull",lambda x:x.get("btc_return_4h") is not None and x["btc_return_4h"]>0.01),
+                                      ("btc_bear",lambda x:x.get("btc_return_4h") is not None and x["btc_return_4h"]<-0.01),
+                                      ("btc_neutral",lambda x:x.get("btc_return_4h") is not None and abs(x["btc_return_4h"])<=0.01)):
+                regime_rows=[x for x in subset if predicate(x)]
+                report[name][f"{regime}_activity_flow_{h}h"]=metric(regime_rows,"activity_plus_flow",f"hit_{h}h")
     return report
 
 def main():
