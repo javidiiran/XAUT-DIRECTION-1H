@@ -72,3 +72,13 @@ def test_crypto_universe_excludes_tradfi_futures():
     assert not is_crypto_contract({"symbol":"PF_AAPLXUSD","tradeable":True,"tradfi":True})
     assert not is_crypto_contract({"symbol":"PF_WTIOILUSD","tradeable":True,"tradfi":True})
     assert not is_crypto_contract({"symbol":"PF_XBTUSD","tradeable":False,"tradfi":False})
+
+
+
+def test_future_label_rejects_gapped_forward_candles():
+    rows=_bars([100.0]*14)
+    rows[5]["time"] += 300000
+    hit, ambiguous, minutes=future_label(rows,0,1,12)
+    assert hit is None
+    assert ambiguous is False
+    assert minutes is None
