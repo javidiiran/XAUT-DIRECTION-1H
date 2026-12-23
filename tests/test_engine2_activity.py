@@ -29,3 +29,24 @@ def test_micro_activity_uses_completed_30_second_bars():
     assert result.values["relative_volume_30s"]==3
     assert result.values["relative_trade_count_30s"]==3
     assert "30s_volume_anomaly" in result.reasons
+
+
+def test_activity_exposes_robust_anomaly_and_longer_30s_context():
+    candles = []
+    for i in range(150):
+        volume = 100.0 if i < 149 else 500.0
+        trades = 10.0 if i < 149 else 45.0
+        candles.append({"time": i * 30000, "open": 1, "high": 1, "low": 1,
+                        "close": 1, "volume": volume, "trades": trades,
+                        "resolution": "30s"})
+    snapshot = MarketSnapshot("PF_TESTUSD", 150 * 30000, candles=candles)
+    result = ActivityAnomalyEngine(
+        resolution="1m", baseline_bars=60, min_samples=20,
+        micro_baseline_bars=120, micro_min_samples=40,
+        long_micro_baseline_bars=840
+    ).evaluate(snapshot)
+    assert result.values["relative_volume_30s"] == 5.0
+    assert result.values["relative_trade_count_30s"] == 4.5
+    assert result.values["relative_volume_30s_7h"] == 5.0
+    assert result.values["volume_robust_z_30s"] is None or result.values["volume_robust_z_30s"] > 0
+    assert result.values["baseline_design"].startswith("per_contract_median_and_MAD")
