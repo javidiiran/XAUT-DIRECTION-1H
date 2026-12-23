@@ -75,26 +75,33 @@ class RiskClassificationEngine:
 
     @classmethod
     def _flow_family(cls, values, direction):
-        parts = []
+        # Trade-flow imbalance gets priority; L2 OFI is complementary confirmation.
         imbalance = values.get("notional_imbalance")
+        trade_score = None
         if isinstance(imbalance, (int, float)):
             aligned = float(imbalance) * direction
-            parts.append(cls._clamp((aligned + 0.10) / 0.70))
+            trade_score = cls._clamp((aligned + 0.10) / 0.70)
         ofi = values.get("ofi")
-        if isinstance(ofi, (int, float)):
-            # OFI is a separate microstructure measure; normalize its sign only.
-            parts.append(1.0 if ofi * direction > 0 else 0.0)
-        if not parts:
+        book_score = (1.0 if ofi * direction > 0 else 0.0) if isinstance(ofi, (int, float)) else None
+        if trade_score is None and book_score is None:
             return None
-        return sum(parts) / len(parts)
+        if trade_score is None:
+            return book_score
+        if book_score is None:
+            return trade_score
+        return 0.75 * trade_score + 0.25 * book_score
 
     @classmethod
     def _derivatives_family(cls, values, direction):
-        oi = values.get("open_interest_change_fraction")
-        if not isinstance(oi, (int, float)):
+        # Multi-window OI changes are correlated: combine as one family by median.
+        changes = [values.get(k) for k in (
+            "open_interest_change_5m", "open_interest_change_15m",
+            "open_interest_change_1h", "open_interest_change_fraction")]
+        changes = [float(x) * direction for x in changes if isinstance(x, (int, float))]
+        if not changes:
             return None
-        # OI expansion aligned with price is supportive, not a standalone trigger.
-        aligned = float(oi) * direction
+        aligned = sorted(changes)[len(changes) // 2]
+        # OI expansion aligned with price/flow is supportive, never a direction vote alone.
         return cls._clamp((aligned + 0.01) / 0.06)
 
     @classmethod
