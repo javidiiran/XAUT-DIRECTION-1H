@@ -4,7 +4,7 @@
 Detect developing, gradual Kraken Futures price paths reaching +10% or -10% over 3h/6h/12h. A 30–60 minute lead is an empirical objective, not a promise. Reject one-bar jumps and identify squeeze/liquidation events separately.
 
 ## Research patterns translated into features
-1. VPIN / order-flow toxicity: equal-notional buckets of trades classified by taker side.
+1. VPIN / order-flow toxicity: equal-volume buckets of trades classified by taker side.
 2. Pump/dump detection on short sampling intervals: high-frequency trade count, relative volume, abnormal participation and price-jump contribution. Prior studies' specific sampling and lead-time results are not universal thresholds.
 3. High-frequency price-jump context: spread, depth, trade intensity, aggressor imbalance, realized volatility and discontinuous price changes.
 4. Small-cap pump context: lower liquidity, thinner depth, relative activity and volatility. Social/market-cap data are not inferred where Kraken Futures does not provide a reliable source.
