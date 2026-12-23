@@ -10,17 +10,26 @@ class Orchestrator:
     def __init__(self, settings):
         self.settings = settings
         self.client = KrakenFuturesClient(settings.base_url)
-        self.market_engine = MarketDataEngine(self.client)
+        self.market_engine = MarketDataEngine(
+            self.client,
+            enrichment_limit=settings.enrichment_limit,
+            candle_count=settings.candle_count,
+            min_quote_volume_usd=settings.min_quote_volume_usd,
+        )
         self.engines = [ActivityAnomalyEngine(), OrderFlowEngine(), DerivativesEngine(), GradualMoveEngine()]
         self.risk_engine = RiskClassificationEngine()
 
     def run_once(self):
-        snapshots = self.market_engine.collect()
-        events = []
-        for snapshot in snapshots:
-            results = [engine.evaluate(snapshot) for engine in self.engines]
-            results.append(self.risk_engine.evaluate(snapshot))
-            events.append(self.risk_engine.classify(snapshot, results))
-        for event in events:
-            print(event)
-        return events
+        try:
+            snapshots = self.market_engine.collect(enrich=True)
+            print(f"Engine 1: received {len(snapshots)} tradeable Kraken Futures contracts")
+            events = []
+            for snapshot in snapshots:
+                results = [engine.evaluate(snapshot) for engine in self.engines]
+                results.append(self.risk_engine.evaluate(snapshot))
+                events.append(self.risk_engine.classify(snapshot, results))
+            for event in events:
+                print(event)
+            return events
+        finally:
+            self.client.close()
