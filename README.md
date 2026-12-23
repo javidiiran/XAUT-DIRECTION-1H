@@ -39,3 +39,8 @@ Python 3.11+: `pip install -r requirements.txt`; `python -m app`; tests: `pytest
 
 ## Readiness
 This is the first integrated research architecture, not yet a validated trading signal. Production readiness still requires live Kraken connection verification, historical replay/backtests, parameter calibration across regimes and long-running reconnect/data-gap tests.
+
+
+## Final candidate-selection objective
+
+The scanner does **not** target a fixed daily output count or a hard cap of five symbols. It evaluates every eligible Kraken Futures contract and ranks both bullish and bearish candidates by research-grounded evidence of a further directional move exceeding 10% within the next 12 hours. The desired candidates are those whose feature changes place them among the five strongest qualifying setups in the market-wide ranking. Five is a rank threshold/reference, not an output quota: return every candidate that genuinely meets the qualifying top-five evidence standard, and return fewer when fewer qualify. Do not force-fill. A move may be pre-breakout or already underway (including after its first 5%); manipulation status and exact entry timing are not selection requirements. Penalize exhausted moves and insufficient remaining runway. Rank continuation potential, not past return alone. Keep bullish and bearish rankings explicit and preserve per-feature evidence; do not double-count correlated features or present uncalibrated scores as probabilities.
