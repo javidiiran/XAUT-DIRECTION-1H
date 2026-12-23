@@ -83,6 +83,34 @@ class RiskClassificationEngine:
         return own_score
 
     @classmethod
+    def _extreme_participation(cls, values):
+        """Require a genuinely unusual participation burst, not a mild drift."""
+        ratios = [values.get(k) for k in (
+            "relative_volume", "relative_trade_count", "relative_volume_30s",
+            "relative_trade_count_30s", "relative_volume_30s_7h",
+            "relative_trade_count_30s_7h")]
+        ratios = [float(x) for x in ratios if isinstance(x, (int, float)) and x > 0]
+        robust = [values.get(k) for k in (
+            "volume_robust_z_30s", "trade_count_robust_z_30s",
+            "volume_robust_z_30s_7h", "trade_count_robust_z_30s_7h")]
+        robust = [float(x) for x in robust if isinstance(x, (int, float))]
+        rush = values.get("rush_trade_share_1m")
+        strongest_ratio = max(ratios) if ratios else None
+        strongest_z = max(robust) if robust else None
+        # Extreme if a participation measure is >=2.5x its own baseline,
+        # or >=1.8x with a robust >=3 MAD-standardized shock.
+        extreme = bool(
+            (strongest_ratio is not None and strongest_ratio >= 2.5)
+            or (strongest_ratio is not None and strongest_ratio >= 1.8
+                and strongest_z is not None and strongest_z >= 3.0)
+            or (isinstance(rush, (int, float)) and rush >= 0.15
+                and strongest_ratio is not None and strongest_ratio >= 2.0)
+        )
+        return extreme, {"strongest_relative_activity": strongest_ratio,
+                         "strongest_robust_z": strongest_z,
+                         "rush_trade_share_1m": rush}
+
+    @classmethod
     def _flow_family(cls, values, direction):
         # Trade-flow imbalance gets priority; L2 OFI is complementary confirmation.
         imbalance = values.get("notional_imbalance")
@@ -237,15 +265,22 @@ class RiskClassificationEngine:
             # coin-specific confirmations. They must never manufacture eligibility.
             confirmations = sum(1 for k in ("activity", "order_flow", "derivatives")
                                 if available.get(k) is not None and available[k] >= 0.35)
-            # Before a large price move, require BOTH abnormal participation and aligned order flow.
-            # Once a directional path exists, one independent confirmation is sufficient.
+            # This scanner is a pre-main-move hunter: allow a small initial move,
+            # but reject candidates whose 3h path has already expanded materially.
             pre_move = path_result is None or abs(float(path.get("net_return", 0.0))) < 0.02
-            if pre_move:
-                if activity_score is None or activity_score < 0.45 or flow_score is None or flow_score < 0.55:
-                    continue
-                if confirmations < 2:
-                    continue
-            elif path_score is None or confirmations < 1:
+            extreme_participation, anomaly_details = self._extreme_participation(av)
+            if not pre_move:
+                continue
+            if (not extreme_participation or activity_score is None or activity_score < 0.60
+                    or flow_score is None or flow_score < 0.62):
+                continue
+            # At least one second, non-price confirmation must support the
+            # activity+signed-flow pair: L2 OFI, OI/derivatives, or toxicity context.
+            supporting = any(
+                isinstance(value, (int, float)) and value >= 0.60
+                for value in (oi_score, self._toxicity_context(fv))
+            ) or isinstance(fv.get("ofi"), (int, float)) and float(fv["ofi"]) * direction > 0
+            if confirmations < 2 or not supporting:
                 continue
             weights = {"price_path": 0.30, "activity": 0.23, "order_flow": 0.27,
                        "derivatives": 0.08, "toxicity_context": 0.04,
@@ -261,7 +296,7 @@ class RiskClassificationEngine:
             if opposing_flow:
                 exhaustion += 0.35
             final_score = raw_score * (1.0 - min(0.65, exhaustion))
-            if final_score < self.min_candidate_score:
+            if final_score < max(self.min_candidate_score, 60.0):
                 continue
             options.append({
                 "eligible": True, "direction": label, "ranking_score": round(final_score, 2),
@@ -274,6 +309,8 @@ class RiskClassificationEngine:
                 "retracement_fraction": retrace,
                 "exhaustion_penalty_fraction": round(exhaustion, 3),
                 "independent_confirmation_families": confirmations,
+                "extreme_participation_gate": anomaly_details,
+                "pre_main_move_only": True,
                 "family_scores": {k: round(v, 4) if v is not None else None for k, v in families.items()},
                 "missing_families": [k for k, v in families.items() if v is None],
                 "bitcoin_context": btc_details,
@@ -333,14 +370,21 @@ class RiskClassificationEngine:
 
     @staticmethod
     def rank_candidates(events):
-        """Rank every qualifying symbol; flag the five strongest indicator-change leaders."""
+        """Keep all qualified candidates; flag top ten independently in each direction."""
         candidates = []
         for event in events:
             candidate = event.evidence.get("continuation_candidate", {})
             if candidate.get("eligible"):
                 candidates.append({"symbol": event.symbol, **candidate})
-        candidates.sort(key=lambda x: x["ranking_score"], reverse=True)
-        for rank, candidate in enumerate(candidates, 1):
-            candidate["market_rank"] = rank
-            candidate["top_five_indicator_leader"] = rank <= 5
+        for direction in ("up", "down"):
+            directional = sorted(
+                (x for x in candidates if x.get("direction") == direction),
+                key=lambda x: x["ranking_score"], reverse=True)
+            for rank, candidate in enumerate(directional, 1):
+                candidate["directional_market_rank"] = rank
+                candidate["top_ten_daily_leader"] = rank <= 10
+                candidate["top_five_indicator_leader"] = rank <= 5
+        candidates.sort(key=lambda x: (
+            0 if x.get("direction") == "up" else 1,
+            x.get("directional_market_rank", 10**9)))
         return candidates
