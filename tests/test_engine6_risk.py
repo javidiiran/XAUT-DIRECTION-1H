@@ -49,24 +49,31 @@ def test_no_independent_confirmation_means_no_candidate():
     assert candidate is None
 
 
-def test_rank_is_global_top_five_and_does_not_force_fill():
+def test_rank_all_candidates_and_flag_top_five_indicator_leaders():
     events = []
-    for i in range(7):
+    for i in range(8):
         event = _event(f"PF_{i}", 0.04 + i * 0.005, 1, activity_ratio=1.5 + i)
         event.evidence["continuation_candidate"] = {
             "eligible": True, "ranking_score": 50 + i, "direction": "up"
         }
         events.append(event)
-    ranked = RiskClassificationEngine.rank_candidates(events, limit=5)
-    assert len(ranked) == 5
-    assert ranked[0]["symbol"] == "PF_6"
-    assert ranked[-1]["symbol"] == "PF_2"
-    assert [x["market_rank"] for x in ranked] == [1, 2, 3, 4, 5]
+    ranked = RiskClassificationEngine.rank_candidates(events)
+    assert len(ranked) == 8
+    assert ranked[0]["symbol"] == "PF_7"
+    assert [x["market_rank"] for x in ranked] == list(range(1, 9))
+    assert sum(x["top_five_indicator_leader"] for x in ranked) == 5
 
 
-def test_fewer_than_five_qualifiers_returns_only_real_candidates():
-    event = _event("PF_ONLY", 0.06, 1)
-    event.evidence["continuation_candidate"] = {
-        "eligible": True, "ranking_score": 70, "direction": "up"
-    }
-    assert len(RiskClassificationEngine.rank_candidates([event], limit=5)) == 1
+def test_pre_move_candidate_uses_activity_and_directional_orderflow_without_large_price_move():
+    engine = RiskClassificationEngine()
+    event = _event("PF_PREMOVE", 0.003, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
+    candidate = engine._continuation_candidate(event)
+    assert candidate is not None
+    assert candidate["candidate_stage"] == "pre_move_pressure"
+    assert candidate["direction"] == "up"
+
+
+def test_no_candidate_without_directional_flow_before_price_expansion():
+    engine = RiskClassificationEngine()
+    event = _event("PF_NO_DIRECTION", 0.001, 1, activity_ratio=3.0, flow=None, retrace=0.0)
+    assert engine._continuation_candidate(event) is None
