@@ -16,7 +16,7 @@ def _event(symbol, net, path_direction, activity_ratio=2.5, flow=None, retrace=0
         evidence={
             "risk": {"values": {"data_quality_gate": "usable"}},
             "gradual_move": {"values": {"path_metrics": {
-                "3h": {"net_return": net, "signed_persistence": 0.8,
+                "3h": {"net_return": net, "signed_persistence": 0.8 if path_direction > 0 else -0.8,
                        "path_efficiency": 0.7, "retracement_fraction": retrace,
                        "direction": path_direction}
             }}},
