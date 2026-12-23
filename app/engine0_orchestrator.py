@@ -54,11 +54,18 @@ class Orchestrator:
             results=[self.activity.evaluate(snapshot),self.flow.evaluate(snapshot),
                 self.derivatives.evaluate(snapshot,prior),self.gradual.evaluate(snapshot),self.risk.evaluate(snapshot)]
             event=self.risk.classify(snapshot,results)
-            event.evidence={r.engine:{"status":r.status,"values":r.values,"reasons":r.reasons} for r in results}
             self.history.save(snapshot);self.history.save_event(event);events.append(event)
             print({"symbol":event.symbol,"direction":event.direction,"class":event.event_class,
                 "activity":event.activity_score,"flow":event.flow_score,"risk":event.risk_score,
+                "candidate":event.evidence.get("continuation_candidate"),
                 "reasons":event.reasons},flush=True)
+        # One global market ranking across all scanned Kraken Futures contracts.
+        ranked=self.risk.rank_candidates(events,limit=5)
+        for event in events:
+            event.evidence["market_wide_top_five"] = ranked
+            self.history.save_event(event)
+        print({"market_wide_continuation_top_five":ranked,
+            "note":"heuristic evidence ranking, not calibrated probability; fewer than five are returned when fewer qualify"},flush=True)
         return events
     def run_forever(self):
         interval=max(5,int(self.settings.scan_interval_seconds))
