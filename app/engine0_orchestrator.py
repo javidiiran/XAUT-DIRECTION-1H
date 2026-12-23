@@ -57,10 +57,33 @@ class Orchestrator:
                 rank=sum(1 for v in volumes if v<=snapshot.quote_volume)-1
                 snapshot.source_status["quote_volume_percentile"]=rank/max(1,len(volumes)-1)
             else:snapshot.source_status["quote_volume_percentile"]=None
+        # Compute BTC's own live activity and taker-flow once per cycle, then
+        # expose them as market-wide context to every altcoin's feature interpretation.
+        btc_activity_result=self.activity.evaluate(btc) if btc else None
+        btc_flow_result=self.flow.evaluate(btc) if btc else None
+        btc_market_context={}
+        if btc_activity_result and btc_flow_result:
+            ba=btc_activity_result.values; bf=btc_flow_result.values
+            btc_market_context={
+                "btc_relative_volume_1m":ba.get("relative_volume"),
+                "btc_relative_trade_count_1m":ba.get("relative_trade_count"),
+                "btc_activity_anomaly_score":ba.get("activity_score"),
+                "btc_taker_notional_imbalance":bf.get("notional_imbalance"),
+                "btc_taker_trade_imbalance":bf.get("trade_imbalance"),
+                "btc_order_flow_imbalance":bf.get("ofi"),
+                "btc_cvd_delta":bf.get("cvd_delta"),
+                "btc_vpin":bf.get("vpin"),
+            }
+        for snapshot in snapshots:
+            snapshot.source_status.setdefault("btc_context",{}).update(btc_market_context)
         events=[]
         for snapshot in snapshots:
             prior=self.history.recent(snapshot.symbol,snapshot.timestamp_ms,limit=500)
-            results=[self.activity.evaluate(snapshot),self.flow.evaluate(snapshot),
+            activity_result=(btc_activity_result if btc and snapshot.symbol==btc.symbol
+                             else self.activity.evaluate(snapshot))
+            flow_result=(btc_flow_result if btc and snapshot.symbol==btc.symbol
+                         else self.flow.evaluate(snapshot))
+            results=[activity_result,flow_result,
                 self.derivatives.evaluate(snapshot,prior),self.gradual.evaluate(snapshot),self.risk.evaluate(snapshot)]
             event=self.risk.classify(snapshot,results)
             self.history.save(snapshot);self.history.save_event(event);events.append(event)
