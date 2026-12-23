@@ -154,9 +154,13 @@ def future_label(rows,i,direction,horizon):
     hit=first is not None and (opposite is None or first<opposite)
     return hit,False,((first-i)*5 if hit else None)
 
-def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,start_ms,end_ms):
+def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,btc_trade_bins,start_ms,end_ms):
     if len(candles)<180:return []
     asset_ret=returns_map(candles); btc_by_time={x["time"]:x for x in btc_rows}; out=[]
+    btc_volume_by_time={}
+    for bi in range(12,len(btc_rows)):
+        current=btc_rows[bi]; baseline=median([x["volume"] for x in btc_rows[bi-12:bi]])
+        btc_volume_by_time[current["time"]]=(current["volume"]/baseline if baseline and baseline>0 else None)
     for i,bar in enumerate(candles):
         ts=bar["time"]
         if ts<start_ms or ts>end_ms-HORIZON_BARS*BAR_MS or i<145:continue
@@ -181,6 +185,10 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,start_ms,end_ms):
         zs=[x for x in (vz,cz) if x is not None]
         if zs:components.append(clamp(max(zs)/5))
         activity=median(components)
+        btc_rel_volume=btc_volume_by_time.get(ts)
+        if activity is not None and btc_rel_volume is not None and btc_rel_volume>1 and rel1 is not None:
+            relative=clamp(math.log2(max(1.0,rel1/btc_rel_volume))/math.log2(3.0))
+            activity=0.80*activity+0.20*relative
         past3=bar["close"]/candles[i-36]["close"]-1
         pre_move=abs(past3)<0.02
         btc_now=btc_by_time.get(ts); btc1=btc_by_time.get(ts-12*BAR_MS); btc4=btc_by_time.get(ts-48*BAR_MS)
@@ -189,6 +197,8 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,start_ms,end_ms):
         ar1=bar["close"]/candles[i-12]["close"]-1
         beta,corr=beta_corr(asset_ret,btc_ret,ts)
         residual=ar1-beta*br1 if beta is not None and br1 is not None else None
+        btc_trade=btc_trade_bins.get(ts,{})
+        btc_imbalance=btc_trade.get("imbalance")
         for direction,label in ((1,"up"),(-1,"down")):
             flow=clamp((imbalance*direction+0.10)/0.70) if imbalance is not None else None
             if activity is None or flow is None:continue
@@ -196,8 +206,11 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,start_ms,end_ms):
             btc_score=None
             if expected is not None and corr is not None:
                 raw=clamp(0.5+direction*expected*(1.25 if expected<0 else 1.0)/0.03)
-                btc_score=0.5+(raw-0.5)*abs(corr)
-                if residual is not None:btc_score=0.8*btc_score+0.2*clamp(0.5+direction*residual/0.04)
+                price_transmission=0.5+(raw-0.5)*abs(corr)
+                btc_parts=[(price_transmission,0.70)]
+                if residual is not None:btc_parts.append((clamp(0.5+direction*residual/0.04),0.15))
+                if btc_imbalance is not None:btc_parts.append((clamp(0.5+direction*btc_imbalance/1.5),0.15))
+                btc_score=sum(v*w for v,w in btc_parts)/sum(w for _,w in btc_parts)
             eligible=pre_move and activity>=0.45 and flow>=0.55
             score_no_btc=100*(0.46*activity+0.54*flow)
             score=0.92*score_no_btc+8*btc_score if btc_score is not None else score_no_btc
@@ -212,6 +225,7 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,start_ms,end_ms):
                 "activity_score":activity,"taker_imbalance":imbalance,"directional_flow_score":flow,
                 "btc_return_1h":br1,"btc_return_4h":br4,"btc_beta_12h":beta,
                 "btc_correlation_12h":corr,"relative_strength_residual_1h":residual,
+                "btc_relative_volume_1h":btc_rel_volume,"btc_taker_imbalance":btc_imbalance,
                 "btc_context_score":btc_score,"past_return_3h":past3,"pre_move":pre_move,
                 "candidate_score_no_btc":score_no_btc,"candidate_score":score,
                 "activity_only":pre_move and activity>=0.45,
@@ -363,7 +377,7 @@ def main():
         btc_rows=data[btc]; btc_ret=returns_map(btc_rows); replay=[]
         for symbol in selected:
             replay.extend(build_coin_rows(symbol,data[symbol],bins.get(symbol,{}),
-                btc_rows,btc_ret,start_ms,end_ms))
+                btc_rows,btc_ret,bins.get(btc,{}),start_ms,end_ms))
         wf=walk_forward(replay)
         with (OUT/"case_control_features.csv").open("w",newline="",encoding="utf-8") as f:
             writer=csv.DictWriter(f,fieldnames=list(replay[0]) if replay else ["symbol"])
