@@ -92,6 +92,14 @@ class RiskClassificationEngine:
         return 0.75 * trade_score + 0.25 * book_score
 
     @classmethod
+    def _toxicity_context(cls, values):
+        # VPIN is direction-neutral jump/toxicity context, never a long/short vote.
+        z = values.get("vpin_robust_z")
+        if not isinstance(z, (int, float)):
+            return None
+        return cls._clamp(float(z) / 4.0)
+
+    @classmethod
     def _derivatives_family(cls, values, direction):
         # Multi-window OI changes are correlated: combine as one family by median.
         changes = [values.get(k) for k in (
@@ -154,7 +162,8 @@ class RiskClassificationEngine:
             path_result = self._path_family(mv.get("path_metrics", {}), direction)
             path_score, horizon, path = path_result if path_result is not None else (None, None, {})
             families = {"price_path": path_score, "activity": activity_score,
-                        "order_flow": flow_score, "derivatives": oi_score}
+                        "order_flow": flow_score, "derivatives": oi_score,
+                        "toxicity_context": self._toxicity_context(fv)}
             available = {k: v for k, v in families.items() if v is not None}
             confirmations = sum(1 for k, v in available.items() if k != "price_path" and v >= 0.35)
             # Before a large price move, require BOTH abnormal participation and aligned order flow.
@@ -167,7 +176,8 @@ class RiskClassificationEngine:
                     continue
             elif path_score is None or confirmations < 1:
                 continue
-            weights = {"price_path": 0.35, "activity": 0.25, "order_flow": 0.30, "derivatives": 0.10}
+            weights = {"price_path": 0.33, "activity": 0.24, "order_flow": 0.28,
+                       "derivatives": 0.10, "toxicity_context": 0.05}
             denominator = sum(weights[k] for k in available)
             raw_score = 100.0 * sum(weights[k] * v for k, v in available.items()) / denominator
             retrace = path.get("retracement_fraction")
@@ -194,6 +204,8 @@ class RiskClassificationEngine:
                 "independent_confirmation_families": confirmations,
                 "family_scores": {k: round(v, 4) if v is not None else None for k, v in families.items()},
                 "missing_families": [k for k, v in families.items() if v is None],
+                "vpin_robust_z": fv.get("vpin_robust_z"),
+                "vpin_change_5scans": fv.get("vpin_change_5scans"),
                 "reasons": (["abnormal participation versus the instrument's own baseline",
                              "directionally aligned taker flow", "pre-move candidate; price expansion is not required"]
                             if pre_move else
