@@ -50,16 +50,28 @@ class RiskClassificationEngine:
 
     @classmethod
     def _activity_family(cls, values):
-        # Correlated volume/trade-count/acceleration inputs form ONE family.
+        # All volume/trade-count/rush measures are one correlated participation family.
         ratios = [values.get(k) for k in (
             "relative_volume", "relative_trade_count", "acceleration_ratio",
-            "relative_volume_30s", "relative_trade_count_30s")]
+            "relative_volume_30s", "relative_trade_count_30s",
+            "relative_volume_30s_7h", "relative_trade_count_30s_7h")]
         ratios = [float(x) for x in ratios if isinstance(x, (int, float)) and x > 0]
-        if not ratios:
+        ratio_score = None
+        if ratios:
+            strength = sorted(ratios)[len(ratios) // 2]
+            ratio_score = cls._clamp(log2(max(1.0, strength)) / log2(4.0))
+        robust_z = [values.get(k) for k in (
+            "volume_robust_z_30s", "trade_count_robust_z_30s",
+            "volume_robust_z_30s_7h", "trade_count_robust_z_30s_7h")]
+        robust_z = [float(x) for x in robust_z if isinstance(x, (int, float))]
+        z_score = cls._clamp(max(robust_z) / 5.0) if robust_z else None
+        rush_share = values.get("rush_trade_share_1m")
+        rush_score = cls._clamp(float(rush_share) / 0.15) if isinstance(rush_share, (int, float)) else None
+        components = [x for x in (ratio_score, z_score, rush_score) if x is not None]
+        if not components:
             return None
-        # Median prevents several correlated activity measures being counted as votes.
-        strength = sorted(ratios)[len(ratios) // 2]
-        return cls._clamp(log2(max(1.0, strength)) / log2(4.0))
+        # Median of sub-signals avoids counting multiple correlated volume measures as votes.
+        return sorted(components)[len(components) // 2]
 
     @classmethod
     def _flow_family(cls, values, direction):
