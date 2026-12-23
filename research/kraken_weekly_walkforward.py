@@ -164,8 +164,9 @@ def aggregate_order_events(events):
 def aggregate_executions(trades):
     bins={}
     for ts,side,qty,price in trades:
-        row=bins.setdefault(ts//BAR_MS*BAR_MS,{"buy":0.0,"sell":0.0,"count":0})
-        row[side]+=qty*price; row["count"]+=1
+        row=bins.setdefault(ts//BAR_MS*BAR_MS,{"buy":0.0,"sell":0.0,"count":0,"notionals":[]})
+        notional=qty*price
+        row[side]+=notional; row["count"]+=1; row["notionals"].append(notional)
     for row in bins.values():
         total=row["buy"]+row["sell"]
         row["imbalance"]=(row["buy"]-row["sell"])/total if total else None
@@ -244,9 +245,21 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
         strongest_ratio=max(ratios) if ratios else None
         strongest_z=max([x for x in (vz,cz) if x is not None],default=None)
         components=[]
-        if ratios:components.append(clamp(math.log2(max(1.0,median(ratios)))/2))
+        if ratios:components.append(math.tanh(max(0.0,math.log2(max(1.0,median(ratios)))/3.0)))
         zs=[x for x in (vz,cz) if x is not None]
-        if zs:components.append(clamp(max(zs)/5))
+        if zs:components.append(math.tanh(max(0.0,max(zs))/10.0))
+        current_sizes=tr.get("notionals",[])
+        prior_sizes=[size for k in range(i-12,i)
+                     for size in trade_bins.get(candles[k]["time"],{}).get("notionals",[])]
+        rush_score=None
+        if len(prior_sizes)>=20 and current_sizes:
+            threshold=sorted(prior_sizes)[min(len(prior_sizes)-1,int(0.95*(len(prior_sizes)-1)))]
+            rush=[size for size in current_sizes if size>threshold]
+            current_total=sum(current_sizes)
+            if current_total>0:
+                rush_score=max(clamp(len(rush)/max(1,len(current_sizes))/0.30),
+                               clamp(sum(rush)/current_total/0.50))
+                components.append(rush_score)
         activity=median(components)
         btc_rel_volume=btc_volume_by_time.get(ts)
         if activity is not None and btc_rel_volume is not None and btc_rel_volume>1 and rel1 is not None:
@@ -277,7 +290,7 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
             extreme=(strongest_ratio is not None and strongest_ratio>=2.5) or (
                 strongest_ratio is not None and strongest_ratio>=1.8
                 and strongest_z is not None and strongest_z>=3.0)
-            eligible=pre_move and extreme and activity>=0.60 and flow>=0.62
+            eligible=pre_move and extreme and activity>=0.30 and flow>=0.62
             orders_aligned=(order_pressure is not None and order_pressure*direction>=0.20)
             orders_confirmed=eligible and orders_aligned
             score_no_btc=100*(0.46*activity+0.54*flow)
@@ -290,7 +303,8 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
                 ambiguous=ambiguous or amb
             if ambiguous:continue
             out.append({"symbol":symbol,"timestamp_ms":ts,"direction":label,
-                "activity_score":activity,"strongest_relative_activity":strongest_ratio,
+                "activity_score":activity,"rush_trade_concentration_score":rush_score,
+                "strongest_relative_activity":strongest_ratio,
                 "strongest_activity_robust_z":strongest_z,"extreme_participation":extreme,
                 "taker_imbalance":imbalance,"directional_flow_score":flow,
                 "signed_order_pressure":order_pressure,"orders_aligned":orders_aligned,
