@@ -18,6 +18,9 @@ Clean-room seven-engine scanner for gradual directional moves on Kraken Futures 
 5. Gradual move: 3h/6h/12h path persistence, efficiency, retracement and abruptness.
 6. Risk/classification: data-quality and liquidity gate; event classes include early anomaly, directional impulse, sustained candidate, abrupt move and liquidation/squeeze.
 
+## Research basis
+See docs/RESEARCH.md for the primary studies, limitations and the evidence-to-feature mapping. In particular, VPIN is treated as a contested candidate feature, not a standalone trigger.
+
 ## Research feature families
 Participation anomaly; high-frequency trade/price-jump context; order-flow toxicity (VPIN); taker imbalance/CVD; L2 OFI/depth pressure; derivatives positioning; price-path persistence and gradualness. Related features are grouped to avoid double counting. These are candidate predictors, not guaranteed triggers.
 
