@@ -64,8 +64,9 @@ class ActivityAnomalyEngine:
         acceleration = recent_mean / baseline if baseline > 0 else None
 
         # A transparent anomaly score, not a forecast probability.
-        ratio_for_score = relative_volume or 0.0
-        score = min(100.0, max(0.0, 25.0 * ratio_for_score))
+        ratio_for_score = relative_volume
+        score = (min(100.0, max(0.0, 25.0 * (ratio_for_score - 1.0)))
+                 if ratio_for_score is not None else None)
         status = "ready" if relative_volume is not None else "zero_baseline"
         reasons = []
         if relative_volume is not None and relative_volume >= 2.0:
