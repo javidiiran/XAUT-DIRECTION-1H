@@ -5,12 +5,12 @@ from app.models import EngineResult
 class OrderFlowEngine:
     def __init__(self,bucket_count=50,dedupe_limit=20000):
         self.bucket_count=max(10,int(bucket_count)); self.dedupe_limit=max(1000,int(dedupe_limit))
-        self._cvd={}; self._seen={}; self._seen_order={}
+        self._cvd={}; self._seen={}; self._seen_order={}; self._vpin_state={}
 
     def evaluate(self,snapshot):
         trades=sorted(snapshot.trades or [],key=lambda x:x.get("timestamp_ms",0))
         buy=sell=buy_value=sell_value=liq_buy=liq_sell=0.0
-        valid=[]; total_trade_qty=0.0; new_cvd_delta=0.0; new_count=0
+        valid=[]; total_trade_qty=0.0; new_cvd_delta=0.0; new_count=0; new_valid=[]
         seen=self._seen.setdefault(snapshot.symbol,set())
         order=self._seen_order.setdefault(snapshot.symbol,deque())
         for t in trades:
@@ -31,6 +31,7 @@ class OrderFlowEngine:
             if key not in seen:
                 seen.add(key); order.append(key); new_count+=1
                 new_cvd_delta += value if side=="buy" else -value
+                new_valid.append((qty, side))
                 while len(order)>self.dedupe_limit: seen.discard(order.popleft())
         total=buy+sell; notional=buy_value+sell_value
         imbalance=(buy-sell)/total if total else None
@@ -38,20 +39,31 @@ class OrderFlowEngine:
         cvd_delta=new_cvd_delta if new_count else None
         if cvd_delta is not None: self._cvd[snapshot.symbol]=self._cvd.get(snapshot.symbol,0.0)+cvd_delta
         cvd=self._cvd.get(snapshot.symbol)
-        # VPIN uses equal-volume buckets (not equal-notional buckets).
-        bucket_size=total_trade_qty/self.bucket_count if total_trade_qty else 0
-        buckets=[]; b=s=used=0.0
-        if bucket_size:
-            for value,side in valid:
-                remaining=value
-                while remaining>1e-12 and len(buckets)<self.bucket_count:
-                    take=min(remaining,bucket_size-used)
-                    if side=="buy": b+=take
-                    else: s+=take
-                    used+=take; remaining-=take
-                    if used>=bucket_size-1e-8:
-                        buckets.append(abs(b-s)/bucket_size); b=s=used=0.0
-        vpin=sum(buckets)/len(buckets) if len(buckets)>=max(5,self.bucket_count//2) else None
+        # VPIN uses persistent, equal-volume buckets over newly observed trades.
+        # Bucket volume is initialized once per symbol from the first available trade buffer,
+        # then remains fixed so bucket boundaries do not slide on every scan.
+        state = self._vpin_state.get(snapshot.symbol)
+        if state is None:
+            initial_volume = sum(qty for qty, _ in valid)
+            bucket_volume = initial_volume / self.bucket_count if initial_volume > 0 else None
+            state = {"bucket_volume": bucket_volume, "used": 0.0, "buy": 0.0, "sell": 0.0,
+                     "buckets": deque(maxlen=self.bucket_count)}
+            self._vpin_state[snapshot.symbol] = state
+        bucket_size = state["bucket_volume"]
+        if bucket_size and bucket_size > 0:
+            for qty, side in new_valid:
+                remaining = qty
+                while remaining > 1e-12:
+                    take = min(remaining, bucket_size - state["used"])
+                    if side == "buy": state["buy"] += take
+                    else: state["sell"] += take
+                    state["used"] += take
+                    remaining -= take
+                    if state["used"] >= bucket_size - 1e-10:
+                        state["buckets"].append(abs(state["buy"] - state["sell"]) / bucket_size)
+                        state["used"] = state["buy"] = state["sell"] = 0.0
+        buckets = list(state["buckets"])
+        vpin = sum(buckets) / len(buckets) if len(buckets) >= max(5, self.bucket_count // 2) else None
         valid_updates=[u for u in snapshot.book_updates if u.get("checksum_valid") is True]
         ofi=sum(float(u.get("bid_delta",0))-float(u.get("ask_delta",0)) for u in valid_updates) if valid_updates else None
         return EngineResult("order_flow",snapshot.symbol,snapshot.timestamp_ms,"ready" if valid else "awaiting_trade_stream",
