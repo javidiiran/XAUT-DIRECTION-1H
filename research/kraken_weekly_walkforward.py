@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Seven-day Kraken Futures case-control replay.
+
+Full currently tradeable PF/PI universe is labeled from Kraken Futures 5m trade
+candles. Public taker executions are reconstructed for selected movers, matched
+quiet controls and BTC. Historical L2/OI are explicitly marked unavailable.
+"""
+from __future__ import annotations
+import csv, json, math, os, statistics, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+import httpx
+
+REST="https://futures.kraken.com/derivatives/api/v3"
+CHARTS="https://futures.kraken.com/api/charts/v1"
+HISTORY="https://futures.kraken.com/api/history/v3/market"
+OUT=Path(os.getenv("RESEARCH_OUTPUT","research_output"))
+TARGET=0.10
+BAR_MS=300000
+HORIZON_BARS=144
+WARMUP_MS=18*3600000
+MAX_EXECUTION_PAGES=20
+HEADERS={"User-Agent":"NEXUS-Kraken-Futures-Research/1.0","Accept":"application/json"}
+
+def clamp(x,lo=0.0,hi=1.0): return max(lo,min(hi,float(x)))
+def median(xs): return statistics.median(xs) if xs else None
+
+def request_json(client,url,params=None):
+    last=None
+    for attempt in range(5):
+        try:
+            r=client.get(url,params=params)
+            if r.status_code==429:
+                time.sleep(float(r.headers.get("Retry-After",2))*(attempt+1)); continue
+            r.raise_for_status()
+            return r.json()
+        except Exception as exc:
+            last=exc; time.sleep(min(8,0.5*(2**attempt)))
+    raise RuntimeError(f"request failed {url}: {last}")
+
+def get_contracts(client):
+    payload=request_json(client,f"{REST}/instruments")
+    return sorted({str(x.get("symbol","")).upper() for x in payload.get("instruments",[])
+        if str(x.get("symbol","")).upper().startswith(("PF_","PI_"))
+        and x.get("tradeable") is True and x.get("isExpired") is not True
+        and x.get("expired") is not True})
+
+def fetch_candles(client,symbol,start_s,end_s):
+    url=f"{CHARTS}/trade/{quote(symbol,safe='_')}/5m"
+    payload=request_json(client,url,{"from":int(start_s),"to":int(end_s),"count":5000})
+    rows=[]
+    for x in payload.get("candles",[]):
+        try:
+            ts=int(x["time"]); ts=ts*1000 if ts<10**12 else ts
+            row={"time":ts,"open":float(x["open"]),"high":float(x["high"]),
+                 "low":float(x["low"]),"close":float(x["close"]),"volume":float(x["volume"])}
+            if row["close"]>0 and row["high"]>=row["low"] and row["volume"]>=0: rows.append(row)
+        except (KeyError,TypeError,ValueError): pass
+    return sorted({x["time"]:x for x in rows}.values(),key=lambda x:x["time"])
+
+def execution_fields(element):
+    try:
+        ev=element["event"]["Execution"]["execution"]
+        taker=ev.get("takerOrder") or {}
+        side=str(taker.get("direction","")).lower()
+        qty=float(ev.get("quantity",taker.get("quantity")))
+        price=float(ev.get("price",taker.get("limitPrice")))
+        ts=int(ev.get("timestamp",element.get("timestamp")))
+        if side not in ("buy","sell") or qty<=0 or price<=0:return None
+        return ts,side,qty,price
+    except (KeyError,TypeError,ValueError): return None
+
+def fetch_executions(client,symbol,start_ms,end_ms):
+    url=f"{HISTORY}/{quote(symbol,safe='_')}/executions"
+    params={"since":int(start_ms),"before":int(end_ms),"sort":"asc","count":1000}
+    out=[]; tokens=set(); pages=0; truncated=False
+    while pages<MAX_EXECUTION_PAGES:
+        payload=request_json(client,url,params)
+        out.extend(x for x in (execution_fields(e) for e in payload.get("elements",[])) if x)
+        pages+=1
+        token=payload.get("continuationToken") or payload.get("continuation_token")
+        if not token or token in tokens: break
+        tokens.add(token); params={"sort":"asc","count":1000,"continuation_token":token}
+        time.sleep(0.08)
+    else: truncated=True
+    return out,{"pages":pages,"truncated":truncated,"trades":len(out)}
+
+def aggregate_executions(trades):
+    bins={}
+    for ts,side,qty,price in trades:
+        row=bins.setdefault(ts//BAR_MS*BAR_MS,{"buy":0.0,"sell":0.0,"count":0})
+        row[side]+=qty*price; row["count"]+=1
+    for row in bins.values():
+        total=row["buy"]+row["sell"]
+        row["imbalance"]=(row["buy"]-row["sell"])/total if total else None
+        row["cvd_delta"]=row["buy"]-row["sell"]
+    return bins
+
+def robust_z(value,history):
+    if len(history)<20:return None
+    center=median(history); mad=median([abs(x-center) for x in history])
+    if mad is None or mad<=1e-12:return 0.0 if abs(value-center)<=1e-12 else None
+    return (value-center)/(1.4826*mad)
+
+def returns_map(rows):
+    out={}
+    for a,b in zip(rows,rows[1:]):
+        if b["time"]-a["time"]==BAR_MS and a["close"]>0 and b["close"]>0:
+            out[b["time"]]=math.log(b["close"]/a["close"])
+    return out
+
+def beta_corr(asset_ret,btc_ret,ts):
+    keys=sorted(t for t in set(asset_ret).intersection(btc_ret) if t<=ts)
+    pairs=[(asset_ret[t],btc_ret[t]) for t in keys[-144:]]
+    if len(pairs)<24:return None,None
+    ax=[x for x,_ in pairs]; bx=[y for _,y in pairs]
+    am,bm=statistics.mean(ax),statistics.mean(bx)
+    av=statistics.variance(ax); bv=statistics.variance(bx)
+    if av<=1e-16 or bv<=1e-16:return None,None
+    cov=sum((x-am)*(y-bm) for x,y in pairs)/(len(pairs)-1)
+    return max(-5,min(5,cov/bv)),max(-1,min(1,cov/math.sqrt(av*bv)))
+
+def future_label(rows,i,direction,horizon):
+    start=rows[i]["close"]
+    if start<=0 or i+horizon>=len(rows):return None,False
+    up=down=None
+    for j in range(i+1,i+horizon+1):
+        hit_up=rows[j]["high"]/start-1>=TARGET
+        hit_down=rows[j]["low"]/start-1<=-TARGET
+        if hit_up and up is None:up=j
+        if hit_down and down is None:down=j
+        if hit_up or hit_down:break
+    if up is not None and down is not None and up==down:return None,True
+    if direction>0:return up is not None and (down is None or up<down),False
+    return down is not None and (up is None or down<up),False
+
+def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,start_ms,end_ms):
+    if len(candles)<180:return []
+    asset_ret=returns_map(candles); btc_by_time={x["time"]:x for x in btc_rows}; out=[]
+    for i,bar in enumerate(candles):
+        ts=bar["time"]
+        if ts<start_ms or ts>end_ms-HORIZON_BARS*BAR_MS or i<145:continue
+        prior_vol=[x["volume"] for x in candles[i-84:i]]
+        vol_1h=[x["volume"] for x in candles[i-12:i]]
+        if len(vol_1h)<10 or len(prior_vol)<60:continue
+        med1,med7=median(vol_1h),median(prior_vol)
+        rel1=bar["volume"]/med1 if med1 and med1>0 else None
+        rel7=bar["volume"]/med7 if med7 and med7>0 else None
+        vz=robust_z(bar["volume"],prior_vol)
+        p3=[x["volume"] for x in candles[i-3:i]]
+        accel=bar["volume"]/statistics.mean(p3) if p3 and statistics.mean(p3)>0 else None
+        tr=trade_bins.get(ts,{})
+        imbalance=tr.get("imbalance"); count=tr.get("count")
+        prior_counts=[trade_bins.get(candles[k]["time"],{}).get("count",0) for k in range(i-12,i)]
+        cm=median(prior_counts)
+        rel_count=count/cm if count is not None and cm and cm>0 else None
+        cz=robust_z(float(count),[float(x) for x in prior_counts]) if count is not None else None
+        ratios=[x for x in (rel1,rel7,rel_count,accel) if x is not None and x>0]
+        components=[]
+        if ratios:components.append(clamp(math.log2(max(1.0,median(ratios)))/2))
+        zs=[x for x in (vz,cz) if x is not None]
+        if zs:components.append(clamp(max(zs)/5))
+        activity=median(components)
+        past3=bar["close"]/candles[i-36]["close"]-1
+        pre_move=abs(past3)<0.02
+        btc_now=btc_by_time.get(ts); btc1=btc_by_time.get(ts-12*BAR_MS); btc4=btc_by_time.get(ts-48*BAR_MS)
+        br1=btc_now["close"]/btc1["close"]-1 if btc_now and btc1 and btc1["close"] else None
+        br4=btc_now["close"]/btc4["close"]-1 if btc_now and btc4 and btc4["close"] else None
+        ar1=bar["close"]/candles[i-12]["close"]-1
+        beta,corr=beta_corr(asset_ret,btc_ret,ts)
+        residual=ar1-beta*br1 if beta is not None and br1 is not None else None
+        for direction,label in ((1,"up"),(-1,"down")):
+            flow=clamp((imbalance*direction+0.10)/0.70) if imbalance is not None else None
+            if activity is None or flow is None:continue
+            expected=beta*br1 if beta is not None and br1 is not None else None
+            btc_score=None
+            if expected is not None and corr is not None:
+                raw=clamp(0.5+direction*expected*(1.25 if expected<0 else 1.0)/0.03)
+                btc_score=0.5+(raw-0.5)*abs(corr)
+                if residual is not None:btc_score=0.8*btc_score+0.2*clamp(0.5+direction*residual/0.04)
+            eligible=pre_move and activity>=0.45 and flow>=0.55
+            score=100*(0.46*activity+0.54*flow)
+            if btc_score is not None:score=0.92*score+8*btc_score
+            labels={}; ambiguous=False
+            for hours in (3,6,12):
+                y,amb=future_label(candles,i,direction,hours*12)
+                labels[f"hit_{hours}h"]=y; ambiguous=ambiguous or amb
+            if ambiguous:continue
+            out.append({"symbol":symbol,"timestamp_ms":ts,"direction":label,
+                "activity_score":activity,"taker_imbalance":imbalance,"directional_flow_score":flow,
+                "btc_return_1h":br1,"btc_return_4h":br4,"btc_beta_12h":beta,
+                "btc_correlation_12h":corr,"relative_strength_residual_1h":residual,
+                "btc_context_score":btc_score,"past_return_3h":past3,"pre_move":pre_move,
+                "candidate_score":score,"activity_only":pre_move and activity>=0.45,
+                "activity_plus_flow":eligible,**labels})
+    return out
+
+def select_case_control(data,btc_symbol):
+    movers=[]; quiet=[]
+    for symbol,rows in data.items():
+        if symbol==btc_symbol or len(rows)<HORIZON_BARS+145:continue
+        maxup=maxdown=0.0
+        for i in range(145,len(rows)-HORIZON_BARS):
+            base=rows[i]["close"]; fut=rows[i+1:i+HORIZON_BARS+1]
+            maxup=max(maxup,max(x["high"]/base-1 for x in fut))
+            maxdown=min(maxdown,min(x["low"]/base-1 for x in fut))
+        notional=median([x["volume"]*x["close"] for x in rows[-144:]])
+        item={"symbol":symbol,"max_forward_up_12h":maxup,"max_forward_down_12h":maxdown,
+              "median_recent_notional_proxy":notional}
+        (movers if maxup>=TARGET or maxdown<=-TARGET else quiet).append(item)
+    ups=sorted([x for x in movers if x["max_forward_up_12h"]>=TARGET],
+               key=lambda x:x["max_forward_up_12h"],reverse=True)[:4]
+    downs=sorted([x for x in movers if x["max_forward_down_12h"]<=-TARGET],
+                 key=lambda x:x["max_forward_down_12h"])[:4]
+    used={x["symbol"] for x in ups+downs}; controls=[]
+    for case in ups+downs:
+        pool=[x for x in quiet if x["symbol"] not in used]
+        if not pool:break
+        target=case["median_recent_notional_proxy"] or 0
+        match=min(pool,key=lambda x:abs(math.log((x["median_recent_notional_proxy"] or 1)/max(1,target))))
+        controls.append(match);used.add(match["symbol"])
+    return ups,downs,controls
+
+def metric(rows,signal,label):
+    vals=[x for x in rows if x.get(label) is not None]
+    tp=fp=fn=tn=0
+    for x in vals:
+        p=bool(x.get(signal)); y=bool(x[label])
+        if p and y:tp+=1
+        elif p:fp+=1
+        elif y:fn+=1
+        else:tn+=1
+    precision=tp/(tp+fp) if tp+fp else 0
+    recall=tp/(tp+fn) if tp+fn else 0
+    specificity=tn/(tn+fp) if tn+fp else 0
+    return {"n":len(vals),"signals":tp+fp,"tp":tp,"fp":fp,"fn":fn,"tn":tn,
+        "precision":precision,"recall":recall,"false_alert_rate":fp/(fp+tn) if fp+tn else 0,
+        "balanced_accuracy":(recall+specificity)/2,
+        "f1":2*precision*recall/(precision+recall) if precision+recall else 0}
+
+def walk_forward(rows):
+    ts=sorted({x["timestamp_ms"] for x in rows})
+    if len(ts)<300:return {"error":"not enough unique decision timestamps"}
+    a=ts[int(len(ts)*0.60)]; b=ts[int(len(ts)*0.80)]; purge=24*3600000
+    parts={"train":[x for x in rows if x["timestamp_ms"]<a-purge],
+           "validation":[x for x in rows if a<=x["timestamp_ms"]<b-purge],
+           "test":[x for x in rows if x["timestamp_ms"]>=b],
+           "all_case_control":rows}
+    report={}
+    for name,subset in parts.items():
+        report[name]={}
+        for h in (3,6,12):
+            report[name][f"activity_only_{h}h"]=metric(subset,"activity_only",f"hit_{h}h")
+            report[name][f"activity_plus_taker_flow_{h}h"]=metric(subset,"activity_plus_flow",f"hit_{h}h")
+    return report
+
+def main():
+    OUT.mkdir(parents=True,exist_ok=True)
+    end_ms=int(datetime.now(timezone.utc).timestamp()//300*300000)
+    start_ms=end_ms-7*24*3600000; fetch_start=start_ms-WARMUP_MS
+    with httpx.Client(timeout=25,headers=HEADERS) as client:
+        contracts=get_contracts(client)
+        if not contracts:raise RuntimeError("Kraken returned no currently tradeable PF/PI contracts")
+        data={}; failures={}
+        def one(symbol):
+            with httpx.Client(timeout=25,headers=HEADERS) as c:
+                return symbol,fetch_candles(c,symbol,fetch_start//1000,end_ms//1000)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs={pool.submit(one,s):s for s in contracts}
+            for job in as_completed(jobs):
+                symbol=jobs[job]
+                try:
+                    k,v=job.result(); data[k]=v
+                except Exception as exc:failures[symbol]=f"{type(exc).__name__}: {exc}"
+        btc=next((s for s in ("PF_XBTUSD","PI_XBTUSD") if s in data),None)
+        if btc is None:raise RuntimeError("BTC Futures candles unavailable")
+        ups,downs,controls=select_case_control(data,btc)
+        selected=sorted({btc,*(x["symbol"] for x in ups+downs+controls)})
+        bins={}; coverage={}
+        for symbol in selected:
+            trades,status=fetch_executions(client,symbol,start_ms,end_ms)
+            bins[symbol]=aggregate_executions(trades);coverage[symbol]=status
+            time.sleep(0.12)
+        btc_rows=data[btc]; btc_ret=returns_map(btc_rows); replay=[]
+        for symbol in selected:
+            replay.extend(build_coin_rows(symbol,data[symbol],bins.get(symbol,{}),
+                btc_rows,btc_ret,start_ms,end_ms))
+        wf=walk_forward(replay)
+        with (OUT/"case_control_features.csv").open("w",newline="",encoding="utf-8") as f:
+            writer=csv.DictWriter(f,fieldnames=list(replay[0]) if replay else ["symbol"])
+            writer.writeheader();writer.writerows(replay)
+        universe=[]
+        for symbol,rows in data.items():
+            if len(rows)<HORIZON_BARS+145:continue
+            up=down=0.0
+            for i in range(145,len(rows)-HORIZON_BARS):
+                base=rows[i]["close"]; future=rows[i+1:i+HORIZON_BARS+1]
+                up=max(up,max(x["high"]/base-1 for x in future))
+                down=min(down,min(x["low"]/base-1 for x in future))
+            universe.append({"symbol":symbol,"candles":len(rows),"max_up_12h":up,
+                "max_down_12h":down,"up_10pct":up>=TARGET,"down_10pct":down<=-TARGET})
+        universe.sort(key=lambda x:max(x["max_up_12h"],abs(x["max_down_12h"])),reverse=True)
+        with (OUT/"universe_outcomes.csv").open("w",newline="",encoding="utf-8") as f:
+            w=csv.DictWriter(f,fieldnames=list(universe[0]) if universe else ["symbol"])
+            w.writeheader();w.writerows(universe)
+        report={"window_utc":{"start":datetime.fromtimestamp(start_ms/1000,timezone.utc).isoformat(),
+                              "end":datetime.fromtimestamp(end_ms/1000,timezone.utc).isoformat()},
+            "universe":{"tradeable_contracts":len(contracts),"downloaded":len(data),"failures":failures},
+            "btc_contract":btc,"up_movers":ups,"down_movers":downs,"matched_quiet_controls":controls,
+            "execution_coverage":coverage,"walk_forward":wf,
+            "limitations":["5m OHLC trade candles cover the full currently tradeable PF/PI universe.",
+              "Taker executions are reconstructed only for selected movers, matched quiet controls and BTC.",
+              "Historical L2 order-book depth/checksum, OI and funding snapshots are not reconstructed; live L2 risk gate is not replayed.",
+              "This validates the pre-move activity plus taker-flow core, not every production gate.",
+              "Case-control precision is not a calibrated market-wide probability; a longer full-universe sample is needed.",
+              "Same-5m-bar double target touches are excluded as ambiguous.",
+              "Contracts no longer tradeable today may be absent from this retrospective universe."]}
+        (OUT/"walk_forward_report.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
+        lines=["# Kraken Futures seven-day case-control replay","",
+            f"UTC window: {report['window_utc']['start']} — {report['window_utc']['end']}","",
+            f"Universe: {len(contracts)} current PF/PI contracts; {len(data)} candle histories downloaded; {len(failures)} failures.",
+            f"BTC contract: {btc}","","## Up movers",json.dumps(ups,indent=2),"",
+            "## Down movers",json.dumps(downs,indent=2),"",
+            "## Matched quiet controls",json.dumps(controls,indent=2),"",
+            "## Walk-forward metrics",json.dumps(wf,indent=2),"",
+            "## Execution coverage",json.dumps(coverage,indent=2),"",
+            "## Limitations",*[f"- {x}" for x in report["limitations"]]]
+        (OUT/"walk_forward_report.md").write_text("\n".join(lines),encoding="utf-8")
+        print(json.dumps({"window_utc":report["window_utc"],"universe":report["universe"],
+            "up_movers":ups,"down_movers":downs,"controls":controls,"walk_forward":wf,
+            "execution_coverage":coverage},indent=2))
+
+if __name__=="__main__":main()
