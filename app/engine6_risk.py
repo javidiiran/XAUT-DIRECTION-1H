@@ -112,7 +112,10 @@ class RiskClassificationEngine:
         if isinstance(beta, (int, float)) and isinstance(corr, (int, float)) and isinstance(btc_return, (int, float)):
             expected = float(beta) * float(btc_return)
             directional = float(direction) * expected
-            raw = cls._clamp(0.5 + directional / 0.03, 0.0, 1.0)
+            # Published NARDL evidence finds short-run BTC downside shocks can
+            # transmit more strongly to altcoins than equal-sized upside shocks.
+            downside_multiplier = 1.25 if expected < 0 else 1.0
+            raw = cls._clamp(0.5 + directional * downside_multiplier / 0.03, 0.0, 1.0)
             dependency = cls._clamp(abs(float(corr)))
             score = 0.5 + (raw - 0.5) * dependency
             basis = "rolling_beta_correlation_and_btc_1h_return"
@@ -139,6 +142,7 @@ class RiskClassificationEngine:
             "btc_return_12h": context.get("btc_return_12h"),
             "btc_beta_12h": beta, "btc_correlation_12h": corr,
             "btc_expected_asset_component_1h": expected,
+            "btc_downside_asymmetry_multiplier": downside_multiplier if isinstance(beta, (int, float)) and isinstance(corr, (int, float)) and isinstance(btc_return, (int, float)) else None,
             "relative_strength_residual_1h": residual,
             "dependency_strength": round(dependency, 4), "basis": basis,
             "hard_veto": False,
@@ -213,7 +217,10 @@ class RiskClassificationEngine:
                         "toxicity_context": self._toxicity_context(fv),
                         "bitcoin_market_context": btc_score}
             available = {k: v for k, v in families.items() if v is not None}
-            confirmations = sum(1 for k, v in available.items() if k != "price_path" and v >= 0.35)
+            # BTC regime and VPIN are contextual modifiers, not independent
+            # coin-specific confirmations. They must never manufacture eligibility.
+            confirmations = sum(1 for k in ("activity", "order_flow", "derivatives")
+                                if available.get(k) is not None and available[k] >= 0.35)
             # Before a large price move, require BOTH abnormal participation and aligned order flow.
             # Once a directional path exists, one independent confirmation is sufficient.
             pre_move = path_result is None or abs(float(path.get("net_return", 0.0))) < 0.02
