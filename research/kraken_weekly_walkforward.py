@@ -58,7 +58,23 @@ def fetch_candles(client,symbol,start_s,end_s):
                  "low":float(x["low"]),"close":float(x["close"]),"volume":float(x["volume"])}
             if row["close"]>0 and row["high"]>=row["low"] and row["volume"]>=0: rows.append(row)
         except (KeyError,TypeError,ValueError): pass
-    return sorted({x["time"]:x for x in rows}.values(),key=lambda x:x["time"])
+    out=sorted({x["time"]:x for x in rows}.values(),key=lambda x:x["time"])
+    # The API may cap one response; continue from the last returned candle when flagged.
+    cursor=(out[-1]["time"]//1000+1) if out else int(start_s)
+    for _ in range(5):
+        if not payload.get("more_candles") or cursor>=end_s: break
+        nxt=request_json(client,url,{"from":cursor,"to":int(end_s),"count":5000})
+        added=[]
+        for x in nxt.get("candles",[]):
+            try:
+                ts=int(x["time"]); ts=ts*1000 if ts<10**12 else ts
+                added.append({"time":ts,"open":float(x["open"]),"high":float(x["high"]),
+                    "low":float(x["low"]),"close":float(x["close"]),"volume":float(x["volume"])})
+            except (KeyError,TypeError,ValueError): pass
+        out=sorted({x["time"]:x for x in out+added}.values(),key=lambda x:x["time"])
+        if not added: break
+        payload=nxt; cursor=out[-1]["time"]//1000+1
+    return out
 
 def execution_fields(element):
     try:
@@ -181,8 +197,8 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,start_ms,end_ms):
                 btc_score=0.5+(raw-0.5)*abs(corr)
                 if residual is not None:btc_score=0.8*btc_score+0.2*clamp(0.5+direction*residual/0.04)
             eligible=pre_move and activity>=0.45 and flow>=0.55
-            score=100*(0.46*activity+0.54*flow)
-            if btc_score is not None:score=0.92*score+8*btc_score
+            score_no_btc=100*(0.46*activity+0.54*flow)
+            score=0.92*score_no_btc+8*btc_score if btc_score is not None else score_no_btc
             labels={}; ambiguous=False
             for hours in (3,6,12):
                 y,amb=future_label(candles,i,direction,hours*12)
@@ -193,7 +209,8 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,start_ms,end_ms):
                 "btc_return_1h":br1,"btc_return_4h":br4,"btc_beta_12h":beta,
                 "btc_correlation_12h":corr,"relative_strength_residual_1h":residual,
                 "btc_context_score":btc_score,"past_return_3h":past3,"pre_move":pre_move,
-                "candidate_score":score,"activity_only":pre_move and activity>=0.45,
+                "candidate_score_no_btc":score_no_btc,"candidate_score":score,
+                "activity_only":pre_move and activity>=0.45,
                 "activity_plus_flow":eligible,**labels})
     return out
 
@@ -249,11 +266,21 @@ def walk_forward(rows):
            "test":[x for x in rows if x["timestamp_ms"]>=b],
            "all_case_control":rows}
     report={}
+    for subset in parts.values():
+        for ts in sorted({x["timestamp_ms"] for x in subset}):
+            day=[x for x in subset if x["timestamp_ms"]==ts and x["activity_plus_flow"]]
+            for key,score_key in (("top5_btc_ranked","candidate_score"),("top5_unadjusted","candidate_score_no_btc")):
+                for x in sorted(day,key=lambda z:z[score_key],reverse=True)[:5]:
+                    x[key]=True
+        for x in subset:
+            x.setdefault("top5_btc_ranked",False); x.setdefault("top5_unadjusted",False)
     for name,subset in parts.items():
         report[name]={}
         for h in (3,6,12):
             report[name][f"activity_only_{h}h"]=metric(subset,"activity_only",f"hit_{h}h")
             report[name][f"activity_plus_taker_flow_{h}h"]=metric(subset,"activity_plus_flow",f"hit_{h}h")
+            report[name][f"top5_btc_adjusted_{h}h"]=metric(subset,"top5_btc_ranked",f"hit_{h}h")
+            report[name][f"top5_without_btc_{h}h"]=metric(subset,"top5_unadjusted",f"hit_{h}h")
     return report
 
 def main():
