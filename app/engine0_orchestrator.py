@@ -95,13 +95,16 @@ class Orchestrator:
         ranked=self.risk.rank_candidates(events)
         ranking_timestamp=events[0].timestamp_ms if events else int(time.time()*1000)
         local_trading_date=self.history.save_ranking(ranking_timestamp,ranked,timezone_name="Asia/Tehran")
+        daily_leaders=self.history.daily_leaders(local_trading_date)
         for event in events:
             event.evidence["market_wide_top_ten_by_direction"] = ranked
+            event.evidence["daily_best_top_ten_by_direction"] = daily_leaders
             # Keep the legacy key as a compatibility alias for existing consumers.
             event.evidence["market_wide_top_five"] = ranked
             self.history.save_event(event)
         print({"local_trading_date":local_trading_date,
             "market_wide_indicator_leaders":ranked,
+            "daily_best_leaders_so_far":daily_leaders,
             "note":"full qualified ranking persisted; up to ten leaders per direction are flagged; heuristic evidence rank, not calibrated probability"},flush=True)
         return events
     def run_forever(self):
