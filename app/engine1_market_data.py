@@ -8,6 +8,7 @@ separate next milestone; this module never fabricates them.
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from datetime import datetime, timezone
 
 from app.models import MarketSnapshot
@@ -109,13 +110,17 @@ class MarketDataEngine:
         return normalized
 
     @staticmethod
-    def _is_tradeable(instrument):
+    def _is_tradeable(instrument, ticker=None):
         if instrument.get("tradeable") is False:
             return False
         if instrument.get("isExpired") is True or instrument.get("expired") is True:
             return False
         status = str(instrument.get("status", "")).lower()
-        return status not in {"inactive", "delisted", "expired", "suspended"}
+        if status in {"inactive", "delisted", "expired", "suspended"}:
+            return False
+        if isinstance(ticker, dict) and ticker.get("suspended") is True:
+            return False
+        return True
 
     def _enrich(self, snapshot):
         errors = []
@@ -175,7 +180,7 @@ class MarketDataEngine:
         snapshots = []
         for symbol, instrument in instrument_map.items():
             ticker = ticker_map.get(symbol)
-            if ticker is None or not self._is_tradeable(instrument):
+            if ticker is None or not self._is_tradeable(instrument, ticker):
                 continue
             quote_volume = self._number(ticker, "volumeQuote", "quoteVolume")
             if quote_volume is not None and quote_volume < self.min_quote_volume_usd:
@@ -183,6 +188,13 @@ class MarketDataEngine:
             bid = self._number(ticker, "bid")
             ask = self._number(ticker, "ask")
             last_time = ticker.get("lastTime")
+            ticker_age = None
+            if isinstance(last_time, str):
+                try:
+                    parsed_time = datetime.fromisoformat(last_time.replace("Z", "+00:00"))
+                    ticker_age = max(0.0, now_ms / 1000 - parsed_time.timestamp())
+                except ValueError:
+                    pass
             snapshots.append(MarketSnapshot(
                 symbol=symbol,
                 timestamp_ms=now_ms,
@@ -197,7 +209,7 @@ class MarketDataEngine:
                     "instruments": "ok",
                     "tickers": "ok",
                     "ticker_exchange_time": last_time,
-                    "ticker_age_seconds": None,
+                    "ticker_age_seconds": ticker_age,
                     "trades": "not_streamed",
                     "orderbook": "not_requested",
                     "candles": "not_requested",
