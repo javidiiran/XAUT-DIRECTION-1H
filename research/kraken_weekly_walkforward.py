@@ -40,12 +40,16 @@ def request_json(client,url,params=None):
             last=exc; time.sleep(min(8,0.5*(2**attempt)))
     raise RuntimeError(f"request failed {url}: {last}")
 
+def is_crypto_contract(instrument):
+    symbol=str(instrument.get("symbol","")).upper()
+    return (symbol.startswith(("PF_","PI_")) and instrument.get("tradeable") is True
+        and instrument.get("isExpired") is not True and instrument.get("expired") is not True
+        and instrument.get("tradfi") is not True)
+
 def get_contracts(client):
     payload=request_json(client,f"{REST}/instruments")
     return sorted({str(x.get("symbol","")).upper() for x in payload.get("instruments",[])
-        if str(x.get("symbol","")).upper().startswith(("PF_","PI_"))
-        and x.get("tradeable") is True and x.get("isExpired") is not True
-        and x.get("expired") is not True})
+                   if is_crypto_contract(x)})
 
 def fetch_candles(client,symbol,start_s,end_s):
     url=f"{CHARTS}/trade/{quote(symbol,safe='_')}/5m"
@@ -246,26 +250,47 @@ def select_case_control(data,btc_symbol,start_ms):
             maxup=max(maxup,future_up); maxdown=min(maxdown,future_down)
             if up_event is None and future_up>=TARGET:up_event=rows[i]["time"]
             if down_event is None and future_down<=-TARGET:down_event=rows[i]["time"]
-        notional=median([x["volume"]*x["close"] for x in rows[-144:]])
+        event_times=[x for x in (up_event,down_event) if x is not None]
+        reference_time=min(event_times) if event_times else None
+        pre_event=[x for x in rows if reference_time is not None
+                   and reference_time-12*3600000<=x["time"]<reference_time]
+        notional=median([x["volume"]*x["close"] for x in pre_event])
         item={"symbol":symbol,"max_forward_up_12h":maxup,"max_forward_down_12h":maxdown,
               "up_event_time_ms":up_event,"down_event_time_ms":down_event,
-              "median_recent_notional_proxy":notional}
+              "event_time_ms":reference_time,"median_event_notional_proxy":notional}
         (movers if maxup>=TARGET or maxdown<=-TARGET else quiet).append(item)
-    ups=sorted([x for x in movers if x["max_forward_up_12h"]>=TARGET],
-               key=lambda x:x["max_forward_up_12h"],reverse=True)[:4]
-    downs=sorted([x for x in movers if x["max_forward_down_12h"]<=-TARGET],
+    ups=sorted([{**x,"event_time_ms":x["up_event_time_ms"],"event_direction":"up"}
+                 for x in movers if x["max_forward_up_12h"]>=TARGET],
+                key=lambda x:x["max_forward_up_12h"],reverse=True)[:4]
+    downs=sorted([{**x,"event_time_ms":x["down_event_time_ms"],"event_direction":"down"}
+                  for x in movers if x["max_forward_down_12h"]<=-TARGET],
                  key=lambda x:x["max_forward_down_12h"])[:4]
     used={x["symbol"] for x in ups+downs}; controls=[]
     for case in ups+downs:
-        pool=[x for x in quiet if x["symbol"] not in used
-              and x["symbol"].split("_",1)[0]==case["symbol"].split("_",1)[0]]
+        target=case["median_event_notional_proxy"] or 0
+        pool=[]
+        for candidate in quiet:
+            if candidate["symbol"] in used:continue
+            if candidate["symbol"].split("_",1)[0]!=case["symbol"].split("_",1)[0]:continue
+            event_time=case["event_time_ms"]
+            pre=[x for x in data[candidate["symbol"]]
+                 if event_time-12*3600000<=x["time"]<event_time]
+            notional=median([x["volume"]*x["close"] for x in pre])
+            pool.append({**candidate,"median_event_notional_proxy":notional})
         if not pool:
-            pool=[x for x in quiet if x["symbol"] not in used]
+            for candidate in quiet:
+                if candidate["symbol"] in used:continue
+                event_time=case["event_time_ms"]
+                pre=[x for x in data[candidate["symbol"]]
+                     if event_time-12*3600000<=x["time"]<event_time]
+                notional=median([x["volume"]*x["close"] for x in pre])
+                pool.append({**candidate,"median_event_notional_proxy":notional})
         if not pool:break
-        target=case["median_recent_notional_proxy"] or 0
-        match=min(pool,key=lambda x:abs(math.log((x["median_recent_notional_proxy"] or 1)/max(1,target))))
-        controls.append({**match,"matched_event_time_ms":case.get("up_event_time_ms") or case.get("down_event_time_ms"),
-                         "matched_case_symbol":case["symbol"]})
+        match=min(pool,key=lambda x:abs(math.log(max(1e-12,x["median_event_notional_proxy"] or 1e-12)/
+                                                   max(1e-12,target or 1e-12))))
+        controls.append({**match,"matched_event_time_ms":case["event_time_ms"],
+                         "matched_case_symbol":case["symbol"],
+                         "matched_case_direction":case["event_direction"]})
         used.add(match["symbol"])
     return ups,downs,controls
 
@@ -332,7 +357,7 @@ def walk_forward(rows):
     pooled_test=[]
     # Anchored expanding windows; two disjoint out-of-sample test windows.
     for index,(train_end_fraction,val_end_fraction,test_end_fraction) in enumerate(
-        ((0.50,0.65,0.80),(0.65,0.80,0.95)),start=1):
+        ((0.40,0.65,0.80),(0.55,0.80,1.00)),start=1):
         train_end=times[int(len(times)*train_end_fraction)]
         val_end=times[int(len(times)*val_end_fraction)]
         test_end=times[min(len(times)-1,int(len(times)*test_end_fraction))]
@@ -386,10 +411,8 @@ def main():
         # This is the period needed to test early-warning features and avoids paging
         # through unrelated high-frequency trades for the entire seven-day interval.
         event_windows={}
-        for case in ups:
-            event_windows.setdefault(case["symbol"],[]).append(case["up_event_time_ms"])
-        for case in downs:
-            event_windows.setdefault(case["symbol"],[]).append(case["down_event_time_ms"])
+        for case in ups+downs:
+            event_windows.setdefault(case["symbol"],[]).append(case["event_time_ms"])
         for control in controls:
             event_windows.setdefault(control["symbol"],[]).append(control["matched_event_time_ms"])
         bins={}; coverage={}
@@ -448,6 +471,7 @@ def main():
               "Historical L2 order-book depth/checksum, OI and funding snapshots are not reconstructed; live L2 risk gate is not replayed.",
               "This validates the pre-move activity plus taker-flow core, not every production gate.",
               "Case-control precision is not a calibrated market-wide probability; a longer full-universe sample is needed.",
+            "Walk-forward sample is limited to event-centered 12h pre-move windows for selected movers and matched crypto controls; validation/test metrics are cohort-specific.",
               "Same-5m-bar double target touches are excluded as ambiguous.",
               "Contracts no longer tradeable today may be absent from this retrospective universe."]}
         (OUT/"walk_forward_report.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
