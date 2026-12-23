@@ -236,13 +236,17 @@ def select_case_control(data,btc_symbol):
     movers=[]; quiet=[]
     for symbol,rows in data.items():
         if symbol==btc_symbol or len(rows)<HORIZON_BARS+145:continue
-        maxup=maxdown=0.0
+        maxup=maxdown=0.0; up_event=down_event=None
         for i in range(145,len(rows)-HORIZON_BARS):
             base=rows[i]["close"]; fut=rows[i+1:i+HORIZON_BARS+1]
-            maxup=max(maxup,max(x["high"]/base-1 for x in fut))
-            maxdown=min(maxdown,min(x["low"]/base-1 for x in fut))
+            future_up=max(x["high"]/base-1 for x in fut)
+            future_down=min(x["low"]/base-1 for x in fut)
+            maxup=max(maxup,future_up); maxdown=min(maxdown,future_down)
+            if up_event is None and future_up>=TARGET:up_event=rows[i]["time"]
+            if down_event is None and future_down<=-TARGET:down_event=rows[i]["time"]
         notional=median([x["volume"]*x["close"] for x in rows[-144:]])
         item={"symbol":symbol,"max_forward_up_12h":maxup,"max_forward_down_12h":maxdown,
+              "up_event_time_ms":up_event,"down_event_time_ms":down_event,
               "median_recent_notional_proxy":notional}
         (movers if maxup>=TARGET or maxdown<=-TARGET else quiet).append(item)
     ups=sorted([x for x in movers if x["max_forward_up_12h"]>=TARGET],
@@ -251,11 +255,16 @@ def select_case_control(data,btc_symbol):
                  key=lambda x:x["max_forward_down_12h"])[:4]
     used={x["symbol"] for x in ups+downs}; controls=[]
     for case in ups+downs:
-        pool=[x for x in quiet if x["symbol"] not in used]
+        pool=[x for x in quiet if x["symbol"] not in used
+              and x["symbol"].split("_",1)[0]==case["symbol"].split("_",1)[0]]
+        if not pool:
+            pool=[x for x in quiet if x["symbol"] not in used]
         if not pool:break
         target=case["median_recent_notional_proxy"] or 0
         match=min(pool,key=lambda x:abs(math.log((x["median_recent_notional_proxy"] or 1)/max(1,target))))
-        controls.append(match);used.add(match["symbol"])
+        controls.append({**match,"matched_event_time_ms":case.get("up_event_time_ms") or case.get("down_event_time_ms"),
+                         "matched_case_symbol":case["symbol"]})
+        used.add(match["symbol"])
     return ups,downs,controls
 
 def metric(rows,signal,label):
@@ -371,20 +380,40 @@ def main():
         ups,downs,controls=select_case_control(data,btc)
         selected=sorted({btc,*(x["symbol"] for x in ups+downs+controls)})
         print(f"Case-control selection: up={len(ups)}, down={len(downs)}, quiet_controls={len(controls)}; execution symbols={len(selected)}",flush=True)
+        # Fetch taker executions only in each selected event's 12h pre-move window.
+        # This is the period needed to test early-warning features and avoids paging
+        # through unrelated high-frequency trades for the entire seven-day interval.
+        event_windows={}
+        for case in ups:
+            event_windows.setdefault(case["symbol"],[]).append(case["up_event_time_ms"])
+        for case in downs:
+            event_windows.setdefault(case["symbol"],[]).append(case["down_event_time_ms"])
+        for control in controls:
+            event_windows.setdefault(control["symbol"],[]).append(control["matched_event_time_ms"])
         bins={}; coverage={}
-        def fetch_exec_one(symbol):
-            with httpx.Client(timeout=25,headers=HEADERS) as local:
-                return symbol,fetch_executions(local,symbol,start_ms,end_ms)
+        def fetch_exec_one(symbol,windows):
+            combined=[]; statuses=[]
+            with httpx.Client(timeout=15,headers=HEADERS) as local:
+                for event_time in sorted(set(x for x in windows if x is not None)):
+                    left=max(start_ms,int(event_time)-12*3600000)
+                    right=min(end_ms,int(event_time)+BAR_MS)
+                    trades,status=fetch_executions(local,symbol,left,right)
+                    combined.extend(trades); statuses.append(status)
+            dedup={(t[0],t[1],t[2],t[3]):t for t in combined}
+            return symbol,list(dedup.values()),{
+                "windows":len(statuses),"pages":sum(x["pages"] for x in statuses),
+                "trades":len(dedup),"truncated":any(x["truncated"] for x in statuses)}
         with ThreadPoolExecutor(max_workers=4) as pool:
-            jobs={pool.submit(fetch_exec_one,s):s for s in selected}
+            jobs={pool.submit(fetch_exec_one,s,w):s for s,w in event_windows.items()}
             for job in as_completed(jobs):
                 symbol=jobs[job]
                 try:
-                    key,(trades,status)=job.result()
+                    key,trades,status=job.result()
                     bins[key]=aggregate_executions(trades);coverage[key]=status
                 except Exception as exc:
                     coverage[symbol]={"error":f"{type(exc).__name__}: {exc}","trades":0,"truncated":True}
-                print(f"execution history {symbol}: {coverage.get(symbol)}",flush=True)
+                print(f"event-window execution history {symbol}: {coverage.get(symbol)}",flush=True)
+        coverage[btc]={"status":"not_fetched","reason":"BTC trend/volume context uses full 5m candles; BTC taker history is not required for this first event-window replay"}
         btc_rows=data[btc]; btc_ret=returns_map(btc_rows); replay=[]
         for symbol in selected:
             replay.extend(build_coin_rows(symbol,data[symbol],bins.get(symbol,{}),
@@ -413,7 +442,7 @@ def main():
             "btc_contract":btc,"up_movers":ups,"down_movers":downs,"matched_quiet_controls":controls,
             "execution_coverage":coverage,"walk_forward":wf,
             "limitations":["5m OHLC trade candles cover the full currently tradeable PF/PI universe.",
-              "Taker executions are reconstructed only for selected movers, matched quiet controls and BTC.",
+              "Taker executions are reconstructed only in 12-hour pre-event windows for selected movers and matched quiet controls; BTC is conditioned through its full candle history.",
               "Historical L2 order-book depth/checksum, OI and funding snapshots are not reconstructed; live L2 risk gate is not replayed.",
               "This validates the pre-move activity plus taker-flow core, not every production gate.",
               "Case-control precision is not a calibrated market-wide probability; a longer full-universe sample is needed.",
