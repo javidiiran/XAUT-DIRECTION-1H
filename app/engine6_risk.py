@@ -41,7 +41,8 @@ class RiskClassificationEngine:
             {"spread_fraction": spread, "minimum_side_depth_quote": depth,
              "quote_volume_24h": snapshot.quote_volume, "quote_volume_percentile": percentile,
              "descriptive_risk_index": int(score), "risk_flags": flags,
-             "data_quality_gate": gate, "classification": "pending_evidence"},
+             "data_quality_gate": gate, "classification": "pending_evidence",
+             "btc_context": q.get("btc_context", {})},
             ["Risk thresholds are initial heuristics; the index is not a probability."])
 
     @staticmethod
@@ -100,6 +101,50 @@ class RiskClassificationEngine:
         return cls._clamp(float(z) / 4.0)
 
     @classmethod
+    def _btc_family(cls, context, direction):
+        """Direction-relative BTC transmission score; neutral when dependency is unknown."""
+        if not isinstance(context, dict) or not context.get("available"):
+            return None, {"status": "unavailable"}
+        beta = context.get("btc_beta_12h")
+        corr = context.get("btc_correlation_12h")
+        btc_return = context.get("btc_return_1h")
+        trend_score = context.get("btc_trend_score")
+        if isinstance(beta, (int, float)) and isinstance(corr, (int, float)) and isinstance(btc_return, (int, float)):
+            expected = float(beta) * float(btc_return)
+            directional = float(direction) * expected
+            raw = cls._clamp(0.5 + directional / 0.03, 0.0, 1.0)
+            dependency = cls._clamp(abs(float(corr)))
+            score = 0.5 + (raw - 0.5) * dependency
+            basis = "rolling_beta_correlation_and_btc_1h_return"
+        elif isinstance(trend_score, (int, float)):
+            score = cls._clamp(0.5 + 0.35 * float(direction) * float(trend_score))
+            dependency = 0.35
+            expected = None
+            basis = "btc_multi_horizon_trend_fallback"
+        else:
+            return None, {"status": "insufficient_btc_history"}
+        residual = context.get("relative_strength_residual_1h")
+        relative_strength = (
+            cls._clamp(0.5 + float(direction) * float(residual) / 0.04)
+            if isinstance(residual, (int, float)) else None
+        )
+        # Blend relative strength only as a secondary coin-specific adjustment.
+        if relative_strength is not None:
+            score = 0.80 * score + 0.20 * relative_strength
+        return score, {
+            "status": "available", "score": round(score, 4),
+            "btc_trend": context.get("btc_trend"),
+            "btc_return_15m": context.get("btc_return_15m"),
+            "btc_return_1h": btc_return, "btc_return_4h": context.get("btc_return_4h"),
+            "btc_return_12h": context.get("btc_return_12h"),
+            "btc_beta_12h": beta, "btc_correlation_12h": corr,
+            "btc_expected_asset_component_1h": expected,
+            "relative_strength_residual_1h": residual,
+            "dependency_strength": round(dependency, 4), "basis": basis,
+            "hard_veto": False,
+        }
+
+    @classmethod
     def _derivatives_family(cls, values, direction):
         # Multi-window OI changes are correlated: combine as one family by median.
         changes = [values.get(k) for k in (
@@ -152,6 +197,7 @@ class RiskClassificationEngine:
         fv = (evidence.get("order_flow") or {}).get("values", {})
         dv = (evidence.get("derivatives") or {}).get("values", {})
         rv = (evidence.get("risk") or {}).get("values", {})
+        btc_context = rv.get("btc_context", {})
         if rv.get("data_quality_gate") == "blocked":
             return None
         options = []
@@ -159,11 +205,13 @@ class RiskClassificationEngine:
             flow_score = self._flow_family(fv, direction)
             activity_score = self._activity_family(av)
             oi_score = self._derivatives_family(dv, direction)
+            btc_score, btc_details = self._btc_family(btc_context, direction)
             path_result = self._path_family(mv.get("path_metrics", {}), direction)
             path_score, horizon, path = path_result if path_result is not None else (None, None, {})
             families = {"price_path": path_score, "activity": activity_score,
                         "order_flow": flow_score, "derivatives": oi_score,
-                        "toxicity_context": self._toxicity_context(fv)}
+                        "toxicity_context": self._toxicity_context(fv),
+                        "bitcoin_market_context": btc_score}
             available = {k: v for k, v in families.items() if v is not None}
             confirmations = sum(1 for k, v in available.items() if k != "price_path" and v >= 0.35)
             # Before a large price move, require BOTH abnormal participation and aligned order flow.
@@ -176,8 +224,9 @@ class RiskClassificationEngine:
                     continue
             elif path_score is None or confirmations < 1:
                 continue
-            weights = {"price_path": 0.33, "activity": 0.24, "order_flow": 0.28,
-                       "derivatives": 0.10, "toxicity_context": 0.05}
+            weights = {"price_path": 0.30, "activity": 0.23, "order_flow": 0.27,
+                       "derivatives": 0.08, "toxicity_context": 0.04,
+                       "bitcoin_market_context": 0.08}
             denominator = sum(weights[k] for k in available)
             raw_score = 100.0 * sum(weights[k] * v for k, v in available.items()) / denominator
             retrace = path.get("retracement_fraction")
@@ -204,6 +253,7 @@ class RiskClassificationEngine:
                 "independent_confirmation_families": confirmations,
                 "family_scores": {k: round(v, 4) if v is not None else None for k, v in families.items()},
                 "missing_families": [k for k, v in families.items() if v is None],
+                "bitcoin_context": btc_details,
                 "vpin_robust_z": fv.get("vpin_robust_z"),
                 "vpin_change_5scans": fv.get("vpin_change_5scans"),
                 "reasons": (["abnormal participation versus the instrument's own baseline",
