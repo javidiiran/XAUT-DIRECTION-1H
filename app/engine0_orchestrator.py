@@ -19,6 +19,7 @@ class Orchestrator:
         self.activity=ActivityAnomalyEngine(resolution="1m",baseline_bars=60,min_samples=20)
         self.flow=OrderFlowEngine();self.derivatives=DerivativesEngine()
         self.gradual=GradualMoveEngine();self.risk=RiskClassificationEngine()
+        self._last_rest_enrichment=0.0
     @staticmethod
     def _return_3h(snapshot):
         bars=sorted([x for x in snapshot.candles if x.get("resolution")=="5m" and
@@ -27,7 +28,12 @@ class Orchestrator:
         start=float(bars[-37]["close"]);end=float(bars[-1]["close"])
         return end/start-1 if start>0 else None
     def run_once(self):
-        snapshots=self.market_engine.collect(enrich=True);self.stream.start([s.symbol for s in snapshots])
+        now=time.monotonic()
+        refresh=max(60,int(getattr(self.settings,"watchlist_refresh_seconds",300)))
+        enrich=now-self._last_rest_enrichment>=refresh
+        snapshots=self.market_engine.collect(enrich=enrich)
+        if enrich:self._last_rest_enrichment=now
+        self.stream.start([s.symbol for s in snapshots])
         for snapshot in snapshots:
             self.stream.apply(snapshot)
             for resolution,limit in (("30s",2400),("1m",1800),("5m",200),("15m",100)):
