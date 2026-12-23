@@ -60,7 +60,7 @@ class Orchestrator:
                 "candidate":event.evidence.get("continuation_candidate"),
                 "reasons":event.reasons},flush=True)
         # One global market ranking across all scanned Kraken Futures contracts.
-        ranked=self.risk.rank_candidates(events,limit=5)
+        ranked=self.risk.rank_candidates(events)
         for event in events:
             event.evidence["market_wide_top_five"] = ranked
             self.history.save_event(event)
