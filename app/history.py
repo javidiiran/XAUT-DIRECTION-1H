@@ -22,6 +22,11 @@ class HistoryStore:
                 local_date TEXT NOT NULL,timestamp_ms INTEGER NOT NULL,payload TEXT NOT NULL,
                 PRIMARY KEY(timestamp_ms))""")
             db.execute("CREATE INDEX IF NOT EXISTS ix_rankings_date_time ON ranking_snapshots(local_date,timestamp_ms)")
+            db.execute("""CREATE TABLE IF NOT EXISTS daily_leaders(
+                local_date TEXT NOT NULL,symbol TEXT NOT NULL,direction TEXT NOT NULL,
+                ranking_score REAL NOT NULL,timestamp_ms INTEGER NOT NULL,payload TEXT NOT NULL,
+                PRIMARY KEY(local_date,symbol,direction))""")
+            db.execute("CREATE INDEX IF NOT EXISTS ix_daily_leaders_date_direction ON daily_leaders(local_date,direction,ranking_score DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS ix_snapshots_symbol_time ON snapshots(symbol,timestamp_ms)")
             db.execute("CREATE INDEX IF NOT EXISTS ix_candles_symbol_time ON candles(symbol,resolution,time_ms)")
 
@@ -83,7 +88,41 @@ class HistoryStore:
                 "INSERT OR REPLACE INTO ranking_snapshots(local_date,timestamp_ms,payload) VALUES(?,?,?)",
                 (local_date, int(timestamp_ms), payload)
             )
+            for candidate in candidates:
+                direction=candidate.get("direction")
+                symbol=candidate.get("symbol")
+                score=candidate.get("ranking_score")
+                if direction not in ("up","down") or not symbol or not isinstance(score,(int,float)):
+                    continue
+                candidate_payload=json.dumps(candidate,separators=(",",":"),allow_nan=False)
+                db.execute("""INSERT INTO daily_leaders
+                    (local_date,symbol,direction,ranking_score,timestamp_ms,payload)
+                    VALUES(?,?,?,?,?,?)
+                    ON CONFLICT(local_date,symbol,direction) DO UPDATE SET
+                    ranking_score=excluded.ranking_score,
+                    timestamp_ms=excluded.timestamp_ms,
+                    payload=excluded.payload
+                    WHERE excluded.ranking_score>daily_leaders.ranking_score""",
+                    (local_date,str(symbol),direction,float(score),int(timestamp_ms),candidate_payload))
         return local_date
+
+    def daily_leaders(self, local_date):
+        """Return each contract's strongest qualifying alert seen during the local day."""
+        with self._connect() as db:
+            rows=db.execute("""SELECT symbol,direction,ranking_score,timestamp_ms,payload
+                FROM daily_leaders WHERE local_date=?
+                ORDER BY direction ASC,ranking_score DESC""",(str(local_date),)).fetchall()
+        out=[]
+        ranks={"up":0,"down":0}
+        for symbol,direction,score,ts,raw in rows:
+            ranks[direction]+=1
+            candidate=json.loads(raw)
+            candidate.update({"symbol":symbol,"direction":direction,
+                "daily_best_score":score,"daily_best_timestamp_ms":ts,
+                "daily_directional_rank":ranks[direction],
+                "top_ten_daily_leader":ranks[direction]<=10})
+            out.append(candidate)
+        return out
 
     def latest_ranking(self, local_date):
         with self._connect() as db:
