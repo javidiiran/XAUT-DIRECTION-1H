@@ -108,6 +108,59 @@ def fetch_executions(client,symbol,start_ms,end_ms):
     else: truncated=True
     return out,{"pages":pages,"truncated":truncated,"trades":len(out)}
 
+
+def order_event_fields(element):
+    try:
+        event=element["event"]
+        name,payload=next(iter(event.items()))
+        order=payload.get("order") or payload.get("oldOrder") or {}
+        side=str(order.get("direction","")).lower()
+        qty=float(order.get("quantity",payload.get("reducedQuantity",0)))
+        price=float(order.get("limitPrice",0))
+        ts=int(order.get("timestamp",element.get("timestamp")))
+        lower=name.lower()
+        kind="place" if "placed" in lower else "cancel" if ("cancel" in lower or "delete" in lower or "remove" in lower) else "other"
+        if side not in ("buy","sell") or qty<=0 or price<=0:return None
+        if kind=="other":return None
+        return ts,kind,side,qty,price
+    except (KeyError,TypeError,ValueError,StopIteration):return None
+
+
+def fetch_order_events(client,symbol,start_ms,end_ms):
+    url=f"{HISTORY}/{quote(symbol,safe='_')}/orders"
+    params={"since":int(start_ms),"before":int(end_ms),"sort":"asc","count":1000}
+    out=[]; tokens=set(); pages=0; truncated=False
+    while pages<MAX_EXECUTION_PAGES:
+        payload=request_json(client,url,params)
+        out.extend(x for x in (order_event_fields(e) for e in payload.get("elements",[])) if x)
+        pages+=1
+        token=payload.get("continuationToken") or payload.get("continuation_token")
+        if not token or token in tokens:break
+        tokens.add(token);params={"sort":"asc","count":1000,"continuation_token":token}
+        time.sleep(0.05)
+    else:truncated=True
+    return out,{"pages":pages,"truncated":truncated,"events":len(out)}
+
+
+def aggregate_order_events(events):
+    bins={}
+    for ts,kind,side,qty,price in events:
+        row=bins.setdefault(ts//BAR_MS*BAR_MS,{
+            "placed_buy":0.0,"placed_sell":0.0,"cancel_buy":0.0,"cancel_sell":0.0,
+            "place_count":0,"cancel_count":0})
+        key=("placed_" if kind=="place" else "cancel_")+side
+        row[key]+=qty*price
+        row["place_count" if kind=="place" else "cancel_count"]+=1
+    for row in bins.values():
+        placed=row["placed_buy"]+row["placed_sell"]
+        cancelled=row["cancel_buy"]+row["cancel_sell"]
+        gross=placed+cancelled
+        signed=row["placed_buy"]-row["placed_sell"]-row["cancel_buy"]+row["cancel_sell"]
+        row["signed_order_pressure"]=signed/gross if gross>0 else None
+        row["order_event_notional"]=gross
+    return bins
+
+
 def aggregate_executions(trades):
     bins={}
     for ts,side,qty,price in trades:
@@ -161,7 +214,7 @@ def future_label(rows,i,direction,horizon):
     hit=first is not None and (opposite is None or first<opposite)
     return hit,False,((first-i)*5 if hit else None)
 
-def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,btc_trade_bins,start_ms,end_ms):
+def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_trade_bins,start_ms,end_ms):
     if len(candles)<180:return []
     asset_ret=returns_map(candles); btc_by_time={x["time"]:x for x in btc_rows}; out=[]
     btc_volume_by_time={}
@@ -182,6 +235,7 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,btc_trade_bins,st
         accel=bar["volume"]/statistics.mean(p3) if p3 and statistics.mean(p3)>0 else None
         tr=trade_bins.get(ts,{})
         imbalance=tr.get("imbalance"); count=tr.get("count")
+        order_pressure=order_bins.get(ts,{}).get("signed_order_pressure")
         prior_counts=[trade_bins.get(candles[k]["time"],{}).get("count",0) for k in range(i-12,i)]
         cm=median(prior_counts)
         rel_count=count/cm if count is not None and cm and cm>0 else None
@@ -224,6 +278,8 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,btc_trade_bins,st
                 strongest_ratio is not None and strongest_ratio>=1.8
                 and strongest_z is not None and strongest_z>=3.0)
             eligible=pre_move and extreme and activity>=0.60 and flow>=0.62
+            orders_aligned=(order_pressure is not None and order_pressure*direction>=0.20)
+            orders_confirmed=eligible and orders_aligned
             score_no_btc=100*(0.46*activity+0.54*flow)
             score=0.92*score_no_btc+8*btc_score if btc_score is not None else score_no_btc
             labels={}; ambiguous=False
@@ -237,13 +293,15 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,btc_trade_bins,st
                 "activity_score":activity,"strongest_relative_activity":strongest_ratio,
                 "strongest_activity_robust_z":strongest_z,"extreme_participation":extreme,
                 "taker_imbalance":imbalance,"directional_flow_score":flow,
+                "signed_order_pressure":order_pressure,"orders_aligned":orders_aligned,
                 "btc_return_1h":br1,"btc_return_4h":br4,"btc_beta_12h":beta,
                 "btc_correlation_12h":corr,"relative_strength_residual_1h":residual,
                 "btc_relative_volume_1h":btc_rel_volume,"btc_taker_imbalance":btc_imbalance,
                 "btc_context_score":btc_score,"past_return_3h":past3,"pre_move":pre_move,
                 "candidate_score_no_btc":score_no_btc,"candidate_score":score,
                 "activity_only":pre_move and activity>=0.45,
-                "activity_plus_flow":eligible,"daily_candidate":eligible,**labels})
+                "activity_plus_flow":eligible,"activity_flow_orders":orders_confirmed,
+                "daily_candidate":orders_confirmed,**labels})
     return out
 
 def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
@@ -512,26 +570,34 @@ def main():
             event_windows.setdefault(case["symbol"],[]).append(case["event_time_ms"])
         for control in controls:
             event_windows.setdefault(control["symbol"],[]).append(control["matched_event_time_ms"])
-        bins={}; coverage={}
+        bins={}; order_bins={}; coverage={}
         def fetch_exec_one(symbol,windows):
-            combined=[]; statuses=[]
+            combined=[]; statuses=[]; order_combined=[]; order_statuses=[]
             with httpx.Client(timeout=15,headers=HEADERS) as local:
                 for event_time in sorted(set(x for x in windows if x is not None)):
                     left=max(start_ms,int(event_time)-12*3600000)
                     right=min(end_ms,int(event_time)+BAR_MS)
                     trades,status=fetch_executions(local,symbol,left,right)
+                    orders,order_status=fetch_order_events(local,symbol,left,right)
                     combined.extend(trades); statuses.append(status)
+                    order_combined.extend(orders);order_statuses.append(order_status)
             dedup={(t[0],t[1],t[2],t[3]):t for t in combined}
-            return symbol,list(dedup.values()),{
+            order_dedup={(t[0],t[1],t[2],t[3],t[4]):t for t in order_combined}
+            return symbol,list(dedup.values()),list(order_dedup.values()),{
                 "windows":len(statuses),"pages":sum(x["pages"] for x in statuses),
-                "trades":len(dedup),"truncated":any(x["truncated"] for x in statuses)}
+                "trades":len(dedup),"truncated":any(x["truncated"] for x in statuses),
+                "order_event_pages":sum(x["pages"] for x in order_statuses),
+                "order_events":len(order_dedup),
+                "order_events_truncated":any(x["truncated"] for x in order_statuses)}
         with ThreadPoolExecutor(max_workers=4) as pool:
             jobs={pool.submit(fetch_exec_one,s,w):s for s,w in event_windows.items()}
             for job in as_completed(jobs):
                 symbol=jobs[job]
                 try:
-                    key,trades,status=job.result()
-                    bins[key]=aggregate_executions(trades);coverage[key]=status
+                    key,trades,orders,status=job.result()
+                    bins[key]=aggregate_executions(trades)
+                    order_bins[key]=aggregate_order_events(orders)
+                    coverage[key]=status
                 except Exception as exc:
                     coverage[symbol]={"error":f"{type(exc).__name__}: {exc}","trades":0,"truncated":True}
                 print(f"event-window execution history {symbol}: {coverage.get(symbol)}",flush=True)
@@ -539,14 +605,15 @@ def main():
         btc_rows=data[btc]; btc_ret=returns_map(btc_rows); replay=[]
         for symbol in selected:
             replay.extend(build_coin_rows(symbol,data[symbol],bins.get(symbol,{}),
-                btc_rows,btc_ret,bins.get(btc,{}),start_ms,end_ms))
+                order_bins.get(symbol,{}),btc_rows,btc_ret,bins.get(btc,{}),start_ms,end_ms))
         # Full-universe OHLCV baseline provides enough chronological observations
         # for proper train/validation/test folds; taker-flow event sample is separate.
         volume_rows=build_universe_volume_rows(data,btc,start_ms,end_ms)
         wf=walk_forward(volume_rows)
         event_study={}
         for h in (3,6,12):
-            event_study[f"selected_event_sample_{h}h"]=metric(replay,"activity_plus_flow",f"hit_{h}h")
+            event_study[f"selected_event_sample_activity_flow_{h}h"]=metric(replay,"activity_plus_flow",f"hit_{h}h")
+            event_study[f"selected_event_sample_activity_flow_orders_{h}h"]=metric(replay,"activity_flow_orders",f"hit_{h}h")
         with (OUT/"volume_only_full_universe.csv").open("w",newline="",encoding="utf-8") as f:
             writer=csv.DictWriter(f,fieldnames=list(volume_rows[0]) if volume_rows else ["symbol"])
             writer.writeheader();writer.writerows(volume_rows)
@@ -574,7 +641,9 @@ def main():
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
             "limitations":["5m OHLC trade candles cover the full currently tradeable PF/PI universe.",
-              "Taker executions are reconstructed only in 12-hour pre-event windows for selected movers and matched quiet controls; BTC is conditioned through its full candle history.",
+              "Taker executions and public order events are reconstructed only in 12-hour pre-event windows for selected movers and matched quiet controls; BTC is conditioned through its full candle history.",
+            "Public order-event pressure is a placement/cancellation proxy, not a full reconstructed L2 order book.",
+            "Historical public execution-event schema does not expose the live trade type field used to label liquidations; liquidation backtests require forward WebSocket capture.",
               "Historical L2 order-book depth/checksum, OI and funding snapshots are not reconstructed; live L2 risk gate is not replayed.",
               "This validates the pre-move activity plus taker-flow core, not every production gate.",
               "Case-control precision is not a calibrated market-wide probability; a longer full-universe sample is needed.",
@@ -590,7 +659,7 @@ def main():
             "## Matched quiet controls",json.dumps(controls,indent=2),"",
             "## Full-universe volume-only walk-forward metrics",json.dumps(wf,indent=2),"",
             "## Event-centered taker-flow study (exploratory; not full-universe walk-forward)",json.dumps(event_study,indent=2),"",
-            "## Execution coverage",json.dumps(coverage,indent=2),"",
+            "## Execution and public order-event coverage",json.dumps(coverage,indent=2),"",
             "## Limitations",*[f"- {x}" for x in report["limitations"]]]
         (OUT/"walk_forward_report.md").write_text("\n".join(lines),encoding="utf-8")
         print(json.dumps({"window_utc":report["window_utc"],"universe":report["universe"],
