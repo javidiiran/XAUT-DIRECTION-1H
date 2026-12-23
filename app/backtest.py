@@ -10,6 +10,10 @@ class Label:
     max_favorable_return:float
     max_adverse_return:float
     largest_forward_bar_return:float
+    up_target_time_ms:int|None=None
+    down_target_time_ms:int|None=None
+    up_time_to_target_hours:float|None=None
+    down_time_to_target_hours:float|None=None
 
 def build_forward_labels(candles:Iterable[dict],horizons=(3,6,12),target=0.10):
     rows=sorted(candles,key=lambda x:x["time"]);out=[]
@@ -27,8 +31,15 @@ def build_forward_labels(candles:Iterable[dict],horizons=(3,6,12),target=0.10):
                 previous=float(row["close"] if j==0 else future[j-1]["close"])
                 if previous<=0:continue
                 jumps.extend([abs(float(x["high"])/previous-1),abs(float(x["low"])/previous-1)])
-            out.append(Label(int(row["time"]),int(hours),max(highs)>=target,min(lows)<=-target,
-                max(highs),min(lows),max(jumps,default=0.0)))
+            up_hit=next((x for x in future if float(x["high"])/start-1>=target),None)
+            down_hit=next((x for x in future if float(x["low"])/start-1<=-target),None)
+            decision=int(row["time"])
+            up_time=int(up_hit["time"]) if up_hit is not None else None
+            down_time=int(down_hit["time"]) if down_hit is not None else None
+            out.append(Label(decision,int(hours),up_hit is not None,down_hit is not None,
+                max(highs),min(lows),max(jumps,default=0.0),up_time,down_time,
+                (up_time-decision)/3600000 if up_time is not None else None,
+                (down_time-decision)/3600000 if down_time is not None else None))
     return out
 
 def chronological_splits(rows,train_fraction=0.6,validation_fraction=0.2):
