@@ -99,3 +99,23 @@ def test_btc_context_missing_does_not_create_fake_confirmation():
     score, details = RiskClassificationEngine._btc_family({"available": False}, 1)
     assert score is None
     assert details["status"] == "unavailable"
+
+
+def test_btc_wide_activity_is_discounted_in_coin_specific_participation_score():
+    values = {"relative_volume": 3.0, "relative_trade_count": 3.0}
+    standalone = RiskClassificationEngine._activity_family(values)
+    btc_wide = RiskClassificationEngine._activity_family(
+        values, {"btc_relative_volume_1m": 3.0}
+    )
+    assert btc_wide < standalone
+
+
+def test_btc_taker_flow_changes_market_context_directional_score():
+    context = {
+        "available": True, "btc_trend": "neutral", "btc_trend_score": 0.0,
+        "btc_return_1h": 0.0, "btc_beta_12h": 1.0, "btc_correlation_12h": 0.7,
+        "btc_taker_notional_imbalance": -0.8,
+    }
+    long_score, _ = RiskClassificationEngine._btc_family(context, 1)
+    short_score, _ = RiskClassificationEngine._btc_family(context, -1)
+    assert short_score > long_score
