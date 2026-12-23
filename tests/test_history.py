@@ -42,10 +42,10 @@ def test_daily_best_leaders_keep_peak_score_and_rank_directions_separately(tmp_p
         {"symbol": "PF_UP1", "direction": "up", "ranking_score": 65.0},
         {"symbol": "PF_UP2", "direction": "up", "ranking_score": 75.0},
     ])
-    daily = store.daily_leaders(store.latest_ranking(
-        datetime.fromtimestamp(base / 1000, tz=ZoneInfo("Asia/Tehran")).date().isoformat()
-    )["candidates"][0].get("local_date", datetime.fromtimestamp(
-        base / 1000, tz=ZoneInfo("Asia/Tehran")).date().isoformat()))
+    local_date = datetime.fromtimestamp(
+        base / 1000, tz=ZoneInfo("Asia/Tehran")
+    ).date().isoformat()
+    daily = store.daily_leaders(local_date)
     by_symbol = {x["symbol"]: x for x in daily}
     assert by_symbol["PF_UP1"]["daily_best_score"] == 70.0
     assert by_symbol["PF_UP2"]["daily_best_score"] == 75.0
