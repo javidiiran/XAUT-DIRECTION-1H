@@ -37,3 +37,18 @@ A live socket, REST market endpoints, and local SQLite must be tested together i
 ## Final candidate-selection objective
 
 The primary goal is a research-grounded **pre-move daily candidate scanner** for severe pump/dump-style directional moves. It evaluates the full eligible Kraken Futures universe and ranks every qualifying contract in both directions. The scanner must identify coins whose indicator changes place them among the five strongest market-wide leaders in abnormal participation, directional order flow and supporting derivatives/liquidity context, ideally before the main price expansion. Five is the indicator-leader cohort, not a fixed output quota: retain and rank all candidates that genuinely qualify, flag the top five, and do not force-fill. A candidate may be detected before the main move or after an initial small move; do not impose a fixed +5% cutoff. Penalize measurable exhaustion and weak remaining continuation evidence. The research target is a subsequent directional move exceeding 10% within 12 hours; this is an outcome for backtesting, not a live guarantee. Keep bullish and bearish rankings explicit, do not double-count correlated features, and never present an uncalibrated heuristic score as probability.
+
+
+## Collection and evaluation cadence
+
+- Trade and L2 streams remain continuous for the full eligible Futures universe; data capture is event-driven and does not wait for scan cycles.
+- Live trades are aggregated into 30-second bars. Engine 2 compares 30-second activity with the contract's own 1-hour and up-to-7-hour history, and also measures 1-minute participation and rush-trade descriptors.
+- Engine 0 evaluates features every 60 seconds by default. REST enrichment (order-book/candle recovery and validation for the configured enrichment subset) is throttled to the existing 300-second watchlist refresh setting; live WebSocket trades/book remain the primary high-frequency feed.
+- Candidate ranking is market-wide and recalculated on each scan. Daily reports should use the current daily leader cohort and suppress unchanged repetitive alerts.
+- Data retention must support same-time-of-day baselines and walk-forward tests; the target is at least 7 days for initial intraday baselines and preferably 30 days for regime coverage. Persist exchange timestamps and missing-data markers.
+
+## Research-derived feature extraction
+
+Engine 2 now emits per-contract median/MAD context, relative volume/trade-count ratios, 30-second short and longer-window ratios, three-bar acceleration, robust anomaly z-scores, rising-volume steps, and rush-trade descriptors when enough live trades are available. Engine 6 combines these as one participation family to avoid counting correlated measures multiple times. VPIN remains a toxicity/context variable; it is not used as a directional vote until incremental predictive value is demonstrated on Kraken Futures walk-forward data.
+
+The short-chunk feature design is based on the 2023 pump/dump literature review and Fantazzini & Xiao's 30-second/one-hour setup. The exact window lengths are hypotheses to validate on Kraken Futures, not universal constants.
