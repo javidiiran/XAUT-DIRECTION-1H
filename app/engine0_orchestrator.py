@@ -9,6 +9,7 @@ from app.engine3_order_flow import OrderFlowEngine
 from app.engine4_derivatives import DerivativesEngine
 from app.engine5_gradual_move import GradualMoveEngine
 from app.engine6_risk import RiskClassificationEngine
+from app.btc_context import build_btc_context
 class Orchestrator:
     def __init__(self,settings,client=None,history=None,stream=None):
         self.settings=settings;self.client=client or KrakenFuturesClient(settings.base_url)
@@ -44,12 +45,14 @@ class Orchestrator:
                 snapshot.candles.extend({**c,"resolution":resolution} for c in merged.values())
             snapshot.candles.sort(key=lambda c:(c.get("resolution",""),c.get("time",0)))
         btc=next((s for s in snapshots if s.symbol in ("PF_XBTUSD","PI_XBTUSD")),None)
-        btc_return=self._return_3h(btc) if btc else None
         volumes=sorted(s.quote_volume for s in snapshots if s.quote_volume is not None)
         for snapshot in snapshots:
-            own=self._return_3h(snapshot)
-            snapshot.source_status["btc_return_3h"]=btc_return
-            snapshot.source_status["relative_strength_3h"]=(own-btc_return) if own is not None and btc_return is not None else None
+            btc_context=build_btc_context(btc,snapshot)
+            snapshot.source_status["btc_context"]=btc_context
+            snapshot.source_status["btc_return_3h"]=self._return_3h(btc) if btc else None
+            snapshot.source_status["relative_strength_3h"]=(
+                self._return_3h(snapshot)-self._return_3h(btc)
+                if btc and self._return_3h(snapshot) is not None and self._return_3h(btc) is not None else None)
             if snapshot.quote_volume is not None and volumes:
                 rank=sum(1 for v in volumes if v<=snapshot.quote_volume)-1
                 snapshot.source_status["quote_volume_percentile"]=rank/max(1,len(volumes)-1)
