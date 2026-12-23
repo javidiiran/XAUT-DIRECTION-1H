@@ -50,3 +50,17 @@ def test_activity_exposes_robust_anomaly_and_longer_30s_context():
     assert result.values["relative_volume_30s_7h"] == 5.0
     assert result.values["volume_robust_z_30s"] is None or result.values["volume_robust_z_30s"] > 0
     assert result.values["baseline_design"].startswith("per_contract_median_and_MAD")
+
+
+
+def test_trade_microstructure_measures_large_trade_notional_concentration():
+    trades=[]
+    for i in range(40):
+        qty=100.0 if i>=38 else 1.0
+        trades.append({"timestamp_ms": 100000+i*1000, "qty": qty,
+                       "price": 1.0, "side": "buy"})
+    snapshot=MarketSnapshot("PF_TESTUSD", 160000, trades=trades)
+    result=ActivityAnomalyEngine._trade_microstructure(snapshot)
+    assert result["rush_trade_count_1m"] == 2
+    assert result["rush_trade_share_1m"] == 0.05
+    assert result["rush_trade_notional_share_1m"] > 0.80
