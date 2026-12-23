@@ -232,12 +232,14 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,btc_trade_bins,st
                 "activity_plus_flow":eligible,**labels})
     return out
 
-def select_case_control(data,btc_symbol):
+def select_case_control(data,btc_symbol,start_ms):
     movers=[]; quiet=[]
     for symbol,rows in data.items():
         if symbol==btc_symbol or len(rows)<HORIZON_BARS+145:continue
         maxup=maxdown=0.0; up_event=down_event=None
-        for i in range(145,len(rows)-HORIZON_BARS):
+        first_index=next((i for i in range(145,len(rows)-HORIZON_BARS) if rows[i]["time"]>=start_ms),None)
+        if first_index is None:continue
+        for i in range(first_index,len(rows)-HORIZON_BARS):
             base=rows[i]["close"]; fut=rows[i+1:i+HORIZON_BARS+1]
             future_up=max(x["high"]/base-1 for x in fut)
             future_down=min(x["low"]/base-1 for x in fut)
@@ -377,7 +379,7 @@ def main():
                     print(f"candle histories completed: {len(data)+len(failures)}/{len(contracts)}",flush=True)
         btc=next((s for s in ("PF_XBTUSD","PI_XBTUSD") if s in data),None)
         if btc is None:raise RuntimeError("BTC Futures candles unavailable")
-        ups,downs,controls=select_case_control(data,btc)
+        ups,downs,controls=select_case_control(data,btc,start_ms)
         selected=sorted({btc,*(x["symbol"] for x in ups+downs+controls)})
         print(f"Case-control selection: up={len(ups)}, down={len(downs)}, quiet_controls={len(controls)}; execution symbols={len(selected)}",flush=True)
         # Fetch taker executions only in each selected event's 12h pre-move window.
