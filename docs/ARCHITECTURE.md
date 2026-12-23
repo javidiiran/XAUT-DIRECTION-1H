@@ -32,3 +32,8 @@ Use chronological walk-forward folds with a purge/embargo at least equal to the 
 
 ## Limitations
 A live socket, REST market endpoints, and local SQLite must be tested together in the deployment environment. This implementation is an integrated first architecture, not a backtested or production-certified strategy. Funding/OI are sampled on scan cadence; liquidation information is present only if exposed in public trade events. Social attention and market-cap factors require an independently validated data source and are not fabricated from Futures fields.
+
+
+## Final candidate-selection objective
+
+The scanner does **not** target a fixed daily output count or a hard cap of five symbols. It evaluates every eligible Kraken Futures contract and ranks both bullish and bearish candidates by research-grounded evidence of a further directional move exceeding 10% within the next 12 hours. The desired candidates are those whose feature changes place them among the five strongest qualifying setups in the market-wide ranking. Five is a rank threshold/reference, not an output quota: return every candidate that genuinely meets the qualifying top-five evidence standard, and return fewer when fewer qualify. Do not force-fill. A move may be pre-breakout or already underway (including after its first 5%); manipulation status and exact entry timing are not selection requirements. Penalize exhausted moves and insufficient remaining runway. Rank continuation potential, not past return alone. Keep bullish and bearish rankings explicit and preserve per-feature evidence; do not double-count correlated features or present uncalibrated scores as probabilities.
