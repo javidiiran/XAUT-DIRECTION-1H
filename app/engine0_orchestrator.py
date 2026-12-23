@@ -43,10 +43,15 @@ class Orchestrator:
             snapshot.candles.sort(key=lambda c:(c.get("resolution",""),c.get("time",0)))
         btc=next((s for s in snapshots if s.symbol in ("PF_XBTUSD","PI_XBTUSD")),None)
         btc_return=self._return_3h(btc) if btc else None
+        volumes=sorted(s.quote_volume for s in snapshots if s.quote_volume is not None)
         for snapshot in snapshots:
             own=self._return_3h(snapshot)
             snapshot.source_status["btc_return_3h"]=btc_return
             snapshot.source_status["relative_strength_3h"]=(own-btc_return) if own is not None and btc_return is not None else None
+            if snapshot.quote_volume is not None and volumes:
+                rank=sum(1 for v in volumes if v<=snapshot.quote_volume)-1
+                snapshot.source_status["quote_volume_percentile"]=rank/max(1,len(volumes)-1)
+            else:snapshot.source_status["quote_volume_percentile"]=None
         events=[]
         for snapshot in snapshots:
             prior=self.history.recent(snapshot.symbol,snapshot.timestamp_ms,limit=500)

@@ -1,6 +1,6 @@
 """Public Kraken Unified WebSocket v2 market-data stream for Futures only."""
 from __future__ import annotations
-from collections import defaultdict,deque
+from collections import defaultdict,deque,OrderedDict
 from datetime import datetime
 from decimal import Decimal
 import json,threading,time,zlib,websocket
@@ -8,24 +8,23 @@ import json,threading,time,zlib,websocket
 class KrakenMarketStream:
     URL="wss://uws.kraken.com/v2/public"
     def __init__(self,book_depth=100,trade_limit=5000,book_update_limit=2000):
-        self.book_depth=int(book_depth); self.trade_limit=int(trade_limit); self.book_update_limit=int(book_update_limit)
-        self._lock=threading.RLock(); self._trades=defaultdict(lambda:deque(maxlen=self.trade_limit))
+        self.book_depth=int(book_depth);self.trade_limit=int(trade_limit);self.book_update_limit=int(book_update_limit)
+        self._lock=threading.RLock();self._trades=defaultdict(lambda:deque(maxlen=self.trade_limit))
+        self._trade_seen=defaultdict(set);self._trade_seen_order=defaultdict(deque)
         self._book_updates=defaultdict(lambda:deque(maxlen=self.book_update_limit))
-        self._minute_bars=defaultdict(lambda:deque(maxlen=2400)); self._current_minute={}
-        self._books={}; self._book_valid={}; self._symbols=[]; self._thread=None
-        self._stop=threading.Event(); self._ws=None; self.status="stopped"
-        self.last_message_ms=None; self.last_error=None
+        self._minute_bars=defaultdict(OrderedDict);self._books={};self._book_valid={}
+        self._needs_book_resync=set();self._symbols=[];self._thread=None;self._stop=threading.Event()
+        self._ws=None;self.status="stopped";self.last_message_ms=None;self.last_error=None
 
     @staticmethod
     def _time_ms(value):
         if isinstance(value,(int,float,Decimal)):
-            n=int(value); return n if n>10**12 else n*1000
-        if isinstance(value,str): return int(datetime.fromisoformat(value.replace("Z","+00:00")).timestamp()*1000)
+            n=int(value);return n if n>10**12 else n*1000
+        if isinstance(value,str):return int(datetime.fromisoformat(value.replace("Z","+00:00")).timestamp()*1000)
         return None
 
     @staticmethod
-    def _digits(value):
-        return format(Decimal(value),"f").replace(".","").lstrip("0")
+    def _digits(value):return format(Decimal(value),"f").replace(".","").lstrip("0")
 
     def _checksum(self,book):
         asks=sorted(book["asks"].items(),key=lambda x:x[0])[:10]
@@ -41,31 +40,43 @@ class KrakenMarketStream:
                 book={"bids":{},"asks":{}}
                 for side in ("bids","asks"):
                     for level in item.get(side,[]) or []:
-                        p=Decimal(str(level["price"])); q=Decimal(str(level["qty"]))
+                        p=Decimal(str(level["price"]));q=Decimal(str(level["qty"]))
                         if q>0:book[side][p]=q
                 self._books[symbol]=book
-            elif kind=="update":
-                book=self._books.get(symbol)
-                if book is None:self._book_valid[symbol]=False;return
-                signed=0.0
-                for side in ("bids","asks"):
-                    for level in item.get(side,[]) or []:
-                        p=Decimal(str(level["price"]));q=Decimal(str(level["qty"]));old=book[side].get(p,Decimal("0"))
-                        if q<=0:book[side].pop(p,None)
-                        else:book[side][p]=q
-                        delta=float(q-old)*float(p);signed+=delta if side=="bids" else -delta
-                for side,reverse in (("bids",True),("asks",False)):
-                    book[side]=dict(sorted(book[side].items(),key=lambda x:x[0],reverse=reverse)[:self.book_depth])
-                if item.get("checksum") is not None:
-                    valid=self._checksum(book)==int(item["checksum"]);self._book_valid[symbol]=valid
-                    if not valid:self._books.pop(symbol,None);return
-                self._book_updates[symbol].append({"timestamp_ms":self._time_ms(item.get("timestamp")) or int(time.time()*1000),
-                    "bid_delta":signed,"ask_delta":0.0,"checksum_valid":self._book_valid.get(symbol,False)})
+                valid=item.get("checksum") is not None and self._checksum(book)==int(item["checksum"])
+                self._book_valid[symbol]=valid
+                if not valid:
+                    self._books.pop(symbol,None);self._needs_book_resync.add(symbol)
                 return
+            if kind!="update":return
             book=self._books.get(symbol)
-            if book is not None and item.get("checksum") is not None:
-                valid=self._checksum(book)==int(item["checksum"]);self._book_valid[symbol]=valid
-                if not valid:self._books.pop(symbol,None)
+            if book is None:
+                self._book_valid[symbol]=False;self._needs_book_resync.add(symbol);return
+            old_bid=max(book["bids"]) if book["bids"] else None
+            old_ask=min(book["asks"]) if book["asks"] else None
+            old_bid_qty=book["bids"].get(old_bid,Decimal("0")) if old_bid is not None else Decimal("0")
+            old_ask_qty=book["asks"].get(old_ask,Decimal("0")) if old_ask is not None else Decimal("0")
+            for side in ("bids","asks"):
+                for level in item.get(side,[]) or []:
+                    p=Decimal(str(level["price"]));q=Decimal(str(level["qty"]))
+                    if q<=0:book[side].pop(p,None)
+                    else:book[side][p]=q
+            for side,reverse in (("bids",True),("asks",False)):
+                book[side]=dict(sorted(book[side].items(),key=lambda x:x[0],reverse=reverse)[:self.book_depth])
+            if item.get("checksum") is None or self._checksum(book)!=int(item["checksum"]):
+                self._book_valid[symbol]=False;self._books.pop(symbol,None);self._needs_book_resync.add(symbol);return
+            new_bid=max(book["bids"]) if book["bids"] else None
+            new_ask=min(book["asks"]) if book["asks"] else None
+            new_bid_qty=book["bids"].get(new_bid,Decimal("0")) if new_bid is not None else Decimal("0")
+            new_ask_qty=book["asks"].get(new_ask,Decimal("0")) if new_ask is not None else Decimal("0")
+            bid_component=(new_bid_qty if old_bid is None or (new_bid is not None and new_bid>old_bid)
+                else -old_bid_qty if new_bid is None or new_bid<old_bid else new_bid_qty-old_bid_qty)
+            ask_component=(-new_ask_qty if old_ask is None or (new_ask is not None and new_ask<old_ask)
+                else old_ask_qty if new_ask is None or new_ask>old_ask else old_ask_qty-new_ask_qty)
+            ofi=float(bid_component+ask_component)
+            self._book_valid[symbol]=True
+            self._book_updates[symbol].append({"timestamp_ms":self._time_ms(item.get("timestamp")) or int(time.time()*1000),
+                "bid_delta":ofi,"ask_delta":0.0,"checksum_valid":True})
 
     def _record_trade(self,t):
         symbol=t.get("symbol")
@@ -74,35 +85,54 @@ class KrakenMarketStream:
             ts=self._time_ms(t.get("timestamp"));qty=float(t["qty"]);price=float(t["price"]);side=str(t["side"]).lower()
             if ts is None or qty<=0 or price<=0 or side not in ("buy","sell"):return
         except (KeyError,TypeError,ValueError,OverflowError):return
-        row={"timestamp_ms":ts,"time":ts,"trade_id":t.get("trade_id"),"side":side,
-             "type":"fill","qty":qty,"price":price}
+        trade_id=t.get("trade_id")
+        key=str(trade_id) if trade_id is not None else f"{ts}:{price}:{qty}:{side}"
         with self._lock:
-            self._trades[symbol].append(row);minute=ts//60000*60000;current=self._current_minute.get(symbol)
-            if current is None or current["time"]!=minute:
-                if current is not None:self._minute_bars[symbol].append(current)
-                current={"time":minute,"open":price,"high":price,"low":price,"close":price,"volume":0.0,"trades":0}
-                self._current_minute[symbol]=current
-            current["high"]=max(current["high"],price);current["low"]=min(current["low"],price)
-            current["close"]=price;current["volume"]+=qty;current["trades"]+=1
+            seen=self._trade_seen[symbol]
+            if key in seen:return
+            seen.add(key);order=self._trade_seen_order[symbol];order.append(key)
+            while len(order)>self.trade_limit*4:seen.discard(order.popleft())
+            row={"timestamp_ms":ts,"time":ts,"trade_id":trade_id,"side":side,"type":"fill","qty":qty,"price":price}
+            self._trades[symbol].append(row)
+            minute=ts//60000*60000;bars=self._minute_bars[symbol];bar=bars.get(minute)
+            if bar is None:
+                bars[minute]={"time":minute,"open":price,"high":price,"low":price,"close":price,
+                    "volume":qty,"trades":1,"first_trade_ms":ts,"last_trade_ms":ts}
+            else:
+                bar["high"]=max(bar["high"],price);bar["low"]=min(bar["low"],price)
+                bar["volume"]+=qty;bar["trades"]+=1
+                if ts<bar["first_trade_ms"]:bar["first_trade_ms"]=ts;bar["open"]=price
+                if ts>=bar["last_trade_ms"]:bar["last_trade_ms"]=ts;bar["close"]=price
+            while len(bars)>2400:bars.popitem(last=False)
 
     def _on_message(self,ws,raw):
         try:
             msg=json.loads(raw,parse_float=Decimal,parse_int=Decimal)
-            data=msg.get("data") or [];data=[data] if isinstance(data,dict) else data
-            for item in data:
-                if msg.get("channel")=="trade":self._record_trade(item)
-                elif msg.get("channel")=="book":self._apply_book(item,msg.get("type"))
-            with self._lock:self.last_message_ms=int(time.time()*1000);self.status="connected"
+            result=msg.get("result")
+            if isinstance(result,dict) and result.get("success") is False:
+                self.last_error=str(result.get("error","subscription failed"));self.status="subscription_error";return
+            channel=msg.get("channel");data=msg.get("data") or []
+            data=[data] if isinstance(data,dict) else data
+            if channel=="trade":
+                data=sorted(data,key=lambda x:self._time_ms(x.get("timestamp")) or 0)
+                for item in data:self._record_trade(item)
+            elif channel=="book":
+                for item in data:self._apply_book(item,msg.get("type"))
+            if channel in ("trade","book") and data:
+                with self._lock:self.last_message_ms=int(time.time()*1000);self.status="connected"
+            elif isinstance(result,dict) and result.get("success") is True:self.status="subscribed"
         except Exception as exc:self.last_error=f"{type(exc).__name__}:{exc}"
+
+    def _send_subscription(self,ws,method,channel,symbols):
+        for start in range(0,len(symbols),50):
+            params={"channel":channel,"asset_class":"derivatives","symbol":symbols[start:start+50]}
+            if method=="subscribe":params["snapshot"]=True
+            if channel=="book":params["depth"]=self.book_depth
+            ws.send(json.dumps({"method":method,"params":params}))
 
     def _on_open(self,ws):
         self.status="subscribing"
-        for channel in ("trade","book"):
-            for start in range(0,len(self._symbols),50):
-                params={"channel":channel,"asset_class":"derivatives",
-                        "symbol":self._symbols[start:start+50],"snapshot":True}
-                if channel=="book":params["depth"]=self.book_depth
-                ws.send(json.dumps({"method":"subscribe","params":params}))
+        for channel in ("trade","book"):self._send_subscription(ws,"subscribe",channel,self._symbols)
 
     def _on_error(self,ws,error):self.last_error=str(error);self.status="error"
     def _on_close(self,ws,code,msg):
@@ -122,25 +152,25 @@ class KrakenMarketStream:
     def start(self,symbols):
         clean=sorted({str(x).upper() for x in symbols if x})
         if self._thread and self._thread.is_alive():
-            if clean!=self._symbols:
-                self._symbols=clean
-                if self._ws:self._on_open(self._ws)
-            return
+            old=set(self._symbols);new=set(clean)
+            if old!=new and self._ws:
+                for channel in ("trade","book"):
+                    self._send_subscription(self._ws,"unsubscribe",channel,sorted(old-new))
+                    self._send_subscription(self._ws,"subscribe",channel,sorted(new-old))
+            self._symbols=clean;return
         self._symbols=clean;self._stop.clear()
         self._thread=threading.Thread(target=self._run,name="kraken-futures-stream",daemon=True);self._thread.start()
 
     def candles(self,symbol,resolution="1m"):
-        with self._lock:
-            bars=list(self._minute_bars.get(symbol,[]));current=self._current_minute.get(symbol)
-            if current:bars.append(dict(current))
+        with self._lock:bars=list(self._minute_bars.get(symbol,OrderedDict()).values())
+        bars=[{k:v for k,v in x.items() if k not in ("first_trade_ms","last_trade_ms")} for x in bars]
         if resolution=="1m":return [{**x,"resolution":"1m"} for x in bars]
         if resolution not in ("5m","15m"):return []
         width=5 if resolution=="5m" else 15;grouped={}
         for bar in bars:
             bucket=bar["time"]//(width*60000)*(width*60000);row=grouped.get(bucket)
-            if row is None:
-                grouped[bucket]={"time":bucket,"open":bar["open"],"high":bar["high"],"low":bar["low"],
-                    "close":bar["close"],"volume":bar["volume"],"trades":bar["trades"]}
+            if row is None:grouped[bucket]={"time":bucket,"open":bar["open"],"high":bar["high"],
+                "low":bar["low"],"close":bar["close"],"volume":bar["volume"],"trades":bar["trades"]}
             else:
                 row["high"]=max(row["high"],bar["high"]);row["low"]=min(row["low"],bar["low"])
                 row["close"]=bar["close"];row["volume"]+=bar["volume"];row["trades"]+=bar["trades"]
@@ -150,6 +180,11 @@ class KrakenMarketStream:
         with self._lock:
             trades=list(self._trades.get(snapshot.symbol,[]));updates=list(self._book_updates.get(snapshot.symbol,[]))
             book=self._books.get(snapshot.symbol);valid=self._book_valid.get(snapshot.symbol,False)
+            resync=snapshot.symbol in self._needs_book_resync
+            if resync:self._needs_book_resync.discard(snapshot.symbol)
+        if resync and self._ws:
+            self._send_subscription(self._ws,"unsubscribe","book",[snapshot.symbol])
+            self._send_subscription(self._ws,"subscribe","book",[snapshot.symbol])
         if trades:snapshot.trades=trades;snapshot.source_status["trades"]="ok"
         else:snapshot.source_status["trades"]="stream_pending"
         snapshot.book_updates=updates
@@ -167,8 +202,8 @@ class KrakenMarketStream:
                 merged.update({c["time"]:c for c in live})
                 snapshot.candles=[c for c in snapshot.candles if c.get("resolution")!=resolution]
                 snapshot.candles.extend(merged.values())
-        snapshot.source_status.update({"stream_status":self.status,
-            "stream_last_message_ms":self.last_message_ms,"stream_error":self.last_error})
+        snapshot.source_status.update({"stream_status":self.status,"stream_last_message_ms":self.last_message_ms,
+            "stream_error":self.last_error})
         return snapshot
 
     def close(self):
