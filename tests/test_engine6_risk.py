@@ -77,3 +77,25 @@ def test_no_candidate_without_directional_flow_before_price_expansion():
     engine = RiskClassificationEngine()
     event = _event("PF_NO_DIRECTION", 0.001, 1, activity_ratio=3.0, flow=None, retrace=0.0)
     assert engine._continuation_candidate(event) is None
+
+
+def test_btc_regime_adjusts_directional_score_without_hard_veto():
+    engine = RiskClassificationEngine()
+    bearish_btc = {
+        "available": True, "btc_trend": "bearish", "btc_trend_score": -0.8,
+        "btc_return_15m": -0.004, "btc_return_1h": -0.02,
+        "btc_return_4h": -0.04, "btc_return_12h": -0.05,
+        "btc_beta_12h": 1.2, "btc_correlation_12h": 0.8,
+        "relative_strength_residual_1h": 0.01,
+    }
+    up_score, up_details = engine._btc_family(bearish_btc, 1)
+    down_score, down_details = engine._btc_family(bearish_btc, -1)
+    assert up_score < down_score
+    assert up_details["hard_veto"] is False
+    assert down_details["btc_trend"] == "bearish"
+
+
+def test_btc_context_missing_does_not_create_fake_confirmation():
+    score, details = RiskClassificationEngine._btc_family({"available": False}, 1)
+    assert score is None
+    assert details["status"] == "unavailable"
