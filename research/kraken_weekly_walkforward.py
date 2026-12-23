@@ -21,7 +21,7 @@ TARGET=0.10
 BAR_MS=300000
 HORIZON_BARS=144
 WARMUP_MS=18*3600000
-MAX_EXECUTION_PAGES=20
+MAX_EXECUTION_PAGES=10
 HEADERS={"User-Agent":"NEXUS-Kraken-Futures-Research/1.0","Accept":"application/json"}
 
 def clamp(x,lo=0.0,hi=1.0): return max(lo,min(hi,float(x)))
@@ -372,11 +372,19 @@ def main():
         selected=sorted({btc,*(x["symbol"] for x in ups+downs+controls)})
         print(f"Case-control selection: up={len(ups)}, down={len(downs)}, quiet_controls={len(controls)}; execution symbols={len(selected)}",flush=True)
         bins={}; coverage={}
-        for symbol in selected:
-            trades,status=fetch_executions(client,symbol,start_ms,end_ms)
-            bins[symbol]=aggregate_executions(trades);coverage[symbol]=status
-            print(f"execution history {symbol}: {status}",flush=True)
-            time.sleep(0.12)
+        def fetch_exec_one(symbol):
+            with httpx.Client(timeout=25,headers=HEADERS) as local:
+                return symbol,fetch_executions(local,symbol,start_ms,end_ms)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs={pool.submit(fetch_exec_one,s):s for s in selected}
+            for job in as_completed(jobs):
+                symbol=jobs[job]
+                try:
+                    key,(trades,status)=job.result()
+                    bins[key]=aggregate_executions(trades);coverage[key]=status
+                except Exception as exc:
+                    coverage[symbol]={"error":f"{type(exc).__name__}: {exc}","trades":0,"truncated":True}
+                print(f"execution history {symbol}: {coverage.get(symbol)}",flush=True)
         btc_rows=data[btc]; btc_ret=returns_map(btc_rows); replay=[]
         for symbol in selected:
             replay.extend(build_coin_rows(symbol,data[symbol],bins.get(symbol,{}),
