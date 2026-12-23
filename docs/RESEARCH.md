@@ -8,7 +8,7 @@ Easley, Lopez de Prado and O'Hara introduced VPIN as a volume-time order-flow-to
 Important counter-evidence: Andersen and Bondarenko report that VPIN's apparent forecasting value can be mechanically related to trading intensity and that it may not predict volatility robustly. The scanner must compare VPIN against simpler volume and imbalance baselines and test incremental out-of-sample value before assigning it weight. The user's target is not pump-origin classification or a fixed pre-announcement lead: rank all qualifying long/short candidates and flag the five strongest indicator-change leaders for a further >10% move over the next 12 hours. A candidate may be detected before the move or after its first 5%; continuation capacity and remaining runway matter more than origin.
 
 ## Pattern B — high-frequency pump/dump early detection
-Fantazzini and Xiao (2023) study high-frequency pump/dump detection with 30-second chunks and a 1-hour moving window, reporting an experimental setup that flags events up to about 60 minutes before public announcement. This is not a guaranteed lead time and was not a Kraken Futures gradual-move study. It motivates short-interval trade intensity, volume acceleration and early-warning labels; the scanner starts with completed 1-minute bars plus raw trades and will evaluate 30-second aggregation in replay.
+Fantazzini and Xiao (2023) study high-frequency pump/dump detection with 30-second chunks and a 1-hour moving window, reporting an experimental setup that flags events up to about 60 minutes before public announcement. This is not a guaranteed lead time and was not a Kraken Futures gradual-move study. It motivates short-interval trade intensity, volume acceleration and early-warning labels; the scanner now aggregates live trades into completed 30-second bars and compares them with the contract's own 1-hour and up-to-7-hour rolling history.
 
 ## Pattern C — high-frequency price jumps and liquidity
 Market-microstructure research motivates measuring discontinuous price changes together with spread, depth, trade intensity and signed order flow. The scanner records largest-bar contribution, realized volatility, retracement, top-of-book OFI and depth/spread risk. A static book snapshot is not treated as OFI.
@@ -120,3 +120,24 @@ The key pre-move pattern to test is **participation/flow abnormality rising whil
 7. Silantyev, E. (2019). Order flow analysis of cryptocurrency markets. Digital Finance, 1, 191–218. https://doi.org/10.1007/s42521-019-00007-w
 8. Nghiem, H., Muric, G., Morstatter, F., and Ferrara, E. (2021). Detecting cryptocurrency pump-and-dump frauds using market and social signals. Expert Systems with Applications, 182, 115284. https://doi.org/10.1016/j.eswa.2021.115284
 9. Kitvanitphasu, A., Kyaw, K., Likitapiwat, T., and Treepongkaruna, S. (2026). Bitcoin wild moves: Evidence from order flow toxicity and price jumps. Research in International Business and Finance, 81, 103163. https://doi.org/10.1016/j.ribaf.2025.103163
+
+
+## Pattern E — Bitcoin transmission, regime and coin-specific dependence
+
+Bitcoin must be included as a market-wide conditioning variable, but not as a universal hard gate. Empirical findings support time-varying and asymmetric transmission: Demir et al. (2021) report that short-run BTC price decreases can affect altcoins more strongly than increases; Qiao, Zhu and Hau (2020) find positive co-movement across short and long horizons and medium-term BTC return/volatility leadership in their sample; volatility-spillover research also finds that BTC-to-altcoin transmission differs by coin and bull/bear regime. More recent high-frequency work (Kurihara & Matsumoto, 2026) explicitly studies lagged BTC-to-altcoin price transmission.
+
+Translate these findings into per-scan features:
+- BTC return/trend at 15m, 1h, 4h and 12h, based only on completed 5m candles.
+- BTC 1h realized volatility and largest 5m return as market shock context.
+- Per-contract rolling 12h beta and correlation, estimated from timestamp-aligned 5m returns; require at least 24 paired observations and report sample count.
+- Per-contract 1h residual relative strength: asset return minus estimated beta times BTC return. Also retain simple relative return for transparent comparison.
+- A directional BTC-transmission score for each candidate side. It modifies rank but is not a hard veto and is not an independent coin-specific confirmation.
+- Asymmetric downside treatment is a research-informed initial hypothesis, not a fixed truth: apply a modest stronger sensitivity to negative BTC shocks and validate/ablate it on Kraken Futures walk-forward data.
+
+Do not assume all altcoins share one beta or correlation. Missing BTC history is neutral/missing, never a fabricated score. BTC trend and VPIN context cannot satisfy the pre-move activity-plus-order-flow eligibility requirements by themselves. Compare BTC-adjusted ranking with a no-BTC baseline and measure performance separately in bullish, bearish, neutral and high-volatility BTC regimes.
+
+Primary BTC transmission references:
+- Demir, E., Simonyan, S., García-Gómez, C.-D., and Lau, C. K. M. (2021). The asymmetric effect of bitcoin on altcoins: evidence from the nonlinear autoregressive distributed lag (NARDL) model. Finance Research Letters, 40, 101754. https://doi.org/10.1016/j.frl.2020.101754
+- Qiao, X., Zhu, H., and Hau, L. (2020). Time-frequency co-movement of cryptocurrency return and volatility: Evidence from wavelet coherence analysis. International Review of Financial Analysis, 71, 101541. https://doi.org/10.1016/j.irfa.2020.101541
+- Kurihara, T., and Matsumoto, T. (2026). Price Transmission from Bitcoin to Altcoins: High-Frequency Evidence and Implications for Trading Strategy. Asia-Pacific Financial Markets. https://doi.org/10.1007/s10690-026-09589-z
+- On the Risk Spillover from Bitcoin to Altcoins: The Fear of Missing Out and Pump-and-Dump Scheme Effects (2023). Journal of Risk and Financial Management, 16(1), 41. https://doi.org/10.3390/jrfm16010041
