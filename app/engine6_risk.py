@@ -198,12 +198,13 @@ class RiskClassificationEngine:
         changes = [values.get(k) for k in (
             "open_interest_change_5m", "open_interest_change_15m",
             "open_interest_change_1h", "open_interest_change_fraction")]
-        changes = [float(x) * direction for x in changes if isinstance(x, (int, float))]
+        changes = [abs(float(x)) for x in changes if isinstance(x, (int, float))]
         if not changes:
             return None
-        aligned = sorted(changes)[len(changes) // 2]
-        # OI expansion aligned with price/flow is supportive, never a direction vote alone.
-        return cls._clamp((aligned + 0.01) / 0.06)
+        magnitude = sorted(changes)[len(changes) // 2]
+        # OI expansion/contraction measures positioning activity, not direction.
+        # Direction must come from signed taker flow and/or liquidation side.
+        return cls._clamp(magnitude / 0.06)
 
     @classmethod
     def _path_family(cls, metrics, direction):
@@ -267,7 +268,13 @@ class RiskClassificationEngine:
                                 if available.get(k) is not None and available[k] >= 0.35)
             # This scanner is a pre-main-move hunter: allow a small initial move,
             # but reject candidates whose 3h path has already expanded materially.
-            pre_move = path_result is None or abs(float(path.get("net_return", 0.0))) < 0.02
+            observed_returns = [
+                abs(float(item.get("net_return")))
+                for item in (mv.get("path_metrics") or {}).values()
+                if isinstance(item, dict) and isinstance(item.get("net_return"), (int, float))
+            ]
+            # Reject candidates after material expansion on any measured 3h/6h/12h path.
+            pre_move = not observed_returns or max(observed_returns) < 0.02
             extreme_participation, anomaly_details = self._extreme_participation(av)
             if not pre_move:
                 continue
@@ -316,7 +323,7 @@ class RiskClassificationEngine:
                 "bitcoin_context": btc_details,
                 "vpin_robust_z": fv.get("vpin_robust_z"),
                 "vpin_change_5scans": fv.get("vpin_change_5scans"),
-                "reasons": (["abnormal participation versus the instrument's own baseline",
+                "reasons": (["extreme participation anomaly versus the instrument's own baseline",
                              "directionally aligned taker flow", "pre-move candidate; price expansion is not required"]
                             if pre_move else
                             ["directional price-path evidence", "independent confirmation family"]),
