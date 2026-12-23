@@ -67,7 +67,13 @@ class RiskClassificationEngine:
         robust_z = [float(x) for x in robust_z if isinstance(x, (int, float))]
         z_score = tanh(max(0.0, max(robust_z)) / 10.0) if robust_z else None
         rush_share = values.get("rush_trade_share_1m")
-        rush_score = cls._clamp(float(rush_share) / 0.30) if isinstance(rush_share, (int, float)) else None
+        rush_notional_share = values.get("rush_trade_notional_share_1m")
+        rush_components = []
+        if isinstance(rush_share, (int, float)):
+            rush_components.append(cls._clamp(float(rush_share) / 0.30))
+        if isinstance(rush_notional_share, (int, float)):
+            rush_components.append(cls._clamp(float(rush_notional_share) / 0.50))
+        rush_score = max(rush_components) if rush_components else None
         components = [x for x in (ratio_score, z_score, rush_score) if x is not None]
         if not components:
             return None
@@ -95,6 +101,7 @@ class RiskClassificationEngine:
             "volume_robust_z_30s_7h", "trade_count_robust_z_30s_7h")]
         robust = [float(x) for x in robust if isinstance(x, (int, float))]
         rush = values.get("rush_trade_share_1m")
+        rush_notional = values.get("rush_trade_notional_share_1m")
         strongest_ratio = max(ratios) if ratios else None
         strongest_z = max(robust) if robust else None
         # Extreme if a participation measure is >=2.5x its own baseline,
@@ -103,12 +110,14 @@ class RiskClassificationEngine:
             (strongest_ratio is not None and strongest_ratio >= 2.5)
             or (strongest_ratio is not None and strongest_ratio >= 1.8
                 and strongest_z is not None and strongest_z >= 3.0)
-            or (isinstance(rush, (int, float)) and rush >= 0.15
+            or ((isinstance(rush, (int, float)) and rush >= 0.15
+                 or isinstance(rush_notional, (int, float)) and rush_notional >= 0.35)
                 and strongest_ratio is not None and strongest_ratio >= 2.0)
         )
         return extreme, {"strongest_relative_activity": strongest_ratio,
                          "strongest_robust_z": strongest_z,
-                         "rush_trade_share_1m": rush}
+                         "rush_trade_share_1m": rush,
+                         "rush_trade_notional_share_1m": rush_notional}
 
     @classmethod
     def _flow_family(cls, values, direction):
