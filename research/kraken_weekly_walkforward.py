@@ -146,6 +146,8 @@ def beta_corr(asset_ret,btc_ret,ts):
 def future_label(rows,i,direction,horizon):
     start=rows[i]["close"]
     if start<=0 or i+horizon>=len(rows):return None,False,None
+    if any(rows[k]["time"]-rows[k-1]["time"]!=BAR_MS for k in range(i+1,i+horizon+1)):
+        return None,False,None
     up=down=None
     for j in range(i+1,i+horizon+1):
         hit_up=rows[j]["high"]/start-1>=TARGET
@@ -241,8 +243,53 @@ def build_coin_rows(symbol,candles,trade_bins,btc_rows,btc_ret,btc_trade_bins,st
                 "btc_context_score":btc_score,"past_return_3h":past3,"pre_move":pre_move,
                 "candidate_score_no_btc":score_no_btc,"candidate_score":score,
                 "activity_only":pre_move and activity>=0.45,
-                "activity_plus_flow":eligible,**labels})
+                "activity_plus_flow":eligible,"daily_candidate":eligible,**labels})
     return out
+
+def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
+    """Full-universe OHLCV baseline for genuine chronological walk-forward splits."""
+    rows=[]; btc=data.get(btc_symbol,[]); btc_by={x["time"]:x for x in btc}
+    for symbol,candles in data.items():
+        if len(candles)<HORIZON_BARS+145:continue
+        for i in range(145,len(candles)-HORIZON_BARS,3):
+            bar=candles[i]; ts=bar["time"]
+            if ts<start_ms or ts>end_ms-HORIZON_BARS*BAR_MS:continue
+            base1=median([x["volume"] for x in candles[i-12:i]])
+            base7=median([x["volume"] for x in candles[i-84:i]])
+            if not base1 or not base7 or base1<=0 or base7<=0:continue
+            rel1=bar["volume"]/base1; rel7=bar["volume"]/base7
+            z=robust_z(bar["volume"],[x["volume"] for x in candles[i-84:i]])
+            ratios=[rel1,rel7]
+            strongest=max(ratios)
+            activity=clamp(0.65*clamp(math.log2(max(1.0,median(ratios)))/2)
+                           +0.35*clamp((z or 0.0)/5.0))
+            extreme=strongest>=2.5 or (strongest>=1.8 and z is not None and z>=3.0)
+            past1=bar["close"]/candles[i-12]["close"]-1
+            past3=bar["close"]/candles[i-36]["close"]-1
+            pre_move=abs(past3)<0.02
+            if abs(past1)<0.001:continue
+            direction=1 if past1>0 else -1
+            btc_now=btc_by.get(ts); btc_old=btc_by.get(ts-12*BAR_MS)
+            btc1=btc_now["close"]/btc_old["close"]-1 if btc_now and btc_old and btc_old["close"] else None
+            signal=pre_move and extreme and activity>=0.60
+            labels={}; ambiguous=False
+            for hours in (3,6,12):
+                y,amb,minutes=future_label(candles,i,direction,hours*12)
+                labels[f"hit_{hours}h"]=y
+                labels[f"minutes_to_hit_{hours}h"]=minutes
+                ambiguous=ambiguous or amb
+            if ambiguous:continue
+            rows.append({"symbol":symbol,"timestamp_ms":ts,
+                "direction":"up" if direction>0 else "down",
+                "activity_score":activity,"strongest_relative_activity":strongest,
+                "activity_robust_z":z,"extreme_participation":extreme,
+                "past_return_1h":past1,"past_return_3h":past3,"pre_move":pre_move,
+                "btc_return_1h":btc1,"candidate_score":100*activity,
+                "candidate_score_no_btc":100*activity,
+                "activity_only":signal,"activity_plus_flow":False,
+                "daily_candidate":signal,**labels})
+    return rows
+
 
 def select_case_control(data,btc_symbol,start_ms):
     movers=[]; quiet=[]
@@ -474,7 +521,16 @@ def main():
         for symbol in selected:
             replay.extend(build_coin_rows(symbol,data[symbol],bins.get(symbol,{}),
                 btc_rows,btc_ret,bins.get(btc,{}),start_ms,end_ms))
-        wf=walk_forward(replay)
+        # Full-universe OHLCV baseline provides enough chronological observations
+        # for proper train/validation/test folds; taker-flow event sample is separate.
+        volume_rows=build_universe_volume_rows(data,btc,start_ms,end_ms)
+        wf=walk_forward(volume_rows)
+        event_study={}
+        for h in (3,6,12):
+            event_study[f"selected_event_sample_{h}h"]=metric(replay,"activity_plus_flow",f"hit_{h}h")
+        with (OUT/"volume_only_full_universe.csv").open("w",newline="",encoding="utf-8") as f:
+            writer=csv.DictWriter(f,fieldnames=list(volume_rows[0]) if volume_rows else ["symbol"])
+            writer.writeheader();writer.writerows(volume_rows)
         with (OUT/"case_control_features.csv").open("w",newline="",encoding="utf-8") as f:
             writer=csv.DictWriter(f,fieldnames=list(replay[0]) if replay else ["symbol"])
             writer.writeheader();writer.writerows(replay)
@@ -496,7 +552,8 @@ def main():
                               "end":datetime.fromtimestamp(end_ms/1000,timezone.utc).isoformat()},
             "universe":{"tradeable_contracts":len(contracts),"downloaded":len(data),"failures":failures},
             "btc_contract":btc,"up_movers":ups,"down_movers":downs,"matched_quiet_controls":controls,
-            "execution_coverage":coverage,"walk_forward":wf,
+            "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
+            "event_centered_taker_flow_study":event_study,
             "limitations":["5m OHLC trade candles cover the full currently tradeable PF/PI universe.",
               "Taker executions are reconstructed only in 12-hour pre-event windows for selected movers and matched quiet controls; BTC is conditioned through its full candle history.",
               "Historical L2 order-book depth/checksum, OI and funding snapshots are not reconstructed; live L2 risk gate is not replayed.",
@@ -512,12 +569,14 @@ def main():
             f"BTC contract: {btc}","","## Up movers",json.dumps(ups,indent=2),"",
             "## Down movers",json.dumps(downs,indent=2),"",
             "## Matched quiet controls",json.dumps(controls,indent=2),"",
-            "## Walk-forward metrics",json.dumps(wf,indent=2),"",
+            "## Full-universe volume-only walk-forward metrics",json.dumps(wf,indent=2),"",
+            "## Event-centered taker-flow study (exploratory; not full-universe walk-forward)",json.dumps(event_study,indent=2),"",
             "## Execution coverage",json.dumps(coverage,indent=2),"",
             "## Limitations",*[f"- {x}" for x in report["limitations"]]]
         (OUT/"walk_forward_report.md").write_text("\n".join(lines),encoding="utf-8")
         print(json.dumps({"window_utc":report["window_utc"],"universe":report["universe"],
-            "up_movers":ups,"down_movers":downs,"controls":controls,"walk_forward":wf,
+            "up_movers":ups,"down_movers":downs,"controls":controls,
+            "full_universe_volume_walk_forward":wf,"event_taker_flow_study":event_study,
             "execution_coverage":coverage},indent=2))
 
 if __name__=="__main__":main()
