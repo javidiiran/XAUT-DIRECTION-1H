@@ -133,9 +133,9 @@ class ActivityAnomalyEngine:
             reasons = []
             status = "ready" if main["relative_volume"] is not None else "zero_volume_baseline"
             if main["relative_volume"] is not None and main["relative_volume"] >= 2:
-                reasons.append("1m_volume_at_least_2x_own_baseline")
+                reasons.append("latest_completed_bar_volume_at_least_2x_own_baseline")
             if main["relative_trade_count"] is not None and main["relative_trade_count"] >= 2:
-                reasons.append("1m_trade_count_at_least_2x_own_baseline")
+                reasons.append("latest_completed_bar_trade_count_at_least_2x_own_baseline")
             if main["acceleration_ratio"] is not None and main["acceleration_ratio"] >= 1.5:
                 reasons.append("three_bar_volume_acceleration")
         for suffix, measured in (("30s", micro), ("30s_7h", long_micro)):
