@@ -37,3 +37,81 @@ Li, Shin and Wang document short-lived price/volume/volatility episodes followed
 ## Final candidate-selection objective
 
 The primary goal is a research-grounded **pre-move daily candidate scanner** for severe pump/dump-style directional moves. It evaluates the full eligible Kraken Futures universe and ranks every qualifying contract in both directions. The scanner must identify coins whose indicator changes place them among the five strongest market-wide leaders in abnormal participation, directional order flow and supporting derivatives/liquidity context, ideally before the main price expansion. Five is the indicator-leader cohort, not a fixed output quota: retain and rank all candidates that genuinely qualify, flag the top five, and do not force-fill. A candidate may be detected before the main move or after an initial small move; do not impose a fixed +5% cutoff. Penalize measurable exhaustion and weak remaining continuation evidence. The research target is a subsequent directional move exceeding 10% within 12 hours; this is an outcome for backtesting, not a live guarantee. Keep bullish and bearish rankings explicit, do not double-count correlated features, and never present an uncalibrated heuristic score as probability.
+
+
+## Research-to-implementation protocol (operational specification)
+
+### 1. Collection cadence and retention
+
+The literature supports event-level/high-frequency features rather than relying only on hourly OHLCV. The scanner therefore separates capture cadence from decision cadence:
+
+- **Continuous capture (event-driven):** subscribe to Kraken Futures trade and checksum-validated L2 book streams for every eligible contract. Preserve exchange timestamps, trade IDs, aggressor side, price, quantity, book best bid/ask, depth and update validity. Do not sample away individual trades before aggregation.
+- **30-second feature bars:** aggregate trades into 30-second OHLCV bars plus buy/sell volume, buy/sell trade counts, large/rush-trade count, median trade size and inter-trade-time statistics. The 30-second interval is motivated by Fantazzini & Xiao (2023), who used 30-second chunks with a one-hour moving window; La Morgia features summarized in Rajaei & Mahmoud (2023) use short chunks and moving windows, with 25-second chunks and a 7-hour window performing well in one experiment. These settings are research starting points, not Kraken-specific optimums.
+- **Decision cycles:** recompute fast anomaly features every 1 minute; refresh the consolidated candidate ranking every 5 minutes. Keep daily leaders as a rolling daily cohort, and publish changes only when rank/eligibility materially changes or at the daily report. Continuous stream capture must not wait for the next scan.
+- **Rolling feature windows:** calculate 30-second chunk features over 1-hour, 3-hour and 7-hour windows; maintain 1-minute and 5-minute rollups for short confirmation; use 15-minute context to distinguish sustained pressure from isolated bursts. Compare each contract with its own rolling baseline and, after sufficient history, same-time-of-day baselines. Do not use a single global volume threshold across coins.
+- **REST refresh:** refresh instrument metadata and 24-hour ticker/funding/OI snapshots on a slower 5-minute cadence. Use the live stream as the primary source for trades and L2. REST order-book/candle calls are recovery or validation paths, not a per-minute bulk polling loop. Record freshness and missingness for every field.
+- **Retention:** persist raw trades (or lossless compact trade records), book-derived feature events, 30-second bars and all rollups with exchange timestamps. Keep enough history for at least 7-day same-time-of-day baselines and walk-forward research; 30 days is preferred for initial regime coverage. If raw book updates cannot be retained economically, persist per-30-second OFI, depth imbalance, spread, depth depletion/replenishment and update counts.
+
+### 2. Feature families to collect
+
+**A. Abnormal participation (short chunks + rolling baseline)**
+- Relative traded volume and robust z-score / median-MAD score.
+- Relative number of trades and buy/sell trade counts.
+- Acceleration and dispersion of volume/trade counts across consecutive 30-second chunks.
+- Rush/aggressive trade count and notional share; median and upper-quantile trade size.
+- Inter-trade-time contraction and burstiness.
+- Price range/return dispersion within each chunk.
+These map directly to the short-chunk features summarized in the 2023 survey: moving mean/standard deviation of rush orders, trade counts, volume and price statistics. Volume, trade count and rush-order count are correlated; combine them as one participation family rather than adding them as independent votes.
+
+**B. Signed order flow and toxicity**
+- Taker buy/sell volume and notional imbalance.
+- CVD slope and change-of-slope over 1m/5m/15m.
+- Trade-flow imbalance over multiple windows.
+- VPIN from stable equal-volume buckets, with bucket size and number of completed buckets recorded.
+- L2 OFI, bid/ask depth imbalance, spread change and depth depletion/replenishment.
+Trade-flow imbalance deserves priority over a single aggregate book imbalance: Silantyev (2019) found trade-flow imbalance explained contemporaneous crypto price changes better than aggregate order-flow imbalance in the studied perpetual contract. VPIN is a toxicity/context feature, not a directional vote; compare its incremental value against simple signed flow and volume baselines.
+
+**C. Derivatives and squeeze context**
+- Open-interest change over 5m/15m/1h and its interaction with price direction.
+- Funding level and change relative to the contract's own history.
+- Liquidation buy/sell notional and burst rate when the public feed exposes it.
+OI expansion alone is not bullish or bearish. Interpret it with signed flow and price response; falling OI during a directional move may indicate position closure rather than new participation.
+
+**D. Price response and pre-move state**
+- Realized volatility, high-low range, short-horizon returns and jump contribution.
+- Price response per unit of signed flow (impact/absorption proxy).
+- Path persistence, path efficiency, retracement and failed-breakout frequency.
+- Relative strength versus BTC and versus the Futures universe.
+The key pre-move pattern to test is **participation/flow abnormality rising while price has not yet expanded materially** (possible absorption), followed by sustained signed flow, derivatives confirmation and then price response. Treat this as a testable sequence, not a universal rule.
+
+**E. Liquidity and data quality**
+- Spread, executable depth at multiple levels, depth imbalance and rapid depletion.
+- Book checksum validity, stream lag, trade-feed lag, missing intervals and ticker age.
+- Thin liquidity is a risk/context feature, not automatic evidence of a pump. A stale or invalid feed blocks ranking rather than being interpreted as quiet activity.
+
+### 3. Candidate patterns to test (long and short symmetrically)
+
+1. **Quiet accumulation/distribution:** price range remains compressed while trade count, rush-order activity and signed flow rise above the coin's baseline.
+2. **Flow divergence / absorption:** persistent buy (or sell) imbalance with muted price response and stable/replenishing opposite-side depth. This may indicate absorption; verify with subsequent price response rather than assuming direction.
+3. **Participation acceleration:** consecutive 30-second chunks show increasing activity, with positive persistence rather than one isolated spike.
+4. **Derivatives confirmation:** OI expansion accompanies the aligned signed flow; funding/crowding and liquidation context are used as risk modifiers.
+5. **Early price confirmation:** price begins to respond in the same direction, but the path is not yet dominated by one extreme bar and retracement remains controlled.
+6. **Exhaustion / false positive:** activity spikes but signed flow flips, price impact decays, depth disappears, spread widens sharply, or retracement accelerates. Penalize or suppress such candidates.
+
+### 4. Selection model and research discipline
+
+- Generate separate long and short feature vectors for every eligible contract, then rank the complete Futures universe. The top-five cohort is a market-wide leader flag, not an output cap.
+- Start with interpretable per-family anomaly scores and sequential pattern rules. Then compare regularized logistic regression, Random Forest and gradient-boosted trees (e.g. XGBoost/LightGBM) against simple baselines. Do not jump directly to a deep model.
+- Pump labels are not interchangeable with future +10% continuation labels. Train/evaluate the primary task on whether the first +10% or -10% barrier is reached within 12 hours from each decision timestamp, with competing-direction and adverse-excursion labels. Record first-touch time and maximum adverse excursion.
+- Severe events are rare. Preserve the natural class prevalence in validation; use class weights or carefully controlled training-only resampling if needed. Do not balance the test set. Tune the alert threshold on validation data, not on the final test period.
+- Use chronological walk-forward splits with at least a 12-hour purge/embargo. Evaluate precision, recall, F1, balanced accuracy, false-alert rate, coverage, lead time, adverse excursion and calibration. Compare feature-family ablations to prove each family adds out-of-sample value.
+- Use no future-derived labels/features in live ranking. Until a model is trained and calibrated on Kraken Futures data, display a transparent evidence rank, not a probability.
+
+### 5. Evidence and limits
+
+- Fantazzini & Xiao (2023), *Econometrics*: 30-second chunks, a one-hour moving window and a Random Forest were effective in their Binance/Pumpolymp sample of 351 pump signals; they report detection as early as 60 minutes before announcements. This motivates our sampling design but does not guarantee a 60-minute lead on Kraken.
+- Rajaei & Mahmoud (2023), *Future Internet* survey: summarizes short-chunk features (rush-order, trade-count, volume and price means/standard deviations) and reports different optimal chunk/window settings across studies. This supports testing multiple windows rather than hard-coding one universal interval.
+- Silantyev (2019), *Digital Finance*: trade-flow imbalance was more informative for contemporaneous price changes than aggregate order-flow imbalance in the studied crypto perpetual market. This supports prioritizing signed trades and treating L2 OFI as complementary.
+- Nghiem et al. (2021), *Expert Systems with Applications*: market signals were more predictive than administrative social signals in their pump-target forecasting experiments; performance changed with market conditions. This supports making exchange-native market data the core and monitoring regime drift.
+- Kitvanitphasu et al. (online 2025 / issue 2026), *Research in International Business and Finance*: reports that VPIN significantly predicts future Bitcoin price jumps in its high-frequency study. This is promising but asset- and sample-specific; VPIN must earn weight through Kraken-specific ablation tests.
+
