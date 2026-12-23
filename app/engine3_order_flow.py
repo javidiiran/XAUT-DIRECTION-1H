@@ -59,7 +59,7 @@ class OrderFlowEngine:
              "buy_notional":buy_value if valid else None,"sell_notional":sell_value if valid else None,
              "trade_imbalance":imbalance,"notional_imbalance":value_imbalance,
              "cvd_delta":cvd_delta,"cvd_session":cvd,"new_cvd_trades":new_count,
-             "vpin":vpin,"vpin_buckets":len(buckets),"ofi":ofi,
+             "vpin":vpin,"vpin_buckets":len(buckets),"vpin_bucket_volume":bucket_size if bucket_size else None,"ofi":ofi,
              "liquidation_buy_notional":liq_buy if liq_buy else None,
              "liquidation_sell_notional":liq_sell if liq_sell else None},
             ["VPIN uses equal-volume buckets over the current rolling trade buffer; it is a toxicity feature, not a directional forecast.",
