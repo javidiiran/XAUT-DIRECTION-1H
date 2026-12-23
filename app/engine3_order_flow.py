@@ -10,7 +10,7 @@ class OrderFlowEngine:
     def evaluate(self,snapshot):
         trades=sorted(snapshot.trades or [],key=lambda x:x.get("timestamp_ms",0))
         buy=sell=buy_value=sell_value=liq_buy=liq_sell=0.0
-        valid=[]; new_cvd_delta=0.0; new_count=0
+        valid=[]; total_trade_qty=0.0; new_cvd_delta=0.0; new_count=0
         seen=self._seen.setdefault(snapshot.symbol,set())
         order=self._seen_order.setdefault(snapshot.symbol,deque())
         for t in trades:
@@ -19,7 +19,7 @@ class OrderFlowEngine:
                 kind=str(t.get("type","fill")).lower()
             except (KeyError,TypeError,ValueError): continue
             if qty<=0 or price<=0 or side not in ("buy","sell"): continue
-            value=qty*price; valid.append((value,side))
+            value=qty*price; valid.append((qty,side)); total_trade_qty+=qty
             if side=="buy":
                 buy+=qty; buy_value+=value
                 if kind=="liquidation": liq_buy+=value
@@ -38,7 +38,7 @@ class OrderFlowEngine:
         cvd_delta=new_cvd_delta if new_count else None
         if cvd_delta is not None: self._cvd[snapshot.symbol]=self._cvd.get(snapshot.symbol,0.0)+cvd_delta
         cvd=self._cvd.get(snapshot.symbol)
-        bucket_size=notional/self.bucket_count if notional else 0
+        # VPIN uses equal-volume buckets (not equal-notional buckets).\n        bucket_size=total_trade_qty/self.bucket_count if total_trade_qty else 0
         buckets=[]; b=s=used=0.0
         if bucket_size:
             for value,side in valid:
@@ -61,6 +61,6 @@ class OrderFlowEngine:
              "vpin":vpin,"vpin_buckets":len(buckets),"ofi":ofi,
              "liquidation_buy_notional":liq_buy if liq_buy else None,
              "liquidation_sell_notional":liq_sell if liq_sell else None},
-            ["Trade imbalance and VPIN describe the current rolling trade buffer.",
+            ["VPIN uses equal-volume buckets over the current rolling trade buffer; it is a toxicity feature, not a directional forecast.",
              "CVD counts each trade ID once per process; restart resets the in-memory session accumulator.",
              "OFI is emitted only from checksum-valid incremental L2 updates."])
