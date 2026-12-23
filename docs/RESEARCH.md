@@ -162,3 +162,15 @@ The pre-move feature priority is:
 A small initial price movement is allowed, but a candidate that has already expanded materially is not a pre-move alert. The live gate is deliberately anomaly-focused; exact numeric cutoffs are provisional and must be selected only using training/validation folds, then frozen before the out-of-sample test. The current implementation's initial gates are engineering hypotheses, not validated optimal thresholds.
 
 The replay must compare: volume-only; volume plus trade-count; volume plus signed taker flow; addition of large-trade/rush features; addition of L2 OFI/depth; addition of liquidation/OI/funding; and BTC-conditioned versus unconditioned ranking. Report precision, recall, false-alert rate, F1, balanced accuracy, number of candidates per day, top-ten hit rate in each direction, and time from first alert to target touch. Separate results by BTC bullish/bearish/neutral regimes and by long/short. Do not claim production success until these ablations are run on timestamped Kraken Futures data with delisted/expired contract survivorship bias addressed.
+
+
+## Kraken Futures source coverage and retrospective limits
+
+Kraken's public market-history API exposes timestamped public execution events (including maker/taker order direction, quantity and price) and public order events (including order placement/cancellation records). The research collector uses these to build taker-flow and signed placement/cancellation-pressure features around selected event windows. These order-event aggregates are not a full historical L2 reconstruction.
+
+The live Futures WebSocket trade feed separately exposes a trade `type` such as `fill` or `liquidation`. The published historical public execution-event schema does not expose that live `type` field. Therefore liquidation-specific historical tests for the prior week cannot be honestly claimed from this public history endpoint; the scanner must retain timestamped liquidation WebSocket events prospectively and test their incremental value on later walk-forward windows.
+
+Official API references:
+- Public executions: https://docs.kraken.com/api-reference/market-history/get-public-execution-events
+- Public order events: https://docs.kraken.com/api-reference/market-history/get-public-order-events
+- Futures WebSocket trade feed: https://docs.kraken.com/exchange/api-reference/futures-websocket/trade
