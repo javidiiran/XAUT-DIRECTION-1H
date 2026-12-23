@@ -1,0 +1,37 @@
+name: Kraken Futures weekly research replay
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "research/**"
+      - ".github/workflows/kraken-research.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "25 2 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  seven-day-walk-forward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install research dependencies
+        run: pip install -r requirements.txt
+      - name: Collect Kraken Futures history and run case-control replay
+        run: python research/kraken_weekly_walkforward.py
+      - name: Upload reproducible dataset and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kraken-futures-seven-day-walkforward
+          path: research_output/
+          if-no-files-found: warn
+          retention-days: 30
