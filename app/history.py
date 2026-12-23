@@ -1,6 +1,8 @@
 """Durable SQLite history for snapshots, completed candles and classified events."""
 import json, sqlite3
 from pathlib import Path
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 class HistoryStore:
     def __init__(self,path="data/market_history.sqlite3"):
@@ -16,6 +18,10 @@ class HistoryStore:
             db.execute("""CREATE TABLE IF NOT EXISTS events(
                 symbol TEXT NOT NULL,timestamp_ms INTEGER NOT NULL,payload TEXT NOT NULL,
                 PRIMARY KEY(symbol,timestamp_ms))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS ranking_snapshots(
+                local_date TEXT NOT NULL,timestamp_ms INTEGER NOT NULL,payload TEXT NOT NULL,
+                PRIMARY KEY(timestamp_ms))""")
+            db.execute("CREATE INDEX IF NOT EXISTS ix_rankings_date_time ON ranking_snapshots(local_date,timestamp_ms)")
             db.execute("CREATE INDEX IF NOT EXISTS ix_snapshots_symbol_time ON snapshots(symbol,timestamp_ms)")
             db.execute("CREATE INDEX IF NOT EXISTS ix_candles_symbol_time ON candles(symbol,resolution,time_ms)")
 
@@ -64,3 +70,27 @@ class HistoryStore:
         with self._connect() as db:
             db.execute("INSERT OR REPLACE INTO events(symbol,timestamp_ms,payload) VALUES(?,?,?)",
                 (event.symbol,event.timestamp_ms,json.dumps(payload,separators=(",",":"),allow_nan=False)))
+
+
+    def save_ranking(self, timestamp_ms, candidates, timezone_name="Asia/Tehran"):
+        """Persist the complete qualifying market ranking under the local trading date."""
+        local_date = datetime.fromtimestamp(
+            int(timestamp_ms) / 1000, tz=ZoneInfo(timezone_name)
+        ).date().isoformat()
+        payload = json.dumps(candidates, separators=(",", ":"), allow_nan=False)
+        with self._connect() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO ranking_snapshots(local_date,timestamp_ms,payload) VALUES(?,?,?)",
+                (local_date, int(timestamp_ms), payload)
+            )
+        return local_date
+
+    def latest_ranking(self, local_date):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT timestamp_ms,payload FROM ranking_snapshots WHERE local_date=? "
+                "ORDER BY timestamp_ms DESC LIMIT 1", (str(local_date),)
+            ).fetchone()
+        if row is None:
+            return None
+        return {"timestamp_ms": row[0], "candidates": json.loads(row[1])}
