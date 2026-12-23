@@ -84,7 +84,8 @@ class ActivityAnomalyEngine:
         )
         if len(trades) < 20:
             return {"trade_rate_1m": None, "rush_trade_count_1m": None,
-                    "rush_trade_share_1m": None, "median_trade_notional": None,
+                    "rush_trade_share_1m": None, "rush_trade_notional_share_1m": None,
+                    "median_trade_notional": None, "median_recent_trade_notional": None,
                     "intertrade_seconds_median": None}
         notionals = []
         for trade in trades:
@@ -103,13 +104,17 @@ class ActivityAnomalyEngine:
         sizes = [x[1] for x in notionals]
         threshold = sorted(sizes)[min(len(sizes) - 1, int(0.95 * (len(sizes) - 1)))]
         rush = [x for x in recent if x[1] >= threshold]
+        recent_notional = sum(x[1] for x in recent)
+        rush_notional = sum(x[1] for x in rush)
         timestamps = [x[0] for x in notionals]
         gaps = [(b - a) / 1000.0 for a, b in zip(timestamps, timestamps[1:]) if b >= a]
         return {
             "trade_rate_1m": len(recent),
             "rush_trade_count_1m": len(rush),
             "rush_trade_share_1m": len(rush) / len(recent) if recent else None,
+            "rush_trade_notional_share_1m": rush_notional / recent_notional if recent_notional > 0 else None,
             "median_trade_notional": median(sizes),
+            "median_recent_trade_notional": median([x[1] for x in recent]) if recent else None,
             "intertrade_seconds_median": median(gaps) if gaps else None,
             "rush_notional_threshold_p95": threshold,
             "trade_buffer_samples": len(notionals),
