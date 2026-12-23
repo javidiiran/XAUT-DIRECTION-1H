@@ -24,3 +24,15 @@ def test_purged_split_removes_overlapping_forward_windows():
     assert train and validation and test
     assert max(x.decision_time_ms+x.horizon_hours*3600000+3600000 for x in train)<=validation[0].decision_time_ms
     assert max(x.decision_time_ms+x.horizon_hours*3600000+3600000 for x in validation)<=test[0].decision_time_ms
+
+
+def test_forward_labels_record_first_target_touch_for_lead_time_analysis():
+    rows=[]
+    for i in range(37):
+        p=100 if i<35 else 105 if i==35 else 111
+        rows.append({"time":i*300000,"open":p,"high":p,"low":p,"close":p,"volume":1})
+    label=next(x for x in build_forward_labels(rows,horizons=(3,)) if x.decision_time_ms==0)
+    assert label.up_10pct is True
+    assert label.up_target_time_ms==36*300000
+    assert label.up_time_to_target_hours==3.0
+    assert label.down_target_time_ms is None
