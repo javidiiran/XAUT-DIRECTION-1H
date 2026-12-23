@@ -273,7 +273,7 @@ def select_case_control(data,btc_symbol,start_ms):
         pre=[r for r in data[x["symbol"]] if event_time-12*3600000<=r["time"]<event_time]
         down_items.append({**x,"event_time_ms":event_time,"event_direction":"down",
                            "median_event_notional_proxy":median([r["volume"]*r["close"] for r in pre])})
-    ups=sorted(up_items,key=lambda x:x["max_forward_up_12h"],reverse=True)[:4]
+    ups=sorted(up_items,key=lambda x:x["max_forward_up_12h"],reverse=True)[:10]
     downs=sorted(down_items,key=lambda x:x["max_forward_down_12h"])[:4]
     used={x["symbol"] for x in ups+downs}; controls=[]
     for case in ups+downs:
@@ -324,18 +324,21 @@ def metric(rows,signal,label):
             if x.get(signal) and x.get(label) and x.get(f"minutes_to_hit_{label.split('_')[1]}") is not None])
             if any(x.get(signal) and x.get(label) and x.get(f"minutes_to_hit_{label.split('_')[1]}") is not None for x in vals) else None}
 
-def _rank_top_five(subset):
+def _rank_top_ten(subset):
     for x in subset:
-        x["top5_btc_ranked"]=False
-        x["top5_unadjusted"]=False
+        x["top10_btc_ranked"]=False
+        x["top10_unadjusted"]=False
     for ts in sorted({x["timestamp_ms"] for x in subset}):
-        day=[x for x in subset if x["timestamp_ms"]==ts and x["activity_plus_flow"]]
-        for key,score_key in (("top5_btc_ranked","candidate_score"),("top5_unadjusted","candidate_score_no_btc")):
-            for x in sorted(day,key=lambda z:z[score_key],reverse=True)[:5]:
-                x[key]=True
+        for direction in ("up","down"):
+            day=[x for x in subset if x["timestamp_ms"]==ts
+                 and x["direction"]==direction and x["activity_plus_flow"]]
+            for key,score_key in (("top10_btc_ranked","candidate_score"),
+                                  ("top10_unadjusted","candidate_score_no_btc")):
+                for x in sorted(day,key=lambda z:z[score_key],reverse=True)[:10]:
+                    x[key]=True
     for x in subset:
-        x.setdefault("top5_btc_ranked",False)
-        x.setdefault("top5_unadjusted",False)
+        x.setdefault("top10_btc_ranked",False)
+        x.setdefault("top10_unadjusted",False)
 
 
 def _summarize_split(subset):
@@ -343,8 +346,8 @@ def _summarize_split(subset):
     for h in (3,6,12):
         report[f"activity_only_{h}h"]=metric(subset,"activity_only",f"hit_{h}h")
         report[f"activity_plus_taker_flow_{h}h"]=metric(subset,"activity_plus_flow",f"hit_{h}h")
-        report[f"top5_btc_adjusted_{h}h"]=metric(subset,"top5_btc_ranked",f"hit_{h}h")
-        report[f"top5_without_btc_{h}h"]=metric(subset,"top5_unadjusted",f"hit_{h}h")
+        report[f"top10_btc_adjusted_{h}h"]=metric(subset,"top10_btc_ranked",f"hit_{h}h")
+        report[f"top10_without_btc_{h}h"]=metric(subset,"top10_unadjusted",f"hit_{h}h")
         for direction in ("up","down"):
             directional=[x for x in subset if x["direction"]==direction]
             report[f"{direction}_activity_flow_{h}h"]=metric(directional,"activity_plus_flow",f"hit_{h}h")
@@ -375,7 +378,7 @@ def walk_forward(rows):
         validation=[x for x in rows if train_end<=x["timestamp_ms"]<val_end-purge]
         test=[x for x in rows if val_end<=x["timestamp_ms"]<test_end]
         for subset in (train,validation,test):
-            _rank_top_five(subset)
+            _rank_top_ten(subset)
         pooled_test.extend(test)
         folds.append({
             "fold":index,
@@ -385,8 +388,8 @@ def walk_forward(rows):
             "validation":_summarize_split(validation),
             "test":_summarize_split(test),
         })
-    _rank_top_five(rows)
-    _rank_top_five(pooled_test)
+    _rank_top_ten(rows)
+    _rank_top_ten(pooled_test)
     return {"method":"anchored expanding walk-forward; two disjoint test windows; 12h label purge plus 12h embargo",
             "folds":folds,"pooled_out_of_sample_test":_summarize_split(pooled_test),
             "all_case_control":_summarize_split(rows)}
