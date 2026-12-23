@@ -21,10 +21,17 @@ class Orchestrator:
         self.flow=OrderFlowEngine();self.derivatives=DerivativesEngine()
         self.gradual=GradualMoveEngine();self.risk=RiskClassificationEngine()
 
+    @staticmethod
+    def _return_3h(snapshot):
+        bars=sorted([x for x in snapshot.candles if x.get("resolution")=="5m"
+            and x.get("time",0)+300000<=snapshot.timestamp_ms],key=lambda x:x["time"])
+        if len(bars)<37:return None
+        start=float(bars[-37]["close"]);end=float(bars[-1]["close"])
+        return end/start-1 if start>0 else None
+
     def run_once(self):
         snapshots=self.market_engine.collect(enrich=True)
         self.stream.start([s.symbol for s in snapshots])
-        events=[]
         for snapshot in snapshots:
             self.stream.apply(snapshot)
             for resolution,limit in (("1m",1800),("5m",200),("15m",100)):
@@ -34,9 +41,17 @@ class Orchestrator:
                 snapshot.candles=[c for c in snapshot.candles if c.get("resolution")!=resolution]
                 snapshot.candles.extend({**c,"resolution":resolution} for c in merged.values())
             snapshot.candles.sort(key=lambda c:(c.get("resolution",""),c.get("time",0)))
-            prior_snapshots=self.history.recent(snapshot.symbol,snapshot.timestamp_ms,limit=500)
+        btc=next((s for s in snapshots if s.symbol in ("PF_XBTUSD","PI_XBTUSD")),None)
+        btc_return=self._return_3h(btc) if btc else None
+        for snapshot in snapshots:
+            own=self._return_3h(snapshot)
+            snapshot.source_status["btc_return_3h"]=btc_return
+            snapshot.source_status["relative_strength_3h"]=(own-btc_return) if own is not None and btc_return is not None else None
+        events=[]
+        for snapshot in snapshots:
+            prior=self.history.recent(snapshot.symbol,snapshot.timestamp_ms,limit=500)
             results=[self.activity.evaluate(snapshot),self.flow.evaluate(snapshot),
-                self.derivatives.evaluate(snapshot,prior_snapshots),self.gradual.evaluate(snapshot),self.risk.evaluate(snapshot)]
+                self.derivatives.evaluate(snapshot,prior),self.gradual.evaluate(snapshot),self.risk.evaluate(snapshot)]
             event=self.risk.classify(snapshot,results)
             event.evidence={r.engine:{"status":r.status,"values":r.values,"reasons":r.reasons} for r in results}
             self.history.save(snapshot);self.history.save_event(event);events.append(event)
