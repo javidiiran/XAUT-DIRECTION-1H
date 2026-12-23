@@ -1,45 +1,38 @@
 # Kraken Futures Gradual Pump & Dump Scanner
 
-Clean-room seven-engine scanner for gradual directional moves on Kraken Futures.
+Clean-room seven-engine scanner for gradual directional moves on Kraken Futures only.
 
-## Objective
-- Gradual pump: +10%; gradual dump: -10%.
-- Evaluation horizon: 3–12 hours.
-- Seek developing-pressure warnings before target completion; 30–60 minutes is a research objective, not a guarantee.
-- Exclude abrupt one-shot moves.
-- Kraken Futures only; no Binance or spot dependency.
-
-## Research-led feature families
-- Participation: instrument-relative volume, trade-count acceleration and persistence.
-- Aggressor flow: buy/sell volume imbalance and CVD level/slope.
-- Flow toxicity: VPIN from equal-volume buckets of aggressor-classified trades.
-- Liquidity: timestamped L2 OFI, bid/ask depth changes and spread.
-- Derivatives: OI/funding changes and liquidation flow; OI level alone is not directional.
-- Price path: persistence, path efficiency, realized volatility, retracement and abruptness.
-- Context: BTC-relative strength, without replacing each contract's own evidence.
-
-These are candidate features, not standalone triggers. Correlated features must not be double-counted. Research findings from other venues or pump definitions do not guarantee equivalent performance on Kraken Futures or for gradual 3–12h moves.
+## Target
+- Pump target: +10%; dump target: -10%.
+- Horizons: 3h, 6h and 12h.
+- Detect developing pressure before target completion; a 30–60m warning is a research objective, not a guarantee.
+- Separate gradual moves from abrupt one-bar jumps and liquidation/squeeze events.
+- No spot or Binance dependency and no order execution.
 
 ## Seven engines
-0. Orchestrator: schedule, health, state, freshness, deduplication.
-1. Market Data: Kraken Futures instruments, tickers, trades, L2 order-book updates, candles, OI and funding.
-2. Activity Anomaly: robust instrument-relative volume, trade-count acceleration and persistence.
-3. Order Flow: aggressor flow, CVD, equal-volume VPIN buckets and timestamped L2 OFI.
-4. Derivatives: OI/funding changes, liquidation and squeeze context.
-5. Gradual Move: path persistence, efficiency, retracement, abruptness and forward +10/-10 labels.
-6. Risk & Classification: liquidity/trap risk, abrupt-move exclusion, data-quality gate and final classification.
+0. Orchestrator: durable history, scheduling, stream health, freshness and sequential handoff.
+1. Market data: tradeable Kraken Futures universe, REST ticker bootstrap and Unified WebSocket v2 trade/L2 streams.
+2. Activity anomaly: per-contract completed 1m relative volume, trade-count ratio and acceleration.
+3. Order flow: aggressor-side buy/sell flow, CVD, equal-notional VPIN buckets and checksum-validated incremental L2 OFI.
+4. Derivatives: OI/funding changes and liquidation flow context; OI alone is never directional.
+5. Gradual move: 3h/6h/12h path persistence, efficiency, retracement and abruptness.
+6. Risk/classification: data-quality and liquidity gate; event classes include early anomaly, directional impulse, sustained candidate, abrupt move and liquidation/squeeze.
 
-## Rules
-- Missing/unsupported exchange fields stay null; never fabricate data.
-- CVD/VPIN require timestamped aggressor-classified trades; OFI requires timestamped L2 updates.
-- Historical OI/funding/liquidation snapshots must be stored before change/squeeze backtesting.
-- No look-ahead: features at time t use only data available at or before t.
-- No predictive probabilities or production weights before chronological walk-forward calibration.
-- Evaluate 3h/6h/12h outcomes, adverse excursion, abruptness, warning lead time, precision, recall, F1, balanced accuracy and false-alert rate.
-- All internal timestamps UTC.
+## Research feature families
+Participation anomaly; high-frequency trade/price-jump context; order-flow toxicity (VPIN); taker imbalance/CVD; L2 OFI/depth pressure; derivatives positioning; price-path persistence and gradualness. Related features are grouped to avoid double counting. These are candidate predictors, not guaranteed triggers.
+
+## Data and validation rules
+- Public Unified WebSocket endpoint: `wss://uws.kraken.com/v2/public`, `asset_class=derivatives`.
+- Missing data stays null; a static book snapshot is not substituted for incremental OFI.
+- L2 book updates are used only while checksum validation remains valid.
+- Completed bars only for activity/path features; event timestamps are UTC.
+- Forward labels live in the offline backtest module, never in live feature calculations.
+- No predictive probabilities or production weights until chronological walk-forward validation.
+- Report precision, recall, F1, balanced accuracy, false-alert rate, coverage, lead-time distribution and adverse excursion.
+- Engine 1 currently enriches top quote-volume contracts with REST candles; the live trade/L2 stream subscribes to the complete explicitly tradeable Futures universe. Per-contract bar history warms from stream uptime and persists to SQLite.
 
 ## Run
-Python 3.11+: `pip install -r requirements.txt`, then `python -m app`; tests: `pytest -q`.
+Python 3.11+: `pip install -r requirements.txt`; `python -m app`; tests: `pytest -q`.
 
-## Current implementation status
-Engine 1 currently fetches the complete explicitly tradeable instrument/ticker universe, normalizes price/24h quote volume/OI/funding/top-of-book and ticker timestamp age, and enriches a configurable highest-quote-volume subset with REST L2 snapshots and 1m/5m/15m OHLC candles. Engine 2 compares the latest completed 5m candle volume with that instrument's prior-bar median and ignores a still-forming candle. Trade streaming and incremental L2 streaming are not yet connected. The Derivatives WebSocket v1 is scheduled for retirement on 1 March 2027, so streaming must target Kraken Unified WebSocket rather than build a long-lived dependency on v1. The scanner is not production-ready until live streams, durable history, and end-to-end validation are complete. See `docs/ARCHITECTURE.md`.
+## Readiness
+This is the first integrated research architecture, not yet a validated trading signal. Production readiness still requires live Kraken connection verification, historical replay/backtests, parameter calibration across regimes and long-running reconnect/data-gap tests.

@@ -15,6 +15,7 @@ class MarketSnapshot:
     bid_depth: Optional[float] = None
     ask_depth: Optional[float] = None
     trades: list = field(default_factory=list)
+    book_updates: list = field(default_factory=list)
     candles: list = field(default_factory=list)
     source_status: dict = field(default_factory=dict)
 
@@ -42,3 +43,4 @@ class ScanEvent:
     target_up_probability: Optional[float] = None
     target_down_probability: Optional[float] = None
     reasons: list = field(default_factory=list)
+    evidence: dict = field(default_factory=dict)
