@@ -264,39 +264,69 @@ def metric(rows,signal,label):
             if x.get(signal) and x.get(label) and x.get(f"minutes_to_hit_{label.split('_')[1]}") is not None])
             if any(x.get(signal) and x.get(label) and x.get(f"minutes_to_hit_{label.split('_')[1]}") is not None for x in vals) else None}
 
-def walk_forward(rows):
-    ts=sorted({x["timestamp_ms"] for x in rows})
-    if len(ts)<300:return {"error":"not enough unique decision timestamps"}
-    a=ts[int(len(ts)*0.60)]; b=ts[int(len(ts)*0.80)]; purge=24*3600000
-    parts={"train":[x for x in rows if x["timestamp_ms"]<a-purge],
-           "validation":[x for x in rows if a<=x["timestamp_ms"]<b-purge],
-           "test":[x for x in rows if x["timestamp_ms"]>=b],
-           "all_case_control":rows}
+def _rank_top_five(subset):
+    for ts in sorted({x["timestamp_ms"] for x in subset}):
+        day=[x for x in subset if x["timestamp_ms"]==ts and x["activity_plus_flow"]]
+        for key,score_key in (("top5_btc_ranked","candidate_score"),("top5_unadjusted","candidate_score_no_btc")):
+            for x in sorted(day,key=lambda z:z[score_key],reverse=True)[:5]:
+                x[key]=True
+    for x in subset:
+        x.setdefault("top5_btc_ranked",False)
+        x.setdefault("top5_unadjusted",False)
+
+
+def _summarize_split(subset):
     report={}
-    for subset in parts.values():
-        for ts in sorted({x["timestamp_ms"] for x in subset}):
-            day=[x for x in subset if x["timestamp_ms"]==ts and x["activity_plus_flow"]]
-            for key,score_key in (("top5_btc_ranked","candidate_score"),("top5_unadjusted","candidate_score_no_btc")):
-                for x in sorted(day,key=lambda z:z[score_key],reverse=True)[:5]:
-                    x[key]=True
-        for x in subset:
-            x.setdefault("top5_btc_ranked",False); x.setdefault("top5_unadjusted",False)
-    for name,subset in parts.items():
-        report[name]={}
-        for h in (3,6,12):
-            report[name][f"activity_only_{h}h"]=metric(subset,"activity_only",f"hit_{h}h")
-            report[name][f"activity_plus_taker_flow_{h}h"]=metric(subset,"activity_plus_flow",f"hit_{h}h")
-            report[name][f"top5_btc_adjusted_{h}h"]=metric(subset,"top5_btc_ranked",f"hit_{h}h")
-            report[name][f"top5_without_btc_{h}h"]=metric(subset,"top5_unadjusted",f"hit_{h}h")
-            for direction in ("up","down"):
-                directional=[x for x in subset if x["direction"]==direction]
-                report[name][f"{direction}_activity_flow_{h}h"]=metric(directional,"activity_plus_flow",f"hit_{h}h")
-            for regime, predicate in (("btc_bull",lambda x:x.get("btc_return_4h") is not None and x["btc_return_4h"]>0.01),
-                                      ("btc_bear",lambda x:x.get("btc_return_4h") is not None and x["btc_return_4h"]<-0.01),
-                                      ("btc_neutral",lambda x:x.get("btc_return_4h") is not None and abs(x["btc_return_4h"])<=0.01)):
-                regime_rows=[x for x in subset if predicate(x)]
-                report[name][f"{regime}_activity_flow_{h}h"]=metric(regime_rows,"activity_plus_flow",f"hit_{h}h")
+    for h in (3,6,12):
+        report[f"activity_only_{h}h"]=metric(subset,"activity_only",f"hit_{h}h")
+        report[f"activity_plus_taker_flow_{h}h"]=metric(subset,"activity_plus_flow",f"hit_{h}h")
+        report[f"top5_btc_adjusted_{h}h"]=metric(subset,"top5_btc_ranked",f"hit_{h}h")
+        report[f"top5_without_btc_{h}h"]=metric(subset,"top5_unadjusted",f"hit_{h}h")
+        for direction in ("up","down"):
+            directional=[x for x in subset if x["direction"]==direction]
+            report[f"{direction}_activity_flow_{h}h"]=metric(directional,"activity_plus_flow",f"hit_{h}h")
+        regimes=(
+            ("btc_bull",lambda x:x.get("btc_return_4h") is not None and x["btc_return_4h"]>0.01),
+            ("btc_bear",lambda x:x.get("btc_return_4h") is not None and x["btc_return_4h"]<-0.01),
+            ("btc_neutral",lambda x:x.get("btc_return_4h") is not None and abs(x["btc_return_4h"])<=0.01))
+        for regime,predicate in regimes:
+            report[f"{regime}_activity_flow_{h}h"]=metric(
+                [x for x in subset if predicate(x)],"activity_plus_flow",f"hit_{h}h")
     return report
+
+
+def walk_forward(rows):
+    times=sorted({x["timestamp_ms"] for x in rows})
+    if len(times)<500:
+        return {"error":"not enough unique decision timestamps for two purged walk-forward folds"}
+    purge=24*3600000
+    folds=[]
+    pooled_test=[]
+    # Anchored expanding windows; two disjoint out-of-sample test windows.
+    for index,(train_end_fraction,val_end_fraction,test_end_fraction) in enumerate(
+        ((0.50,0.65,0.80),(0.65,0.80,0.95)),start=1):
+        train_end=times[int(len(times)*train_end_fraction)]
+        val_end=times[int(len(times)*val_end_fraction)]
+        test_end=times[min(len(times)-1,int(len(times)*test_end_fraction))]
+        train=[x for x in rows if x["timestamp_ms"]<train_end-purge]
+        validation=[x for x in rows if train_end<=x["timestamp_ms"]<val_end-purge]
+        test=[x for x in rows if val_end<=x["timestamp_ms"]<test_end]
+        for subset in (train,validation,test):
+            _rank_top_five(subset)
+        pooled_test.extend(test)
+        folds.append({
+            "fold":index,
+            "cutoffs_utc_ms":{"train_end":train_end,"validation_end":val_end,"test_end":test_end},
+            "counts":{"train":len(train),"validation":len(validation),"test":len(test)},
+            "train":_summarize_split(train),
+            "validation":_summarize_split(validation),
+            "test":_summarize_split(test),
+        })
+    _rank_top_five(rows)
+    _rank_top_five(pooled_test)
+    return {"method":"anchored expanding walk-forward; two disjoint test windows; 12h label purge plus 12h embargo",
+            "folds":folds,"pooled_out_of_sample_test":_summarize_split(pooled_test),
+            "all_case_control":_summarize_split(rows)}
 
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
@@ -305,6 +335,7 @@ def main():
     with httpx.Client(timeout=25,headers=HEADERS) as client:
         contracts=get_contracts(client)
         if not contracts:raise RuntimeError("Kraken returned no currently tradeable PF/PI contracts")
+        print(f"Kraken Futures universe loaded: {len(contracts)} tradeable PF/PI contracts",flush=True)
         data={}; failures={}
         def one(symbol):
             with httpx.Client(timeout=25,headers=HEADERS) as c:
@@ -316,14 +347,18 @@ def main():
                 try:
                     k,v=job.result(); data[k]=v
                 except Exception as exc:failures[symbol]=f"{type(exc).__name__}: {exc}"
+                if (len(data)+len(failures))%10==0:
+                    print(f"candle histories completed: {len(data)+len(failures)}/{len(contracts)}",flush=True)
         btc=next((s for s in ("PF_XBTUSD","PI_XBTUSD") if s in data),None)
         if btc is None:raise RuntimeError("BTC Futures candles unavailable")
         ups,downs,controls=select_case_control(data,btc)
         selected=sorted({btc,*(x["symbol"] for x in ups+downs+controls)})
+        print(f"Case-control selection: up={len(ups)}, down={len(downs)}, quiet_controls={len(controls)}; execution symbols={len(selected)}",flush=True)
         bins={}; coverage={}
         for symbol in selected:
             trades,status=fetch_executions(client,symbol,start_ms,end_ms)
             bins[symbol]=aggregate_executions(trades);coverage[symbol]=status
+            print(f"execution history {symbol}: {status}",flush=True)
             time.sleep(0.12)
         btc_rows=data[btc]; btc_ret=returns_map(btc_rows); replay=[]
         for symbol in selected:
