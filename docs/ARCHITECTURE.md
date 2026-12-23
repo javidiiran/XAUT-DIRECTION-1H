@@ -1,7 +1,9 @@
 # Seven-engine research architecture
 
 ## Objective
-Detect developing, gradual Kraken Futures price paths reaching +10% or -10% over 3h/6h/12h. A 30–60 minute lead is an empirical objective, not a promise. Reject one-bar jumps and identify squeeze/liquidation events separately.
+Rank at most five strongest Kraken Futures continuation candidates per daily selection cycle, considering both long and short directions. The primary outcome is a further absolute move greater than 10% within the next 12 hours. The move may be natural or manipulated, may be detected before it begins or after its first 5%; neither event origin nor a fixed pre-move lead time is a selection requirement. The decisive question is whether current, timestamped evidence supports meaningful continuation potential over the next 12 hours.
+
+Do not force five picks: return fewer when evidence is weak or data quality is inadequate. A move already extended by 5% is not automatically late; penalize only measurable exhaustion, adverse flow, excessive retracement, poor remaining liquidity or an abrupt path with poor continuation evidence. Report whether a candidate is pre-move, early continuation or already extended as descriptive context, never as a hard eligibility rule. The +10% forward outcome is a research target, not a guaranteed forecast. No probability is emitted until calibrated on purged chronological out-of-sample tests.
 
 ## Research patterns translated into features
 1. VPIN / order-flow toxicity: equal-volume buckets of trades classified by taker side.
@@ -14,16 +16,16 @@ Detect developing, gradual Kraken Futures price paths reaching +10% or -10% over
 - Engine 0 orchestrates collection, streaming, persistence, freshness, reconnect and deduplication. It does not create indicators.
 - Engine 1 collects the tradeable Futures instrument/ticker universe via REST, then subscribes to trade and L2 book for all eligible contracts over Kraken Unified WebSocket v2. It timestamps and normalizes data.
 - Engine 2 detects each contract's participation anomaly against its own completed 1m history: relative volume, relative trade count and 3-bar acceleration.
-- Engine 3 calculates taker-side imbalance, CVD, equal-notional VPIN and L2 OFI. OFI is emitted only from checksum-valid incremental book updates.
+- Engine 3 calculates taker-side imbalance, CVD, equal-volume VPIN and L2 OFI. OFI is emitted only from checksum-valid incremental book updates.
 - Engine 4 measures OI/funding changes against persisted observations and reports liquidation flow. OI growth is not interpreted as a direction by itself.
 - Engine 5 describes 3h/6h/12h price paths using directional persistence, path efficiency, retracement, realized volatility and largest-bar share. It does not emit a forward probability.
 - Engine 6 applies hard data-quality/liquidity gates and classifies monitoring, early anomaly, directional impulse, sustained move candidate, abrupt move and liquidation/squeeze.
 
 ## Evidence combination
-Do not add correlated indicators as separate votes. Volume ratio, trade count, CVD and trade imbalance are grouped by their evidence family. A sustained candidate needs participation anomaly, directional taker flow and a sufficiently gradual price path. Derivatives and book pressure are contextual confirmation/contradiction, not mandatory standalone direction signals. A hard data-quality failure blocks an alert.
+Do not add correlated indicators as separate votes. Volume ratio, trade count, CVD and trade imbalance are grouped by their evidence family. A continuation candidate is ranked by independent evidence families: participation anomaly; directional taker flow/CVD/OFI; directional path persistence and efficiency; derivatives context; relative strength; and liquidity/data quality. Correlated volume/trade-count measures form one family, not multiple votes. VPIN is toxicity/context, not directional evidence. Engine 6 must expose the component evidence and reasons behind each candidate score. The final daily selection ranks long and short candidates together, then keeps at most five overall while preserving direction labels. Do not make "pump versus natural move" a gate. Do not impose a one-hour-before-start condition or reject solely because the first 5% has already occurred. A hard data-quality failure blocks an alert.
 
 ## Storage and no-lookahead
-SQLite stores time-stamped snapshots, candle history and classified events. Stream bars are generated from actual Futures trades; no empty candles or missing values are fabricated. Engine 2 and Engine 5 use only completed candles. Offline forward labels are isolated in `app/backtest.py` and cannot enter live features. Future labels are +10/-10 within 3/6/12h; validation splits are chronological.
+SQLite stores time-stamped snapshots, candle history and classified events. Stream bars are generated from actual Futures trades; no empty candles or missing values are fabricated. Engine 2 and Engine 5 use only completed candles. Offline forward labels are isolated in `app/backtest.py` and cannot enter live features. Forward labels include +10/-10 first-touch times within 3/6/12h, with 12h as the primary selection horizon; validation splits are chronological.
 
 ## Validation
 Use chronological walk-forward folds with a purge/embargo at least equal to the maximum forward horizon to prevent overlapping label leakage. Tune thresholds only on training windows; report untouched test precision, recall, F1, balanced accuracy, false-alert rate, coverage, lead time and adverse excursion. Include different volatility/liquidity regimes and delisted/suspended contract handling. Do not publish probabilities until calibration and out-of-sample stability are demonstrated.
