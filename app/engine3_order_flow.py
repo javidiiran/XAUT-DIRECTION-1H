@@ -46,14 +46,20 @@ class OrderFlowEngine:
         # then remains fixed so bucket boundaries do not slide on every scan.
         state = self._vpin_state.get(snapshot.symbol)
         if state is None:
-            initial_volume = sum(qty for qty, _ in valid)
-            bucket_volume = initial_volume / self.bucket_count if initial_volume > 0 else None
-            state = {"bucket_volume": bucket_volume, "used": 0.0, "buy": 0.0, "sell": 0.0,
-                     "buckets": deque(maxlen=self.bucket_count)}
+            state = {"bucket_volume": None, "used": 0.0, "buy": 0.0, "sell": 0.0,
+                     "pending": [], "buckets": deque(maxlen=self.bucket_count)}
             self._vpin_state[snapshot.symbol] = state
+        if state["bucket_volume"] is None:
+            state["pending"].extend(new_valid)
+            # Do not freeze an unstable bucket size from a handful of startup trades.
+            if len(valid) >= max(100, self.bucket_count * 2):
+                initial_volume = sum(qty for qty, _ in valid)
+                state["bucket_volume"] = initial_volume / self.bucket_count if initial_volume > 0 else None
         bucket_size = state["bucket_volume"]
         if bucket_size and bucket_size > 0:
-            for qty, side in new_valid:
+            pending = state["pending"]
+            state["pending"] = []
+            for qty, side in pending:
                 remaining = qty
                 while remaining > 1e-12:
                     take = min(remaining, bucket_size - state["used"])
