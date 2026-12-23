@@ -127,3 +127,17 @@ def test_btc_taker_flow_changes_market_context_directional_score():
     long_score, _ = RiskClassificationEngine._btc_family(context, 1)
     short_score, _ = RiskClassificationEngine._btc_family(context, -1)
     assert short_score > long_score
+
+
+
+def test_material_liquidation_flow_adds_directional_confirmation():
+    base = {
+        "notional_imbalance": 0.0,
+        "buy_notional": 1000.0,
+        "sell_notional": 1000.0,
+        "liquidation_buy_notional": 180.0,
+        "liquidation_sell_notional": 0.0,
+    }
+    long_score = RiskClassificationEngine._flow_family(base, 1)
+    short_score = RiskClassificationEngine._flow_family(base, -1)
+    assert long_score > short_score
