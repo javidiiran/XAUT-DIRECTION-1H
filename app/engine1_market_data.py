@@ -110,7 +110,7 @@ class MarketDataEngine:
 
     @staticmethod
     def _is_tradeable(instrument, ticker=None):
-        if instrument.get("tradeable") is False:
+        if instrument.get("tradeable") is not True:
             return False
         if instrument.get("isExpired") is True or instrument.get("expired") is True:
             return False
