@@ -82,3 +82,16 @@ def test_future_label_rejects_gapped_forward_candles():
     assert hit is None
     assert ambiguous is False
     assert minutes is None
+
+
+
+def test_order_event_aggregation_distinguishes_placements_and_cancellations():
+    bins = aggregate_order_events([
+        (300001, "place", "buy", 2.0, 100.0),
+        (300002, "place", "sell", 1.0, 100.0),
+        (300003, "cancel", "sell", 1.0, 100.0),
+    ])
+    item = bins[300000]
+    assert item["place_count"] == 2
+    assert item["cancel_count"] == 1
+    assert item["signed_order_pressure"] > 0
