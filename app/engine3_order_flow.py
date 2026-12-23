@@ -55,10 +55,13 @@ class OrderFlowEngine:
             if len(valid) >= max(100, self.bucket_count * 2):
                 initial_volume = sum(qty for qty, _ in valid)
                 state["bucket_volume"] = initial_volume / self.bucket_count if initial_volume > 0 else None
+            pending = state["pending"] if state["bucket_volume"] else []
+            if state["bucket_volume"]:
+                state["pending"] = []
+        else:
+            pending = new_valid
         bucket_size = state["bucket_volume"]
         if bucket_size and bucket_size > 0:
-            pending = state["pending"]
-            state["pending"] = []
             for qty, side in pending:
                 remaining = qty
                 while remaining > 1e-12:
