@@ -67,11 +67,14 @@ class Orchestrator:
                 "reasons":event.reasons},flush=True)
         # One global market ranking across all scanned Kraken Futures contracts.
         ranked=self.risk.rank_candidates(events)
+        ranking_timestamp=events[0].timestamp_ms if events else int(time.time()*1000)
+        local_trading_date=self.history.save_ranking(ranking_timestamp,ranked,timezone_name="Asia/Tehran")
         for event in events:
             event.evidence["market_wide_top_five"] = ranked
             self.history.save_event(event)
-        print({"market_wide_continuation_top_five":ranked,
-            "note":"heuristic evidence ranking, not calibrated probability; fewer than five are returned when fewer qualify"},flush=True)
+        print({"local_trading_date":local_trading_date,
+            "market_wide_indicator_leaders":ranked,
+            "note":"full qualified ranking persisted; top five are flagged; heuristic evidence rank, not calibrated probability"},flush=True)
         return events
     def run_forever(self):
         interval=max(5,int(self.settings.scan_interval_seconds))
