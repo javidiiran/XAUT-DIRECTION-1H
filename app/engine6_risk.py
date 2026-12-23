@@ -112,21 +112,38 @@ class RiskClassificationEngine:
 
     @classmethod
     def _flow_family(cls, values, direction):
-        # Trade-flow imbalance gets priority; L2 OFI is complementary confirmation.
+        # Taker imbalance is primary; liquidation-side flow is a separate,
+        # lower-weight forced-flow feature; checksum-valid L2 OFI complements both.
         imbalance = values.get("notional_imbalance")
         trade_score = None
         if isinstance(imbalance, (int, float)):
             aligned = float(imbalance) * direction
             trade_score = cls._clamp((aligned + 0.10) / 0.70)
+        liq_buy = values.get("liquidation_buy_notional")
+        liq_sell = values.get("liquidation_sell_notional")
+        buy_notional = values.get("buy_notional")
+        sell_notional = values.get("sell_notional")
+        liq_score = None
+        if all(isinstance(x, (int, float)) and x >= 0 for x in (liq_buy, liq_sell)):
+            liq_total = float(liq_buy) + float(liq_sell)
+            traded_total = (float(buy_notional) + float(sell_notional)
+                            if isinstance(buy_notional, (int, float))
+                            and isinstance(sell_notional, (int, float)) else 0.0)
+            # Ignore tiny liquidation prints; require >=5% of observed traded notional.
+            if liq_total > 0 and traded_total > 0 and liq_total / traded_total >= 0.05:
+                liq_imbalance = (float(liq_buy) - float(liq_sell)) / liq_total
+                liq_score = cls._clamp((liq_imbalance * direction + 0.10) / 0.70)
         ofi = values.get("ofi")
         book_score = (1.0 if ofi * direction > 0 else 0.0) if isinstance(ofi, (int, float)) else None
-        if trade_score is None and book_score is None:
+        components = []
+        if trade_score is not None: components.append((trade_score, 0.60))
+        if liq_score is not None: components.append((liq_score, 0.15))
+        if book_score is not None: components.append((book_score, 0.25))
+        if not components:
             return None
-        if trade_score is None:
-            return book_score
-        if book_score is None:
-            return trade_score
-        return 0.75 * trade_score + 0.25 * book_score
+        return sum(score * weight for score, weight in components) / sum(
+            weight for _, weight in components
+        )
 
     @classmethod
     def _toxicity_context(cls, values):
