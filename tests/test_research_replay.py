@@ -15,7 +15,7 @@ def _bars(prices, highs=None, lows=None):
 
 
 def test_future_label_records_first_target_touch_and_lead_time():
-    prices=[100.0]*6+[111.0]+[111.0]*5
+    prices=[100.0]*6+[111.0]+[111.0]*6
     rows=_bars(prices)
     hit, ambiguous, minutes=future_label(rows,0,1,12)
     assert hit is True
