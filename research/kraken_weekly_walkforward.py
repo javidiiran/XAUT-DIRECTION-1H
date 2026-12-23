@@ -279,6 +279,9 @@ def metric(rows,signal,label):
             if any(x.get(signal) and x.get(label) and x.get(f"minutes_to_hit_{label.split('_')[1]}") is not None for x in vals) else None}
 
 def _rank_top_five(subset):
+    for x in subset:
+        x["top5_btc_ranked"]=False
+        x["top5_unadjusted"]=False
     for ts in sorted({x["timestamp_ms"] for x in subset}):
         day=[x for x in subset if x["timestamp_ms"]==ts and x["activity_plus_flow"]]
         for key,score_key in (("top5_btc_ranked","candidate_score"),("top5_unadjusted","candidate_score_no_btc")):
