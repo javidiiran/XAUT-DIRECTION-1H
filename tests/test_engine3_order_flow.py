@@ -7,6 +7,7 @@ def test_flow_imbalance_cvd_and_vpin():
     r=engine.evaluate(s)
     assert r.values["notional_imbalance"] is not None and r.values["cvd_delta"] is not None
     assert r.values["vpin"] is not None and 0<=r.values["vpin"]<=1
+    assert r.values["vpin_bucket_volume"]==10
     again=engine.evaluate(s)
     assert again.values["cvd_delta"] is None
     assert again.values["new_cvd_trades"]==0
