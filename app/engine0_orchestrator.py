@@ -100,7 +100,7 @@ class Orchestrator:
             self.history.save_event(event)
         print({"local_trading_date":local_trading_date,
             "market_wide_indicator_leaders":ranked,
-            "note":"full qualified ranking persisted; top five are flagged; heuristic evidence rank, not calibrated probability"},flush=True)
+            "note":"full qualified ranking persisted; up to ten leaders per direction are flagged; heuristic evidence rank, not calibrated probability"},flush=True)
         return events
     def run_forever(self):
         interval=max(5,int(self.settings.scan_interval_seconds))
