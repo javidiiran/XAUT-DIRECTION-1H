@@ -79,7 +79,7 @@ def test_pre_move_candidate_uses_activity_and_directional_orderflow_without_larg
     event = _event("PF_PREMOVE", 0.003, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
     candidate = engine._continuation_candidate(event)
     assert candidate is not None
-    assert candidate["candidate_stage"] == "early_move_under_2pct"
+    assert candidate["candidate_stage"] == "pre_move_pressure"
     assert candidate["direction"] == "up"
 
 
@@ -182,3 +182,13 @@ def test_counter_move_is_not_a_started_early_candidate():
     engine = RiskClassificationEngine()
     event = _event("PF_COUNTER_ONLY", -0.003, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
     assert engine._continuation_candidate(event) is None
+
+
+def test_zero_price_expansion_can_qualify_as_pre_move_pressure():
+    engine = RiskClassificationEngine()
+    event = _event("PF_ZERO_MOVE", 0.0, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
+    candidate = engine._continuation_candidate(event)
+    assert candidate is not None
+    assert candidate["candidate_stage"] == "pre_move_pressure"
+    assert candidate["move_already_started"] is False
+    assert candidate["pre_main_move_only"] is True
