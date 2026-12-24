@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seven-day Kraken Futures case-control replay.
+"""Thirty-day Kraken Futures daily pump/dump discovery replay.
 
 Full currently tradeable PF/PI universe is labeled from Kraken Futures 5m trade
 candles. Public taker executions are reconstructed for selected movers, matched
@@ -616,6 +616,46 @@ def daily_top_five_leadup(cases, replay):
     return output
 
 
+
+def compare_pre_move_features(cases,controls,replay):
+    """Compare directional pre-move feature distributions with matched quiet controls."""
+    fields=("activity_score","relative_volume_1h","relative_volume_7h",
+        "relative_trade_count_1h","volume_robust_z","trade_count_robust_z",
+        "activity_acceleration_ratio","strongest_relative_activity",
+        "strongest_activity_robust_z","rush_trade_concentration_score",
+        "directional_flow_score","directional_taker_imbalance",
+        "directional_order_pressure","order_event_notional",
+        "order_placement_count","order_cancellation_count",
+        "btc_return_1h","btc_return_4h","relative_strength_residual_1h",
+        "btc_relative_volume_1h")
+    output=[]
+    for direction in ("up","down"):
+        for stage in ("counter_move","0_2pct","2_5pct"):
+            case_rows=[]; control_rows=[]
+            for case in cases:
+                if case["event_direction"]!=direction:continue
+                t=case["event_time_ms"]
+                case_rows.extend(x for x in replay if x["symbol"]==case["symbol"]
+                    and x["direction"]==direction and t-12*3600000<=x["timestamp_ms"]<t
+                    and x.get("initial_move_stage")==stage)
+            for control in controls:
+                if control["matched_case_direction"]!=direction:continue
+                t=control["matched_event_time_ms"]
+                control_rows.extend(x for x in replay if x["symbol"]==control["symbol"]
+                    and x["direction"]==direction and t-12*3600000<=x["timestamp_ms"]<t
+                    and x.get("initial_move_stage")==stage)
+            for field in fields:
+                a=[float(x[field]) for x in case_rows if isinstance(x.get(field),(int,float))]
+                b=[float(x[field]) for x in control_rows if isinstance(x.get(field),(int,float))]
+                am,bm=median(a),median(b)
+                output.append({"direction":direction,"stage":stage,"feature":field,
+                    "case_observations":len(a),"control_observations":len(b),
+                    "case_median":am,"control_median":bm,
+                    "median_difference":(am-bm) if am is not None and bm is not None else None,
+                    "relative_change":((am-bm)/abs(bm)) if am is not None and bm is not None and abs(bm)>1e-12 else None})
+    return output
+
+
 def walk_forward(rows):
     times=sorted({x["timestamp_ms"] for x in rows})
     if len(times)<500:
@@ -722,6 +762,10 @@ def main():
             replay.extend(build_coin_rows(symbol,data[symbol],bins.get(symbol,{}),
                 order_bins.get(symbol,{}),btc_rows,btc_ret,bins.get(btc,{}),start_ms,end_ms))
         leadup_rows=daily_top_five_leadup(daily_cases,replay)
+        discovery_rows=compare_pre_move_features(daily_cases,controls,replay)
+        with (OUT/"daily_top_five_feature_discovery.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(discovery_rows[0]) if discovery_rows else ["direction","stage","feature"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(discovery_rows)
         with (OUT/"daily_top_five_feature_leadup.csv").open("w",newline="",encoding="utf-8") as f:
             fields=list(leadup_rows[0]) if leadup_rows else ["tehran_date","symbol","direction","stage"]
             writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(leadup_rows)
@@ -762,11 +806,16 @@ def main():
             "btc_contract":btc,"daily_top_five_up_cases":ups,"daily_top_five_down_cases":downs,
             "daily_top_five_case_count":len(daily_cases),
             "daily_top_five_feature_leadup_rows":len(leadup_rows),
+            "daily_top_five_feature_discovery_rows":len(discovery_rows),
             "study_days":study_days,
             "daily_mover_filter":"completed Tehran calendar day return >= +10% or <= -10%; top five per direction; event timestamp is earliest in-day 12h forward first-touch of +/-10%.",
             "matched_quiet_controls":controls,
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
+            "daily_top_five_feature_discovery":{
+                "rows":len(discovery_rows),
+                "description":"Directional medians for case versus matched quiet controls, split by pre-move stage. These are discovery comparisons, not validated predictive weights."
+            },
             "daily_top_five_feature_leadup":{
                 "rows":len(leadup_rows),
                 "description":"Per top-five daily mover, medians and maxima of volume/trade activity, large-trade concentration, taker flow, public order pressure and BTC context by initial directional move stage in the 12 hours before the selected decision point."
@@ -778,12 +827,14 @@ def main():
                 "eligible_early_range":"-2% counter-move through +5% in signal direction"
             },
             "limitations":["5m OHLC trade candles cover the full currently tradeable PF/PI universe.",
-              "Taker executions and public order events are reconstructed only in 12-hour pre-event windows for selected movers and matched quiet controls; BTC is conditioned through its full candle history.",
+              "Taker executions and public order events are reconstructed only in 12-hour pre-event windows for selected daily movers and matched quiet controls; API pagination coverage is reported per symbol.",
+            "Only completed Tehran calendar days with at least 23 hours of 5m candles and daily return >= +10% or <= -10% qualify; event time is the earliest in-day point whose next 12h first touches the same-direction 10% target.",
+            "Current tradeable contract universe is used; delisted or expired contracts absent from today's instrument list can be missing from the retrospective sample.",
             "Public order-event pressure is a placement/cancellation proxy, not a full reconstructed L2 order book.",
             "Historical public execution-event schema does not expose the live trade type field used to label liquidations; liquidation backtests require forward WebSocket capture.",
               "Historical L2 order-book depth/checksum, OI and funding snapshots are not reconstructed; live L2 risk gate is not replayed.",
               "This validates the pre-move activity plus taker-flow core, not every production gate.",
-              "Case-control precision is not a calibrated market-wide probability; a longer full-universe sample is needed.",
+              "Feature medians and case-control differences are exploratory; no production weights or thresholds are inferred until walk-forward validation confirms stability.",
             "Walk-forward sample is limited to event-centered 12h pre-move windows for selected movers and matched crypto controls; validation/test metrics are cohort-specific.",
               "Same-5m-bar double target touches are excluded as ambiguous.",
               "Contracts no longer tradeable today may be absent from this retrospective universe."]}
