@@ -158,6 +158,7 @@ def test_feature_discovery_compares_directional_pre_move_cases_with_controls():
     rows=compare_pre_move_features([case],[control],replay)
     activity=next(x for x in rows if x["direction"]=="up"
                   and x["stage"]=="0_2pct" and x["feature"]=="activity_score")
-    assert activity["case_observations"]==1
-    assert activity["control_observations"]==1
+    assert activity["case_events"]==1
+    assert activity["control_events"]==1
     assert abs(activity["median_difference"]-0.6)<1e-12
+    assert activity["research_status"]=="insufficient_sample"
