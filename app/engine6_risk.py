@@ -307,7 +307,7 @@ class RiskClassificationEngine:
             initial_move = max(directional_returns) if directional_returns else 0.0
             worst_counter_move = min(directional_returns) if directional_returns else 0.0
             # A candidate may be detected before the main expansion or after a small initial move.
-            within_entry_window = initial_move > 0.0 and worst_counter_move >= -0.02
+            within_entry_window = initial_move >= 0.0 and worst_counter_move >= -0.02
             extreme_participation, anomaly_details = self._extreme_participation(av)
             if not within_entry_window:
                 rejection_diagnostics.append({"direction": label, "reason": "price_path_outside_entry_window",
@@ -361,7 +361,7 @@ class RiskClassificationEngine:
                 continue
             options.append({
                 "eligible": True, "direction": label, "ranking_score": round(final_score, 2),
-                "candidate_stage": ("early_move_under_2pct" if initial_move < 0.02 else "developing_move"),
+                "candidate_stage": ("pre_move_pressure" if initial_move <= 0.02 else "developing_move"),
                 "initial_move_pct": round(initial_move * 100.0, 3),
                 "entry_window_max_initial_move_pct": None,
                 "worst_counter_move_pct": round(worst_counter_move * 100.0, 3),
@@ -374,7 +374,7 @@ class RiskClassificationEngine:
                 "exhaustion_penalty_fraction": round(exhaustion, 3),
                 "independent_confirmation_families": confirmations,
                 "extreme_participation_gate": anomaly_details,
-                "pre_main_move_only": 0.0 < initial_move <= 0.05,
+                "pre_main_move_only": initial_move <= 0.05,
                 "move_already_started": initial_move > 0.0,
                 "directional_confirmation_policy": "activity_and_taker_flow_plus_OI_or_directional_checksum_valid_OFI",
                 "family_scores": {k: round(v, 4) if v is not None else None for k, v in families.items()},
