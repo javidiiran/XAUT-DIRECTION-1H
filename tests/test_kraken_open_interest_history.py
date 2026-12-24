@@ -42,3 +42,10 @@ def test_oi_features_are_missing_when_previous_day_baseline_is_unavailable():
     assert oi_features_for_timestamp(series, hour_ms + 35 * 60_000) == (
         None, None, None
     )
+
+
+def test_open_interest_is_included_in_the_full_indicator_count():
+    from research.run_minimum_indicator_study import INDICATORS
+
+    assert len(INDICATORS) == 10
+    assert "open_interest_delta" in INDICATORS
