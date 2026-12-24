@@ -35,7 +35,8 @@ class RiskClassificationEngine:
                     + 25 * (q.get("trades") != "ok")
                     + 20 * (q.get("stream_status") != "connected")
                     + 10 * low_volume)
-        gate = "blocked" if score >= 50 else "degraded" if flags else "usable"
+        hard_blocks = {"spread_too_wide", "thin_l2_depth", "trade_stream_not_ready", "stream_not_connected", "stale_ticker"}
+        gate = "blocked" if any(flag in hard_blocks for flag in flags) else "degraded" if flags else "usable"
         return EngineResult("risk", snapshot.symbol, snapshot.timestamp_ms,
             "blocked" if gate == "blocked" else "partial" if flags else "ready",
             {"spread_fraction": spread, "minimum_side_depth_quote": depth,
@@ -292,9 +293,8 @@ class RiskClassificationEngine:
             # coin-specific confirmations. They must never manufacture eligibility.
             confirmations = sum(1 for k in ("activity", "order_flow", "derivatives")
                                 if available.get(k) is not None and available[k] >= 0.35)
-            # Entry is permitted through a 5% initial move in the candidate
-            # direction. Reject >5% directional expansion or >2% counter-move
-            # on any measured 3h/6h/12h path; measure from the scan decision point.
+            # Permit a developing move without an arbitrary fixed +5% cutoff.
+            # Reject only a material counter-move; exhaustion is handled by the score penalty.
             directional_returns = [
                 float(item.get("net_return")) * direction
                 for item in (mv.get("path_metrics") or {}).values()
@@ -302,9 +302,8 @@ class RiskClassificationEngine:
             ]
             initial_move = max(directional_returns) if directional_returns else 0.0
             worst_counter_move = min(directional_returns) if directional_returns else 0.0
-            # A candidate must have started moving in its own direction, but
-            # remain before >5% expansion; counter-move allowance is 2%.
-            within_entry_window = 0.0 < initial_move <= 0.05 and worst_counter_move >= -0.02
+            # A candidate may be detected before the main expansion or after a small initial move.
+            within_entry_window = initial_move > 0.0 and worst_counter_move >= -0.02
             extreme_participation, anomaly_details = self._extreme_participation(av)
             if not within_entry_window:
                 continue
@@ -345,10 +344,9 @@ class RiskClassificationEngine:
                 continue
             options.append({
                 "eligible": True, "direction": label, "ranking_score": round(final_score, 2),
-                "candidate_stage": ("counter_move" if initial_move <= 0 else
-                    "pre_move_pressure" if initial_move < 0.02 else "early_move_2_5pct"),
+                "candidate_stage": ("early_move_under_2pct" if initial_move < 0.02 else "developing_move"),
                 "initial_move_pct": round(initial_move * 100.0, 3),
-                "entry_window_max_initial_move_pct": 5.0,
+                "entry_window_max_initial_move_pct": None,
                 "worst_counter_move_pct": round(worst_counter_move * 100.0, 3),
                 "score_type": "heuristic_evidence_rank_not_probability",
                 "best_observed_path_horizon": horizon,
