@@ -1,10 +1,12 @@
+import math
+
 from research.ten_indicator_weighted_replay import (
     AVAILABLE_WEIGHT, WEIGHTS, percentile, safe_ratio, score_row, vpin,
 )
 
 
 def test_fixed_weights_sum_to_one_and_oi_is_the_only_unavailable_weight():
-    assert sum(WEIGHTS.values()) == 1.0
+    assert math.isclose(sum(WEIGHTS.values()), 1.0, rel_tol=0, abs_tol=1e-12)
     assert AVAILABLE_WEIGHT == 0.92
     assert WEIGHTS["large_trade_volume"] == 0.12
     assert WEIGHTS["cvd"] == 0.14
@@ -17,9 +19,9 @@ def test_composite_score_uses_observed_weight_and_reports_coverage():
         values[name] = None if name == "open_interest_delta" else 10.0
         values["baseline_" + name] = None if name == "open_interest_delta" else 10.0
     ratios, score_available, contribution, used_weight = score_row(values)
-    assert score_available == 100.0
-    assert contribution == 92.0
-    assert used_weight == 0.92
+    assert math.isclose(score_available, 100.0, rel_tol=0, abs_tol=1e-10)
+    assert math.isclose(contribution, 92.0, rel_tol=0, abs_tol=1e-10)
+    assert math.isclose(used_weight, 0.92, rel_tol=0, abs_tol=1e-12)
     assert ratios["open_interest_delta"] is None
 
 
@@ -29,7 +31,7 @@ def test_score_is_not_reported_when_observed_weight_is_too_low():
     values["large_trade_volume"] = 20.0
     values["baseline_large_trade_volume"] = 10.0
     _ratios, score_available, _contribution, used_weight = score_row(values)
-    assert used_weight == 0.12
+    assert math.isclose(used_weight, 0.12, rel_tol=0, abs_tol=1e-12)
     assert score_available is None
 
 
