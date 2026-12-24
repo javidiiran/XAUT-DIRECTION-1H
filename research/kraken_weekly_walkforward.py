@@ -434,7 +434,7 @@ def select_case_control(data,btc_symbol,start_ms):
         for direction in ("up","down"):
             cohort=[x for (d,dr,_),x in daily_best.items()
                     if d==day and dr==direction and x["directional_forward_move_12h"]>=TARGET]
-            cohort.sort(key=lambda x:x["directional_forward_move_12h"],reverse=(direction=="up"))
+            cohort.sort(key=lambda x:x["directional_forward_move_12h"],reverse=True)
             chosen=cohort[:5]
             (ups if direction=="up" else downs).extend(chosen)
             quiet=list(quiet_by_day.get(day,{}).values())
@@ -552,6 +552,33 @@ def stage_analysis(rows, signal):
     return result
 
 
+def daily_top_five_leadup(cases, replay):
+    """Summarize observed indicator states in the 12h before each daily top-five case."""
+    fields=("activity_score","strongest_relative_activity","strongest_activity_robust_z",
+            "rush_trade_concentration_score","directional_flow_score","taker_imbalance",
+            "signed_order_pressure","btc_return_1h","btc_return_4h",
+            "relative_strength_residual_1h","btc_relative_volume_1h")
+    output=[]
+    for case in cases:
+        event_time=case["event_time_ms"]; direction=case["event_direction"]
+        observations=[x for x in replay if x["symbol"]==case["symbol"]
+            and x["direction"]==direction
+            and event_time-12*3600000<=x["timestamp_ms"]<event_time]
+        for stage in ("counter_move","0_2pct","2_5pct","over_5pct"):
+            subset=[x for x in observations if x.get("initial_move_stage")==stage]
+            row={"tehran_date":case["tehran_date"],"symbol":case["symbol"],
+                 "direction":direction,"event_time_ms":event_time,
+                 "stage":stage,"observations":len(subset),
+                 "realized_forward_12h_move_pct":round(
+                     case["directional_forward_move_12h"]*100,3)}
+            for field in fields:
+                vals=[float(x[field]) for x in subset if isinstance(x.get(field),(int,float))]
+                row[f"{field}_median"]=statistics.median(vals) if vals else None
+                row[f"{field}_max"]=max(vals) if vals else None
+            output.append(row)
+    return output
+
+
 def walk_forward(rows):
     times=sorted({x["timestamp_ms"] for x in rows})
     if len(times)<500:
@@ -656,6 +683,10 @@ def main():
         for symbol in selected:
             replay.extend(build_coin_rows(symbol,data[symbol],bins.get(symbol,{}),
                 order_bins.get(symbol,{}),btc_rows,btc_ret,bins.get(btc,{}),start_ms,end_ms))
+        leadup_rows=daily_top_five_leadup(daily_cases,replay)
+        with (OUT/"daily_top_five_feature_leadup.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(leadup_rows[0]) if leadup_rows else ["tehran_date","symbol","direction","stage"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(leadup_rows)
         # Full-universe OHLCV baseline provides enough chronological observations
         # for proper train/validation/test folds; taker-flow event sample is separate.
         volume_rows=build_universe_volume_rows(data,btc,start_ms,end_ms)
@@ -691,9 +722,15 @@ def main():
                               "end":datetime.fromtimestamp(end_ms/1000,timezone.utc).isoformat()},
             "universe":{"tradeable_contracts":len(contracts),"downloaded":len(data),"failures":failures},
             "btc_contract":btc,"daily_top_five_up_cases":ups,"daily_top_five_down_cases":downs,
-            "daily_top_five_case_count":len(daily_cases),"matched_quiet_controls":controls,
+            "daily_top_five_case_count":len(daily_cases),
+            "daily_top_five_feature_leadup_rows":len(leadup_rows),
+            "matched_quiet_controls":controls,
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
+            "daily_top_five_feature_leadup":{
+                "rows":len(leadup_rows),
+                "description":"Per top-five daily mover, medians and maxima of volume/trade activity, large-trade concentration, taker flow, public order pressure and BTC context by initial directional move stage in the 12 hours before the selected decision point."
+            },
             "initial_move_stage_analysis":{
                 "full_universe_volume_only":stage_analysis(volume_rows,"activity_only"),
                 "selected_event_activity_plus_flow":stage_analysis(replay,"activity_plus_flow"),
