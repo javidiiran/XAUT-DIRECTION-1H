@@ -31,10 +31,11 @@ def _event(symbol, net, path_direction, activity_ratio=2.5, flow=None, retrace=0
         })
 
 
-def test_materially_expanded_price_path_is_not_a_pre_move_candidate():
+def test_six_percent_initial_move_can_still_be_an_eligible_developing_candidate():
     engine = RiskClassificationEngine()
     candidate = engine._continuation_candidate(_event("PF_UP", 0.06, 1, flow=0.65))
-    assert candidate is None
+    assert candidate is not None
+    assert candidate["initial_move_pct"] == 6.0
 
 
 def test_bearish_path_is_ranked_using_direction_relative_persistence():
