@@ -1,5 +1,5 @@
 from research.kraken_four_group_event_timeline import (
-    GROUPS, find_event_windows, unpack_analytics,
+    GROUPS, find_event_windows, tehran_iso, unpack_analytics,
 )
 
 
@@ -72,3 +72,8 @@ def test_find_event_windows_handles_dump_direction_separately():
     assert events[0]["move_start_ms"] == 0
     assert events[0]["first_5pct_ms"] == 600_000
     assert events[0]["intrabar_order_ambiguous"] is False
+
+
+def test_timestamp_outputs_use_tehran_timezone():
+    # 2026-12-01 00:00:00 UTC is 03:30 in Tehran.
+    assert tehran_iso(1796083200000).endswith("+03:30")
