@@ -662,7 +662,7 @@ def stage_analysis(rows, signal):
 
 
 def daily_top_five_leadup(cases, replay):
-    """Summarize observed indicator states in the 12h before each daily top-five case."""
+    """Summarize as-of indicator states before the threshold crossing for all daily cases."""
     fields=("activity_score","relative_volume_1h","relative_volume_7h",
             "relative_trade_count_1h","volume_robust_z","trade_count_robust_z",
             "activity_acceleration_ratio","trade_count_acceleration_ratio",
@@ -683,8 +683,7 @@ def daily_top_five_leadup(cases, replay):
             row={"tehran_date":case["tehran_date"],"symbol":case["symbol"],
                  "direction":direction,"event_time_ms":event_time,
                  "stage":stage,"observations":len(subset),
-                 "realized_forward_12h_move_pct":round(
-                     case["directional_forward_move_12h"]*100,3)}
+                 "daily_close_return_pct":case.get("daily_return_pct")}
             for field in fields:
                 vals=[float(x[field]) for x in subset if isinstance(x.get(field),(int,float))]
                 row[f"{field}_median"]=statistics.median(vals) if vals else None
