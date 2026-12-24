@@ -275,8 +275,12 @@ class RiskClassificationEngine:
         rv = (evidence.get("risk") or {}).get("values", {})
         btc_context = rv.get("btc_context", {})
         if rv.get("data_quality_gate") == "blocked":
+            evidence["candidate_rejection_diagnostics"] = [{
+                "reason": "data_quality_blocked", "risk_flags": rv.get("risk_flags", [])
+            }]
             return None
         options = []
+        rejection_diagnostics = []
         for direction, label in ((1, "up"), (-1, "down")):
             flow_score = self._flow_family(fv, direction)
             activity_score = self._activity_family(av, btc_context)
@@ -306,6 +310,9 @@ class RiskClassificationEngine:
             within_entry_window = initial_move > 0.0 and worst_counter_move >= -0.02
             extreme_participation, anomaly_details = self._extreme_participation(av)
             if not within_entry_window:
+                rejection_diagnostics.append({"direction": label, "reason": "price_path_outside_entry_window",
+                    "initial_move_pct": round(initial_move * 100.0, 3),
+                    "worst_counter_move_pct": round(worst_counter_move * 100.0, 3)})
                 continue
             # Keep the two essential, distinct early-warning families mandatory:
             # unusual participation and directionally aligned taker/book flow.
@@ -313,6 +320,11 @@ class RiskClassificationEngine:
             # into the confirmation count; when present they remain corroborative.
             if (not extreme_participation or activity_score is None or activity_score < 0.40
                     or flow_score is None or flow_score < 0.70):
+                failed = []
+                if not extreme_participation: failed.append("extreme_participation_not_met")
+                if activity_score is None or activity_score < 0.40: failed.append("activity_score_below_0.40")
+                if flow_score is None or flow_score < 0.70: failed.append("directional_flow_below_0.70")
+                rejection_diagnostics.append({"direction": label, "reason": "core_confirmation_failed", "failed": failed})
                 continue
             # Require at least activity + signed order-flow as two independent
             # coin-specific families. A third corroborator is accepted from OI
@@ -325,6 +337,9 @@ class RiskClassificationEngine:
                 and float(fv["ofi"]) * direction > 0
             )
             if confirmations < 2 or not supporting:
+                rejection_diagnostics.append({"direction": label, "reason": "independent_support_missing",
+                    "confirmation_families": confirmations, "oi_score": oi_score,
+                    "directional_ofi": bool(isinstance(fv.get("ofi"), (int, float)) and float(fv["ofi"]) * direction > 0)})
                 continue
             weights = {"price_path": 0.30, "activity": 0.23, "order_flow": 0.27,
                        "derivatives": 0.08, "toxicity_context": 0.04,
@@ -341,6 +356,8 @@ class RiskClassificationEngine:
                 exhaustion += 0.35
             final_score = raw_score * (1.0 - min(0.65, exhaustion))
             if final_score < max(self.min_candidate_score, 60.0):
+                rejection_diagnostics.append({"direction": label, "reason": "evidence_rank_below_60",
+                    "ranking_score": round(final_score, 2)})
                 continue
             options.append({
                 "eligible": True, "direction": label, "ranking_score": round(final_score, 2),
@@ -370,6 +387,7 @@ class RiskClassificationEngine:
                             "independent confirmation supports the early-entry window",
                             "future continuation is evaluated from the scan decision price"],
             })
+        evidence["candidate_rejection_diagnostics"] = rejection_diagnostics
         return max(options, key=lambda x: x["ranking_score"]) if options else None
 
     def classify(self, snapshot, results):
