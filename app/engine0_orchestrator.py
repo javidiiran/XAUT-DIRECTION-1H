@@ -1,5 +1,6 @@
 """Engine 0: resilient lifecycle, persistent history and evidence handoff."""
 import time
+from collections import Counter
 from app.kraken_client import KrakenFuturesClient
 from app.kraken_stream import KrakenMarketStream
 from app.history import HistoryStore
@@ -96,6 +97,20 @@ class Orchestrator:
                 "reasons":event.reasons},flush=True)
         # One global market ranking across all scanned Kraken Futures contracts.
         ranked=self.risk.rank_candidates(events)
+        rejection_counts=Counter()
+        quality_counts=Counter()
+        activity_status_counts=Counter()
+        for event in events:
+            for item in event.evidence.get("candidate_rejection_diagnostics", []):
+                rejection_counts[item.get("reason", "unknown")] += 1
+            risk_values=(event.evidence.get("risk") or {}).get("values", {})
+            quality_counts[risk_values.get("data_quality_gate", "unknown")] += 1
+            activity_status_counts=(event.evidence.get("activity") or {}).get("status", "unknown")
+            activity_status_counts[activity_status_counts] += 1
+        print({"scan_health":{"contracts_scanned":len(events),"qualified_candidates":len(ranked),
+            "data_quality":dict(quality_counts),"activity_status":dict(activity_status_counts),
+            "stream_status":self.stream.status,"stream_last_error":self.stream.last_error,
+            "candidate_rejection_counts":dict(rejection_counts)}},flush=True)
         ranking_timestamp=events[0].timestamp_ms if events else int(time.time()*1000)
         if self.notifier.enabled:
             cooldown_ms=max(0,int(getattr(self.settings,"telegram_alert_cooldown_seconds",21600)))*1000
