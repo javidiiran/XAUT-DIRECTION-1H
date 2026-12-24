@@ -13,23 +13,16 @@ class MemoryHistoryStore:
         self.event_limit = max(100, int(event_limit))
         self._snapshots = defaultdict(lambda: deque(maxlen=self.snapshot_limit))
         self._candles = defaultdict(lambda: defaultdict(deque))
-        self._events = deque(maxlen=self.event_limit)
         self._alerts = {}
         self._rankings = {}
         self._daily_leaders = {}
 
     def save(self, snapshot):
-        payload = {
-            "trades": list(snapshot.trades[-500:]),
-            "source_status": dict(snapshot.source_status),
-            "bid": snapshot.bid, "ask": snapshot.ask,
-            "bid_depth": snapshot.bid_depth, "ask_depth": snapshot.ask_depth,
-            "book_updates": list(snapshot.book_updates[-500:]),
-        }
+        # DerivativesEngine only needs timestamped OI/funding reference points.
+        # Trade and L2 buffers already live in KrakenMarketStream; do not duplicate them.
         self._snapshots[snapshot.symbol].append({
             "timestamp_ms": int(snapshot.timestamp_ms), "price": snapshot.price,
             "open_interest": snapshot.open_interest, "funding_rate": snapshot.funding_rate,
-            **payload,
         })
         for candle in snapshot.candles:
             try:
@@ -64,7 +57,8 @@ class MemoryHistoryStore:
         return eligible[-max(0, int(limit)):]
 
     def save_event(self, event):
-        self._events.append(event)
+        # Events are emitted to the live log/Telegram path, not retained.
+        return None
 
     def alert_due(self, symbol, direction, timestamp_ms, cooldown_ms):
         previous = self._alerts.get((str(symbol), str(direction)))
