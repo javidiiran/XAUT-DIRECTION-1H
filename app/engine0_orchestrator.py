@@ -105,8 +105,8 @@ class Orchestrator:
                 rejection_counts[item.get("reason", "unknown")] += 1
             risk_values=(event.evidence.get("risk") or {}).get("values", {})
             quality_counts[risk_values.get("data_quality_gate", "unknown")] += 1
-            activity_status_counts=(event.evidence.get("activity") or {}).get("status", "unknown")
-            activity_status_counts[activity_status_counts] += 1
+            activity_status=(event.evidence.get("activity") or {}).get("status", "unknown")
+            activity_status_counts[activity_status] += 1
         print({"scan_health":{"contracts_scanned":len(events),"qualified_candidates":len(ranked),
             "data_quality":dict(quality_counts),"activity_status":dict(activity_status_counts),
             "stream_status":self.stream.status,"stream_last_error":self.stream.last_error,
