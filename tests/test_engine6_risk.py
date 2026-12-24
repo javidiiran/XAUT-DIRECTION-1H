@@ -192,3 +192,12 @@ def test_zero_price_expansion_can_qualify_as_pre_move_pressure():
     assert candidate["candidate_stage"] == "pre_move_pressure"
     assert candidate["move_already_started"] is False
     assert candidate["pre_main_move_only"] is True
+
+
+def test_missing_price_path_history_is_not_treated_as_zero_move():
+    engine = RiskClassificationEngine()
+    event = _event("PF_NO_PATH", 0.0, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
+    event.evidence["gradual_move"]["values"]["path_metrics"] = {}
+    assert engine._continuation_candidate(event) is None
+    assert any(item["reason"] == "price_path_history_unavailable"
+               for item in event.evidence["candidate_rejection_diagnostics"])
