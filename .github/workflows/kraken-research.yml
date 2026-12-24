@@ -1,4 +1,4 @@
-name: Kraken Futures weekly research replay
+name: Kraken Futures 30-day daily pump-dump discovery
 
 on:
   push:
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  seven-day-walk-forward:
+  thirty-day-pump-dump-discovery:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -25,13 +25,13 @@ jobs:
           cache: pip
       - name: Install research dependencies
         run: pip install -r requirements.txt
-      - name: Collect Kraken Futures history and run case-control replay
+      - name: Collect 30 days of Kraken Futures data and discover pre-move indicators
         run: python research/kraken_weekly_walkforward.py
       - name: Upload reproducible dataset and report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kraken-futures-seven-day-walkforward
+          name: kraken-futures-30day-pump-dump-discovery
           path: research_output/
           if-no-files-found: warn
           retention-days: 30
