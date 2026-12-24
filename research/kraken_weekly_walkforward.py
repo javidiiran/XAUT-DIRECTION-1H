@@ -288,7 +288,7 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
             else:
                 initial_move_stage="over_5pct"
             flow=clamp((imbalance*direction+0.10)/0.70) if imbalance is not None else None
-            if activity is None or flow is None:continue
+            if activity is None:continue
             expected=beta*br1 if beta is not None and br1 is not None else None
             btc_score=None
             if expected is not None and corr is not None:
@@ -301,10 +301,11 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
             extreme=(strongest_ratio is not None and strongest_ratio>=2.5) or (
                 strongest_ratio is not None and strongest_ratio>=1.8
                 and strongest_z is not None and strongest_z>=3.0)
-            eligible=early_move_eligible and extreme and activity>=0.30 and flow>=0.62
+            eligible=(early_move_eligible and extreme and activity>=0.30
+                      and flow is not None and flow>=0.62)
             orders_aligned=(order_pressure is not None and order_pressure*direction>=0.20)
             orders_confirmed=eligible and orders_aligned
-            score_no_btc=100*(0.46*activity+0.54*flow)
+            score_no_btc=100*(0.46*activity+0.54*flow) if flow is not None else 100*activity
             score=0.92*score_no_btc+8*btc_score if btc_score is not None else score_no_btc
             labels={}; ambiguous=False
             for hours in (3,6,12):
@@ -314,11 +315,23 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
                 ambiguous=ambiguous or amb
             if ambiguous:continue
             out.append({"symbol":symbol,"timestamp_ms":ts,"direction":label,
-                "activity_score":activity,"rush_trade_concentration_score":rush_score,
+                "activity_score":activity,"relative_volume_1h":rel1,"relative_volume_7h":rel7,
+                "relative_trade_count_1h":rel_count,"volume_robust_z":vz,
+                "trade_count_robust_z":cz,"activity_acceleration_ratio":accel,
+                "trade_count_acceleration_ratio":(count/cm if count is not None and cm and cm>0 else None),
+                "taker_buy_notional":tr.get("buy"),"taker_sell_notional":tr.get("sell"),
+                "cvd_delta":tr.get("cvd_delta"),
+                "rush_trade_concentration_score":rush_score,
                 "strongest_relative_activity":strongest_ratio,
                 "strongest_activity_robust_z":strongest_z,"extreme_participation":extreme,
                 "taker_imbalance":imbalance,"directional_flow_score":flow,
-                "signed_order_pressure":order_pressure,"orders_aligned":orders_aligned,
+                "signed_order_pressure":order_pressure,
+                "directional_order_pressure":(order_pressure*direction if order_pressure is not None else None),
+                "directional_taker_imbalance":(imbalance*direction if imbalance is not None else None),
+                "order_event_notional":order_bins.get(ts,{}).get("order_event_notional"),
+                "order_placement_count":order_bins.get(ts,{}).get("place_count"),
+                "order_cancellation_count":order_bins.get(ts,{}).get("cancel_count"),
+                "orders_aligned":orders_aligned,
                 "btc_return_1h":br1,"btc_return_4h":br4,"btc_beta_12h":beta,
                 "btc_correlation_12h":corr,"relative_strength_residual_1h":residual,
                 "btc_relative_volume_1h":btc_rel_volume,"btc_taker_imbalance":btc_imbalance,
@@ -390,67 +403,86 @@ def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
 
 
 def select_case_control(data,btc_symbol,start_ms):
-    """Select the five strongest +10% 12h continuation cases per Tehran day/direction."""
+    """Select up to five genuine >=10% daily pump/dump contracts per Tehran day.
+
+    Ranking uses the completed Tehran calendar day's open-to-close return.
+    The event timestamp is the earliest in-day 5m decision whose next 12h
+    first reaches the directional 10% target, keeping lead-up features causal.
+    """
     zone=ZoneInfo("Asia/Tehran")
-    daily_best={}
-    quiet_by_day={}
+    daily={}
     for symbol,rows in data.items():
         if symbol==btc_symbol or len(rows)<HORIZON_BARS+145:continue
-        for i in range(145,len(rows)-HORIZON_BARS):
-            bar=rows[i]; ts=bar["time"]
-            if ts<start_ms:continue
-            future=rows[i+1:i+HORIZON_BARS+1]
-            if len(future)!=HORIZON_BARS or any(
-                future[k]["time"]-future[k-1]["time"]!=BAR_MS for k in range(1,len(future))
-            ) or future[0]["time"]-bar["time"]!=BAR_MS:
-                continue
-            base=bar["close"]
-            if base<=0:continue
-            up=max(x["high"]/base-1 for x in future)
-            down=min(x["low"]/base-1 for x in future)
-            day=datetime.fromtimestamp(ts/1000,zone).date().isoformat()
-            notionals=[x["volume"]*x["close"] for x in rows[max(0,i-144):i]]
-            notional=median(notionals)
-            for direction,move in (("up",up),("down",abs(down))):
-                item={"symbol":symbol,"event_time_ms":ts,"event_direction":direction,
-                      "max_forward_up_12h":up,"max_forward_down_12h":down,
-                      "directional_forward_move_12h":move,
-                      "median_event_notional_proxy":notional,"tehran_date":day}
-                key=(day,direction,symbol)
-                previous=daily_best.get(key)
-                if previous is None or move>previous["directional_forward_move_12h"]:
-                    daily_best[key]=item
-            quiet_by_day.setdefault(day,{})
-            if up<TARGET and down>-TARGET:
-                prior=quiet_by_day[day].get(symbol)
-                quiet_item={"symbol":symbol,"event_time_ms":ts,
-                    "max_forward_up_12h":up,"max_forward_down_12h":down,
-                    "median_event_notional_proxy":notional,"tehran_date":day}
-                if prior is None or max(up,abs(down))<max(
-                    prior["max_forward_up_12h"],abs(prior["max_forward_down_12h"])):
-                    quiet_by_day[day][symbol]=quiet_item
+        grouped={}
+        for i,bar in enumerate(rows):
+            if bar["time"]<start_ms:continue
+            day=datetime.fromtimestamp(bar["time"]/1000,zone).date().isoformat()
+            grouped.setdefault(day,[]).append(i)
+        for day,indices in grouped.items():
+            first,last=indices[0],indices[-1]
+            day_rows=[rows[k] for k in indices]
+            # Require a near-complete 24h session; omit partial first/last days.
+            if len(day_rows)<275:continue
+            if day_rows[-1]["time"]-day_rows[0]["time"]<23*3600000:continue
+            day_return=day_rows[-1]["close"]/day_rows[0]["open"]-1
+            if abs(day_return)<TARGET:continue
+            direction="up" if day_return>0 else "down"
+            sign=1 if direction=="up" else -1
+            event_i=None
+            for i in indices:
+                if i+HORIZON_BARS>=len(rows):continue
+                hit,ambiguous,_=future_label(rows,i,sign,HORIZON_BARS)
+                if hit is True and not ambiguous:
+                    event_i=i
+                    break
+            if event_i is None:continue
+            bar=rows[event_i]
+            prior_notional=[x["volume"]*x["close"] for x in rows[max(0,event_i-144):event_i]]
+            item={"symbol":symbol,"event_time_ms":bar["time"],"event_direction":direction,
+                  "tehran_date":day,"daily_return_fraction":day_return,
+                  "daily_return_pct":round(day_return*100,4),
+                  "directional_forward_move_12h":TARGET,
+                  "median_event_notional_proxy":median(prior_notional),
+                  "daily_open":day_rows[0]["open"],"daily_close":day_rows[-1]["close"]}
+            daily.setdefault((day,direction),[]).append(item)
     ups=[];downs=[];controls=[];used=set()
-    for day in sorted({key[0] for key in daily_best}):
-        for direction in ("up","down"):
-            cohort=[x for (d,dr,_),x in daily_best.items()
-                    if d==day and dr==direction and x["directional_forward_move_12h"]>=TARGET]
-            cohort.sort(key=lambda x:x["directional_forward_move_12h"],reverse=True)
-            chosen=cohort[:5]
-            (ups if direction=="up" else downs).extend(chosen)
-            quiet=list(quiet_by_day.get(day,{}).values())
-            for case in chosen:
-                target=case["median_event_notional_proxy"] or 0
-                pool=[x for x in quiet if (day,x["symbol"]) not in used
-                      and x["symbol"].split("_",1)[0]==case["symbol"].split("_",1)[0]]
-                if not pool:
-                    pool=[x for x in quiet if (day,x["symbol"]) not in used]
-                if not pool:continue
-                match=min(pool,key=lambda x:abs(math.log(max(1e-12,x["median_event_notional_proxy"] or 1e-12)/
-                                                           max(1e-12,target or 1e-12))))
-                controls.append({**match,"matched_event_time_ms":case["event_time_ms"],
-                    "matched_case_symbol":case["symbol"],"matched_case_direction":direction,
-                    "matched_tehran_date":day})
-                used.add((day,match["symbol"]))
+    for (day,direction),cohort in sorted(daily.items()):
+        cohort.sort(key=lambda x:x["daily_return_fraction"],reverse=(direction=="up"))
+        chosen=cohort[:5]
+        (ups if direction=="up" else downs).extend(chosen)
+        # Keep matched quiet controls for specificity checks; they are not pump/dump cases.
+        quiet=[]
+        for symbol,rows in data.items():
+            if symbol==btc_symbol:continue
+            day_indices=[i for i,x in enumerate(rows)
+                if datetime.fromtimestamp(x["time"]/1000,zone).date().isoformat()==day]
+            if not day_indices:continue
+            first,last=day_indices[0],day_indices[-1]
+            if last-first<275:continue
+            daily_ret=rows[last]["close"]/rows[first]["open"]-1
+            if abs(daily_ret)>=TARGET:continue
+            event_i=day_indices[len(day_indices)//2]
+            if event_i+HORIZON_BARS>=len(rows):continue
+            up=max(x["high"]/rows[event_i]["close"]-1 for x in rows[event_i+1:event_i+HORIZON_BARS+1])
+            down=min(x["low"]/rows[event_i]["close"]-1 for x in rows[event_i+1:event_i+HORIZON_BARS+1])
+            if up<TARGET and down>-TARGET:
+                notional=median([x["volume"]*x["close"] for x in rows[max(0,event_i-144):event_i]])
+                quiet.append({"symbol":symbol,"event_time_ms":rows[event_i]["time"],
+                    "max_forward_up_12h":up,"max_forward_down_12h":down,
+                    "median_event_notional_proxy":notional,"tehran_date":day})
+        for case in chosen:
+            target=case["median_event_notional_proxy"] or 0
+            pool=[x for x in quiet if (day,x["symbol"]) not in used
+                  and x["symbol"].split("_",1)[0]==case["symbol"].split("_",1)[0]]
+            if not pool:pool=[x for x in quiet if (day,x["symbol"]) not in used]
+            if not pool:continue
+            match=min(pool,key=lambda x:abs(math.log(
+                max(1e-12,x["median_event_notional_proxy"] or 1e-12)/
+                max(1e-12,target or 1e-12))))
+            controls.append({**match,"matched_event_time_ms":case["event_time_ms"],
+                "matched_case_symbol":case["symbol"],"matched_case_direction":direction,
+                "matched_tehran_date":day})
+            used.add((day,match["symbol"]))
     return ups,downs,controls
 
 def metric(rows,signal,label):
@@ -554,10 +586,15 @@ def stage_analysis(rows, signal):
 
 def daily_top_five_leadup(cases, replay):
     """Summarize observed indicator states in the 12h before each daily top-five case."""
-    fields=("activity_score","strongest_relative_activity","strongest_activity_robust_z",
-            "rush_trade_concentration_score","directional_flow_score","taker_imbalance",
-            "signed_order_pressure","btc_return_1h","btc_return_4h",
-            "relative_strength_residual_1h","btc_relative_volume_1h")
+    fields=("activity_score","relative_volume_1h","relative_volume_7h",
+            "relative_trade_count_1h","volume_robust_z","trade_count_robust_z",
+            "activity_acceleration_ratio","trade_count_acceleration_ratio",
+            "strongest_relative_activity","strongest_activity_robust_z",
+            "rush_trade_concentration_score","directional_flow_score",
+            "directional_taker_imbalance","cvd_delta","directional_order_pressure",
+            "order_event_notional","order_placement_count","order_cancellation_count",
+            "btc_return_1h","btc_return_4h","relative_strength_residual_1h",
+            "btc_relative_volume_1h")
     output=[]
     for case in cases:
         event_time=case["event_time_ms"]; direction=case["event_direction"]
@@ -615,7 +652,8 @@ def walk_forward(rows):
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
     end_ms=int(datetime.now(timezone.utc).timestamp()//300*300000)
-    start_ms=end_ms-7*24*3600000; fetch_start=start_ms-WARMUP_MS
+    study_days=int(os.getenv("RESEARCH_DAYS","30"))
+    start_ms=end_ms-study_days*24*3600000; fetch_start=start_ms-WARMUP_MS
     with httpx.Client(timeout=25,headers=HEADERS) as client:
         contracts=get_contracts(client)
         if not contracts:raise RuntimeError("Kraken returned no currently tradeable PF/PI contracts")
@@ -638,8 +676,8 @@ def main():
         ups,downs,controls=select_case_control(data,btc,start_ms)
         daily_cases=ups+downs
         selected=sorted({btc,*(x["symbol"] for x in daily_cases+controls)})
-        print(f"Case-control selection: up={len(ups)}, down={len(downs)}, quiet_controls={len(controls)}; execution symbols={len(selected)}",flush=True)
-        # Fetch taker executions only in each selected event's 12h pre-move window.
+        print(f"{study_days}-day daily pump/dump selection: up={len(ups)}, down={len(downs)}, quiet_controls={len(controls)}; execution symbols={len(selected)}",flush=True)
+        # Fetch taker executions only in each selected daily pump/dump event's 12h pre-move window.
         # This is the period needed to test early-warning features and avoids paging
         # through unrelated high-frequency trades for the entire seven-day interval.
         event_windows={}
@@ -724,6 +762,8 @@ def main():
             "btc_contract":btc,"daily_top_five_up_cases":ups,"daily_top_five_down_cases":downs,
             "daily_top_five_case_count":len(daily_cases),
             "daily_top_five_feature_leadup_rows":len(leadup_rows),
+            "study_days":study_days,
+            "daily_mover_filter":"completed Tehran calendar day return >= +10% or <= -10%; top five per direction; event timestamp is earliest in-day 12h forward first-touch of +/-10%.",
             "matched_quiet_controls":controls,
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
@@ -749,7 +789,7 @@ def main():
               "Contracts no longer tradeable today may be absent from this retrospective universe."]}
         (OUT/"walk_forward_report.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         lines=["# Kraken Futures daily top-five case-control replay","",
-            f"Daily case count: {len(daily_cases)} (up={len(ups)}, down={len(downs)}); top five per Tehran day and direction.","",
+            f"Daily case count: {len(daily_cases)} (up={len(ups)}, down={len(downs)}); top five per Tehran day and direction; only daily returns >= +10% or <= -10%.","",
             f"UTC window: {report['window_utc']['start']} — {report['window_utc']['end']}","",
             f"Universe: {len(contracts)} current PF/PI contracts; {len(data)} candle histories downloaded; {len(failures)} failures.",
             f"BTC contract: {btc}","","## Up movers",json.dumps(ups,indent=2),"",
