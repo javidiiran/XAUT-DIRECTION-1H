@@ -1132,7 +1132,7 @@ def main():
             "indicator_effect_database_rows":len(indicator_effects),
             "state_transition_effect_database_rows":len(transition_effects),
             "study_days":study_days,
-            "daily_mover_filter":"All eligible current Kraken Futures crypto contracts with completed Tehran calendar day close/open return >= +10% or <= -10%, subject to the predeclared BTC market-regime direction rule. Top five per day/direction are presentation-only. Event timestamp is first intraday crossing of +/-10% from that day's open.",
+            "daily_mover_filter":"All eligible current Kraken Futures crypto contracts with completed Tehran calendar day close/open return >= +10% or <= -10%, in both directions and every BTC regime. Regime is retained as context/stratification only. Top five per day/direction are presentation-only. Event timestamp is first intraday crossing of +/-10% from that day's open.",
             "prospective_signal_target":"At each as-of decision timestamp after a positive directional 3h move has begun and while the move remains within the early-entry range, predict first same-direction +/-10% target touch from the decision close within the next 12h. Daily cohort labels are not predictive features.",
 
             "matched_quiet_controls":controls,
