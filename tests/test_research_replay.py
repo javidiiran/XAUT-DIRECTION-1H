@@ -1,5 +1,5 @@
 from research.kraken_weekly_walkforward import (
-    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control, daily_top_five_leadup, compare_pre_move_features, classify_market_regime, build_transition_patterns, build_indicator_effect_database, write_pattern_database
+    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control, daily_top_five_leadup, compare_pre_move_features, classify_market_regime, build_transition_patterns, build_indicator_effect_database, write_pattern_database, top_five_daily_cases, build_full_day_event_timeline
 )
 
 
@@ -97,7 +97,7 @@ def test_order_event_aggregation_distinguishes_placements_and_cancellations():
     assert item["signed_order_pressure"] > 0
 
 
-def test_select_case_control_picks_top_five_per_tehran_day_and_direction():
+def test_select_case_control_retains_all_daily_movers_and_matches_controls():
     from datetime import datetime
     from zoneinfo import ZoneInfo
     start = -12_600_000  # align synthetic bars to Tehran midnight at Unix epoch
@@ -121,10 +121,13 @@ def test_select_case_control_picks_top_five_per_tehran_day_and_direction():
     for row in data["PF_QUIET"]:
         row["time"] += start
     ups,downs,controls=select_case_control(data,"PF_XBTUSD",start)
-    assert len(ups)==5
-    assert len(downs)==5
-    assert len({x["symbol"] for x in ups})==5
-    assert len({x["symbol"] for x in downs})==5
+    assert len(ups)==6
+    assert len(downs)==6
+    assert len({x["symbol"] for x in ups})==6
+    assert len({x["symbol"] for x in downs})==6
+    assert len(top_five_daily_cases(ups))==5
+    assert len(top_five_daily_cases(downs))==5
+    assert all(x["day_end_ms"]>x["day_start_ms"] for x in ups+downs)
     assert all(abs(x["daily_return_pct"])>=10 for x in ups+downs)
     assert all(abs(x["intraday_threshold_crossing_pct"])>=10 for x in ups+downs)
     assert all("directional_forward_move_12h" not in x for x in ups+downs)
@@ -220,3 +223,26 @@ def test_indicator_effect_database_and_sqlite_pattern_bank(tmp_path):
     counts=write_pattern_database(db_path,[],[],effects,patterns,transitions)
     assert counts["indicator_effects"]==1
     assert counts["state_transition_effects"]==2
+
+
+def test_full_day_timeline_keeps_pre_threshold_and_post_threshold_bars():
+    bars=_bars([100.0,101.0,102.0])
+    case={"symbol":"PF_CASE","event_direction":"up","tehran_date":"2026-12-24",
+          "day_start_ms":0,"day_end_ms":900000,"first_threshold_crossing_ms":300000,
+          "daily_return_pct":12.0,"market_regime":"neutral"}
+    replay=[{"symbol":"PF_CASE","direction":"up","timestamp_ms":0,"activity_score":0.2},
+            {"symbol":"PF_CASE","direction":"up","timestamp_ms":300000,"activity_score":0.8},
+            {"symbol":"PF_CASE","direction":"up","timestamp_ms":600000,"activity_score":0.9}]
+    rows=build_full_day_event_timeline([case],replay,{"PF_CASE":bars})
+    assert len(rows)==3
+    assert [x["event_phase"] for x in rows]==["before_threshold","threshold_bar","after_threshold"]
+    assert rows[0]["activity_score"]==0.2
+    assert rows[-1]["minutes_from_first_threshold_crossing"]==5.0
+
+
+def test_top_five_is_only_a_report_view_not_a_research_filter():
+    cases=[{"tehran_date":"2026-12-24","event_direction":"up",
+            "daily_return_fraction":0.11+i*0.01,"symbol":f"PF_{i}"} for i in range(7)]
+    selected=top_five_daily_cases(cases)
+    assert len(selected)==5
+    assert {x["symbol"] for x in selected}.issubset({x["symbol"] for x in cases})
