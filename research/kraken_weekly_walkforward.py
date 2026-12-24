@@ -419,7 +419,7 @@ def classify_market_regime(day_returns, btc_day_return):
         "breadth_up":breadth_up,"breadth_down":breadth_down}
 
 def select_case_control(data,btc_symbol,start_ms):
-    """Daily Tehran top-five >10% movers, filtered by broad market regime."""
+    """Select daily top-five crypto futures with absolute Tehran-day return >=10%."""
     zone=ZoneInfo("Asia/Tehran")
     daily_by_symbol={}
     for symbol,rows in data.items():
@@ -441,37 +441,36 @@ def select_case_control(data,btc_symbol,start_ms):
         returns=[v["return"] for (d,sym),v in daily_by_symbol.items()
                  if d==day and sym!=btc_symbol]
         btc=daily_by_symbol.get((day,btc_symbol))
-        regime,context=classify_market_regime(returns,
-            btc["return"] if btc else None)
+        regime,context=classify_market_regime(returns,btc["return"] if btc else None)
         selected_by_day[day]=(regime,context)
     daily={}
     for (day,symbol),info in daily_by_symbol.items():
         if symbol==btc_symbol:continue
         regime,context=selected_by_day[day]
         day_return=info["return"]
+        if abs(day_return)<0.10:continue
         direction="up" if day_return>0 else "down"
-        if abs(day_return)<TARGET:continue
         if regime=="bear" and direction!="down":continue
         if regime=="bull" and direction!="up":continue
         if regime=="unknown":continue
-        indices=info["indices"]; rows=info["rows"]
-        sign=1 if direction=="up" else -1
-        event_i=None
+        indices=info["indices"];rows=info["rows"]
+        # Anchor the lead-up window immediately before the first intraday
+        # crossing of +/-10% from the Tehran-day open, not a future 12h label.
+        threshold_i=None
+        day_open=info["day_rows"][0]["open"]
         for i in indices:
-            if i+HORIZON_BARS>=len(rows):continue
-            hit,ambiguous,_=future_label(rows,i,sign,HORIZON_BARS)
-            if hit is True and not ambiguous:
-                event_i=i;break
-        if event_i is None:continue
-        bar=rows[event_i]
-        prior_notional=[x["volume"]*x["close"] for x in rows[max(0,event_i-144):event_i]]
+            move=rows[i]["close"]/day_open-1
+            if (direction=="up" and move>=0.10) or (direction=="down" and move<=-0.10):
+                threshold_i=i;break
+        if threshold_i is None:continue
+        bar=rows[threshold_i]
+        prior_notional=[x["volume"]*x["close"] for x in rows[max(0,threshold_i-144):threshold_i]]
         item={"symbol":symbol,"event_time_ms":bar["time"],"event_direction":direction,
             "tehran_date":day,"daily_return_fraction":day_return,
             "daily_return_pct":round(day_return*100,4),
-            "directional_forward_move_12h":TARGET,
+            "intraday_threshold_crossing_pct":round((bar["close"]/day_open-1)*100,4),
             "median_event_notional_proxy":median(prior_notional),
-            "daily_open":info["day_rows"][0]["open"],
-            "daily_close":info["day_rows"][-1]["close"],
+            "daily_open":day_open,"daily_close":info["day_rows"][-1]["close"],
             "market_regime":regime,**context}
         daily.setdefault((day,direction),[]).append(item)
     ups=[];downs=[];controls=[];used=set()
@@ -481,7 +480,7 @@ def select_case_control(data,btc_symbol,start_ms):
         (ups if direction=="up" else downs).extend(chosen)
         quiet=[]
         for (quiet_day,symbol),info in daily_by_symbol.items():
-            if quiet_day!=day or symbol==btc_symbol or abs(info["return"])>=TARGET:continue
+            if quiet_day!=day or symbol==btc_symbol or abs(info["return"])>=0.10:continue
             rows=info["rows"];indices=info["indices"];event_i=indices[len(indices)//2]
             if event_i+HORIZON_BARS>=len(rows):continue
             up=max(x["high"]/rows[event_i]["close"]-1 for x in rows[event_i+1:event_i+HORIZON_BARS+1])
@@ -923,7 +922,8 @@ def main():
             "indicator_state_transition_rows":len(transition_rows),
             "discovered_transition_pattern_count":len(transition_summary),
             "study_days":study_days,
-            "daily_mover_filter":"completed Tehran calendar day return >= +10% or <= -10%; top five per direction; event timestamp is earliest in-day 12h forward first-touch of +/-10%.",
+            "daily_mover_filter":"completed Tehran calendar day close/open return >= +10% or <= -10%; top five per allowed direction; lead-up timestamp is first intraday crossing of +/-10% from that day's open.",
+
             "matched_quiet_controls":controls,
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
@@ -945,7 +945,7 @@ def main():
             },
             "limitations":["5m OHLC trade candles cover the full currently tradeable PF/PI universe.",
               "Taker executions and public order events are reconstructed only in 12-hour pre-event windows for selected daily movers and matched quiet controls; API pagination coverage is reported per symbol.",
-            "Only completed Tehran calendar days with at least 23 hours of 5m candles and daily return >= +10% or <= -10% qualify; event time is the earliest in-day point whose next 12h first touches the same-direction 10% target.",
+            "Only completed Tehran calendar days with at least 23 hours of 5m candles and close/open daily return >= +10% or <= -10% qualify; event time is the first intraday crossing of +/-10% from that day's open. No additional forward 12h +10% requirement is imposed on the daily cohort.",
             "Current tradeable contract universe is used; delisted or expired contracts absent from today's instrument list can be missing from the retrospective sample.",
             "Public order-event pressure is a placement/cancellation proxy, not a full reconstructed L2 order book.",
             "Historical public execution-event schema does not expose the live trade type field used to label liquidations; liquidation backtests require forward WebSocket capture.",
