@@ -275,7 +275,9 @@ def main():
             if baseline_start <= ts <= end_ms
         }
         timeline_times = set(bars_by_time)
-        all_times = sorted(analytics_times | timeline_times)
+        grid_start = (baseline_start // BAR_MS) * BAR_MS
+        expected_5m_grid = set(range(grid_start, end_ms + 1, BAR_MS))
+        all_times = sorted(analytics_times | timeline_times | expected_5m_grid)
         for ts in all_times:
             bar = bars_by_time.get(ts, {})
             sign = 1 if event["direction"] in ("up", "pump") else -1
