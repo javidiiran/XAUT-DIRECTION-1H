@@ -10,7 +10,8 @@ def test_activity_uses_prior_completed_candle_baseline():
     snapshot=make_snapshot(12*300000,[100]*10+[300])
     result=ActivityAnomalyEngine(resolution="5m",baseline_bars=10,min_samples=5).evaluate(snapshot)
     assert result.status=="ready" and result.values["relative_volume"]==3
-    assert result.values["baseline_median_volume"]==100 and result.values["activity_score"]==50
+    assert result.values["baseline_median_volume"]==100
+    assert round(result.values["activity_score"],1)==48.4
     assert "latest_completed_bar_volume_at_least_2x_own_baseline" in result.reasons
 
 def test_activity_ignores_still_open_candle():
@@ -53,14 +54,29 @@ def test_activity_exposes_robust_anomaly_and_longer_30s_context():
 
 
 
-def test_trade_microstructure_measures_large_trade_notional_concentration():
+def test_trade_microstructure_measures_large_trade_notional_against_prior_only_baseline():
     trades=[]
-    for i in range(40):
-        qty=100.0 if i>=38 else 1.0
+    for i in range(30):
+        trades.append({"timestamp_ms": 10000+i*1000, "qty": 1.0,
+                       "price": 1.0, "side": "buy"})
+    for i in range(10):
+        qty=100.0 if i>=8 else 1.0
         trades.append({"timestamp_ms": 100000+i*1000, "qty": qty,
                        "price": 1.0, "side": "buy"})
     snapshot=MarketSnapshot("PF_TESTUSD", 160000, trades=trades)
     result=ActivityAnomalyEngine._trade_microstructure(snapshot)
     assert result["rush_trade_count_1m"] == 2
-    assert result["rush_trade_share_1m"] == 0.05
+    assert result["rush_trade_share_1m"] == 0.20
     assert result["rush_trade_notional_share_1m"] > 0.80
+    assert result["rush_baseline_samples"] == 30
+    assert result["rush_baseline_source"] == "prior_trades_only"
+
+
+def test_activity_score_preserves_rank_for_large_anomalies():
+    engine=ActivityAnomalyEngine(resolution="5m",baseline_bars=10,min_samples=5)
+    low=make_snapshot(12*300000,[100]*10+[500])
+    high=make_snapshot(12*300000,[100]*10+[2000])
+    low_score=engine.evaluate(low).values["activity_score"]
+    high_score=engine.evaluate(high).values["activity_score"]
+    assert high_score>low_score
+    assert high_score<100.0
