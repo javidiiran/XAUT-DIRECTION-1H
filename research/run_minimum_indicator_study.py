@@ -524,6 +524,160 @@ def summarize_event_level(rows, split_info):
     return result
 
 
+
+def write_early_move_outputs(output_dir):
+    """Write event-by-event 0.5%-to-5% paths plus one hour of pre-move context."""
+    source = output_dir / "ten_indicator_weighted_rows.csv"
+    if not source.exists():
+        return {"events_total": 0, "events_complete": 0, "rows": 0}
+    grouped = defaultdict(list)
+    with source.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            if row.get("sample_type") == "case" and row.get("daily_open") and row.get("day_start_ms"):
+                grouped[row["event_id"]].append(row)
+
+    family = {
+        "large_trade_volume": "activity",
+        "trade_count_delta": "activity",
+        "rvol": "activity",
+        "cvd": "order_flow",
+        "buy_sell_volume_ratio": "order_flow",
+        "vpin": "order_flow",
+        "order_book_imbalance": "liquidity_order_event_proxy",
+        "liquidity_pulling": "liquidity_order_event_proxy",
+        "open_interest_delta": "derivatives",
+        "atr_expansion": "price_response_context",
+    }
+    raw_rows = []
+    stage_rows = []
+    coverage_rows = []
+    ratio_columns = list(INDICATORS)
+    for event_id, event_rows in grouped.items():
+        event_rows.sort(key=lambda x: int(x["timestamp_ms"]))
+        first = event_rows[0]
+        direction = 1 if first["direction"] == "up" else -1
+        day_start = int(float(first["day_start_ms"]))
+        start_row = next((
+            row for row in event_rows
+            if int(row["timestamp_ms"]) >= day_start
+            and row.get("daily_directional_move_pct") not in ("", None)
+            and float(row["daily_directional_move_pct"]) >= 0.5
+        ), None)
+        end_row = None
+        if start_row:
+            start_ms = int(start_row["timestamp_ms"])
+            end_row = next((
+                row for row in event_rows
+                if int(row["timestamp_ms"]) >= start_ms
+                and row.get("daily_directional_excursion_pct") not in ("", None)
+                and float(row["daily_directional_excursion_pct"]) >= 5.0
+            ), None)
+        if not start_row or not end_row:
+            coverage_rows.append({
+                "event_id": event_id, "symbol": first["symbol"],
+                "direction": first["direction"], "tehran_date": first.get("tehran_date"),
+                "daily_return_pct": first.get("daily_return_pct"),
+                "status": "missing_move_start" if not start_row else "missing_5pct_touch",
+                "observations": len(event_rows),
+            })
+            continue
+
+        start_ms = int(start_row["timestamp_ms"])
+        end_ms = int(end_row["timestamp_ms"])
+        move_duration = max(0.0, (end_ms - start_ms) / 60_000)
+        selected = [
+            row for row in event_rows
+            if start_ms - 60 * 60_000 <= int(row["timestamp_ms"]) <= end_ms
+        ]
+        for row in selected:
+            move_pct = float(row["daily_directional_move_pct"])
+            ts = int(row["timestamp_ms"])
+            phase = (
+                "pre_move_60m" if ts < start_ms
+                else "move_0_2pct" if move_pct <= 2.0
+                else "move_2_5pct"
+            )
+            raw_rows.append({
+                **row,
+                "early_window_phase": phase,
+                "move_start_ms": start_ms,
+                "first_5pct_touch_ms": end_ms,
+                "minutes_from_move_start": round((ts - start_ms) / 60_000, 2),
+                "minutes_to_5pct_touch": round((end_ms - ts) / 60_000, 2),
+                "move_duration_minutes": round(move_duration, 2),
+            })
+
+        for stage in ("pre_move_60m", "move_0_2pct", "move_2_5pct"):
+            stage_group = [row for row in raw_rows[-len(selected):] if row["early_window_phase"] == stage]
+            if not stage_group:
+                continue
+            for indicator in ratio_columns:
+                key = indicator + "_ratio"
+                values = []
+                for row in stage_group:
+                    try:
+                        value = float(row.get(key, ""))
+                        if math.isfinite(value):
+                            values.append(value)
+                    except (TypeError, ValueError):
+                        pass
+                if not values:
+                    continue
+                stage_rows.append({
+                    "event_id": event_id, "symbol": first["symbol"],
+                    "direction": first["direction"], "tehran_date": first.get("tehran_date"),
+                    "daily_return_pct": first.get("daily_return_pct"),
+                    "move_start_ms": start_ms, "first_5pct_touch_ms": end_ms,
+                    "move_duration_minutes": round(move_duration, 2),
+                    "stage": stage, "feature": indicator,
+                    "feature_family": family.get(indicator, "other"),
+                    "observations": len(values),
+                    "first_ratio": values[0], "last_ratio": values[-1],
+                    "median_ratio": statistics.median(values),
+                    "min_ratio": min(values), "max_ratio": max(values),
+                    "delta_ratio": values[-1] - values[0],
+                    "windows_above_baseline": sum(value > 1.0 for value in values),
+                    "windows_above_baseline_pct": round(
+                        100.0 * sum(value > 1.0 for value in values) / len(values), 2
+                    ),
+                })
+        coverage_rows.append({
+            "event_id": event_id, "symbol": first["symbol"],
+            "direction": first["direction"], "tehran_date": first.get("tehran_date"),
+            "daily_return_pct": first.get("daily_return_pct"),
+            "status": "complete", "move_start_ms": start_ms,
+            "first_5pct_touch_ms": end_ms,
+            "move_duration_minutes": round(move_duration, 2),
+            "observations": len(selected),
+        })
+
+    def write_rows(filename, rows, fallback_fields):
+        path = output_dir / filename
+        fields = list(rows[0]) if rows else fallback_fields
+        with path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+
+    write_rows("event_early_move_0_5pct.csv", raw_rows, [
+        "event_id", "symbol", "direction", "timestamp_ms", "early_window_phase"
+    ])
+    write_rows("event_early_move_feature_stages.csv", stage_rows, [
+        "event_id", "symbol", "direction", "stage", "feature", "feature_family",
+        "observations", "first_ratio", "last_ratio", "median_ratio", "max_ratio"
+    ])
+    write_rows("event_early_move_coverage.csv", coverage_rows, [
+        "event_id", "symbol", "direction", "status", "observations"
+    ])
+    return {
+        "events_total": len(grouped),
+        "events_complete": sum(x["status"] == "complete" for x in coverage_rows),
+        "events_incomplete": sum(x["status"] != "complete" for x in coverage_rows),
+        "raw_early_rows": len(raw_rows),
+        "feature_stage_rows": len(stage_rows),
+    }
+
+
 def main():
     base.load_events = load_events_strict
     base.fetch_symbol_data = fetch_symbol_data_complete
@@ -533,6 +687,7 @@ def main():
     base.build_event_rows = build_event_rows_with_oi
     base.AVAILABLE_WEIGHT = sum(base.WEIGHTS.values())
     ORIGINAL_MAIN()
+    early_move_coverage = write_early_move_outputs(base.OUT)
 
     summary_path = base.OUT / "ten_indicator_weighted_summary.json"
     if summary_path.exists():
@@ -555,6 +710,13 @@ def main():
                     if row.get("open_interest_delta_ratio") not in ("", None):
                         oi_rows += 1
         summary.update({
+            "early_move_0_5pct_analysis": early_move_coverage,
+            "early_move_definition": "first close at least 0.5% directionally from Tehran-day open through the first 5% intraday high/low touch; includes one hour of pre-move context",
+            "historical_data_limitations": {
+                "order_book": "public order placement/cancellation proxy only; no historical L2 depth replay",
+                "funding": "historical funding series not reconstructed",
+                "open_interest": "hourly Kraken analytics series where available; coverage reported below",
+            },
             "symbols_with_data": total_symbols,
             "symbols_excluded_data_quality": len(coverage) - total_symbols,
             "available_weight_pct": 100.0,
