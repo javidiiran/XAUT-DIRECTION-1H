@@ -111,7 +111,8 @@ class Orchestrator:
             path_status=(event.evidence.get("gradual_move") or {}).get("status", "unknown")
             path_status_counts[path_status] += 1
         print({"scan_health":{"contracts_scanned":len(events),"qualified_candidates":len(ranked),
-            "data_quality":dict(quality_counts),"activity_status":dict(activity_status_counts),\n            "price_path_status":dict(path_status_counts),
+            "data_quality":dict(quality_counts),"activity_status":dict(activity_status_counts),
+            "price_path_status":dict(path_status_counts),
             "stream_status":self.stream.status,"stream_last_error":self.stream.last_error,
             "candidate_rejection_counts":dict(rejection_counts)}},flush=True)
         ranking_timestamp=events[0].timestamp_ms if events else int(time.time()*1000)
