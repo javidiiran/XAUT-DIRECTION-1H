@@ -304,7 +304,10 @@ class RiskClassificationEngine:
                 for item in (mv.get("path_metrics") or {}).values()
                 if isinstance(item, dict) and isinstance(item.get("net_return"), (int, float))
             ]
-            initial_move = max(directional_returns) if directional_returns else 0.0
+            if not directional_returns:
+                rejection_diagnostics.append({"direction": label, "reason": "price_path_history_unavailable"})
+                continue
+            initial_move = max(directional_returns)
             worst_counter_move = min(directional_returns) if directional_returns else 0.0
             # A candidate may be detected before the main expansion or after a small initial move.
             within_entry_window = initial_move >= 0.0 and worst_counter_move >= -0.02
