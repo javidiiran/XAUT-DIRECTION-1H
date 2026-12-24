@@ -129,10 +129,10 @@ def aggregate_orders(events):
     return bins
 
 
-def flatten_records(trade_bins, indices):
+def flatten_records(trade_bins, candles, indices):
     out = []
     for j in indices:
-        out.extend(trade_bins.get(j, {}).get("records", []))
+        out.extend(trade_bins.get(candles[j]["time"], {}).get("records", []))
     return out
 
 
@@ -178,8 +178,8 @@ def hour_values(candles, trade_bins, order_bins, end_idx, direction):
         return None
     current_idx = range(end_idx - HOUR_BARS + 1, end_idx + 1)
     prior_idx = range(end_idx - DAY_BARS + 1, end_idx - HOUR_BARS + 1)
-    current_records = flatten_records(trade_bins, current_idx)
-    prior_records = flatten_records(trade_bins, prior_idx)
+    current_records = flatten_records(trade_bins, candles, current_idx)
+    prior_records = flatten_records(trade_bins, candles, prior_idx)
     current_buy = sum(x[3] for x in current_records if x[1] == "buy")
     current_sell = sum(x[3] for x in current_records if x[1] == "sell")
     current_count = len(current_records)
@@ -191,12 +191,12 @@ def hour_values(candles, trade_bins, order_bins, end_idx, direction):
 
     baseline_end = end_idx - DAY_BARS
     baseline_idx = range(baseline_end - HOUR_BARS + 1, baseline_end + 1)
-    baseline_records = flatten_records(trade_bins, baseline_idx)
+    baseline_records = flatten_records(trade_bins, candles, baseline_idx)
     base_buy = sum(x[3] for x in baseline_records if x[1] == "buy")
     base_sell = sum(x[3] for x in baseline_records if x[1] == "sell")
     base_count = len(baseline_records)
     base_prior_idx = range(baseline_end - DAY_BARS + 1, baseline_end - HOUR_BARS + 1)
-    base_prior_records = flatten_records(trade_bins, base_prior_idx)
+    base_prior_records = flatten_records(trade_bins, candles, base_prior_idx)
     base_threshold = percentile([x[3] for x in base_prior_records], 0.95)
     base_large = (sum(x[3] for x in baseline_records if x[3] > base_threshold)
                   if base_threshold is not None else None)
@@ -206,7 +206,7 @@ def hour_values(candles, trade_bins, order_bins, end_idx, direction):
         totals = {k: 0.0 for k in keys}
         places = cancels = 0
         for j in indices:
-            row = order_bins.get(j, {})
+            row = order_bins.get(candles[j]["time"], {})
             for k in keys:
                 totals[k] += row.get(k, 0.0)
             places += row.get("place_count", 0)
