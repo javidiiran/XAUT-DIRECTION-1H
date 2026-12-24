@@ -8,7 +8,7 @@ def test_missing_market_depth_blocks_data_quality_gate():
     assert r.values["data_quality_gate"] == "blocked"
 
 
-def _event(symbol, net, path_direction, activity_ratio=2.5, flow=None, retrace=0.02):
+def _event(symbol, net, path_direction, activity_ratio=2.5, flow=None, retrace=0.02, oi=0.04):
     return ScanEvent(
         symbol=symbol, timestamp_ms=1000, direction="undetermined",
         event_class="monitoring", activity_score=None, flow_score=None,
@@ -26,7 +26,7 @@ def _event(symbol, net, path_direction, activity_ratio=2.5, flow=None, retrace=0
                 "volume_robust_z_30s": 4.0}},
             "order_flow": {"values": {"notional_imbalance": flow,
                 "ofi": (1 if path_direction > 0 else -1) if flow is not None else None}},
-            "derivatives": {"values": {"open_interest_change_fraction": None}},
+            "derivatives": {"values": {"open_interest_change_fraction": oi}},
         })
 
 
@@ -166,6 +166,6 @@ def test_rejects_counter_move_worse_than_two_percent():
 
 def test_stricter_candidate_gate_requires_three_confirmation_families():
     engine = RiskClassificationEngine()
-    event = _event("PF_TWO_FAMILIES", 0.003, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
+    event = _event("PF_TWO_FAMILIES", 0.003, 1, activity_ratio=3.0, flow=0.65, retrace=0.0, oi=None)
     # Activity and directional flow are present, but no independent third family.
     assert engine._continuation_candidate(event) is None
