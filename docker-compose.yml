@@ -5,11 +5,5 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-    environment:
-      HISTORY_DB_PATH: /app/data/market_history.sqlite3
-    volumes:
-      - scanner-data:/app/data
     stop_grace_period: 30s
 
-volumes:
-  scanner-data:
