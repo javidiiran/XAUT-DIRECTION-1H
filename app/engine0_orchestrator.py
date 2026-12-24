@@ -100,6 +100,7 @@ class Orchestrator:
         rejection_counts=Counter()
         quality_counts=Counter()
         activity_status_counts=Counter()
+        path_status_counts=Counter()
         for event in events:
             for item in event.evidence.get("candidate_rejection_diagnostics", []):
                 rejection_counts[item.get("reason", "unknown")] += 1
@@ -107,8 +108,10 @@ class Orchestrator:
             quality_counts[risk_values.get("data_quality_gate", "unknown")] += 1
             activity_status=(event.evidence.get("activity") or {}).get("status", "unknown")
             activity_status_counts[activity_status] += 1
+            path_status=(event.evidence.get("gradual_move") or {}).get("status", "unknown")
+            path_status_counts[path_status] += 1
         print({"scan_health":{"contracts_scanned":len(events),"qualified_candidates":len(ranked),
-            "data_quality":dict(quality_counts),"activity_status":dict(activity_status_counts),
+            "data_quality":dict(quality_counts),"activity_status":dict(activity_status_counts),\n            "price_path_status":dict(path_status_counts),
             "stream_status":self.stream.status,"stream_last_error":self.stream.last_error,
             "candidate_rejection_counts":dict(rejection_counts)}},flush=True)
         ranking_timestamp=events[0].timestamp_ms if events else int(time.time()*1000)
