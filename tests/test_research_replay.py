@@ -105,14 +105,14 @@ def test_select_case_control_picks_top_five_per_tehran_day_and_direction():
     # Build six up and six down movers on the same day. Each candidate has
     # a distinct first 12h forward excursion, while quiet controls stay below 10%.
     for i in range(6):
-        up = [100.0]*400
-        down = [100.0]*400
+        up = [100.0]*300
+        down = [100.0]*300
         for k in range(1,145):
             up[145+k] = 100.0*(1+(0.11+i*0.01)*k/144)
             down[145+k] = 100.0*(1-(0.11+i*0.01)*k/144)
         data[f"PF_UP{i}"] = _bars(up)
         data[f"PF_DOWN{i}"] = _bars(down)
-    quiet=[100.0]*400
+    quiet=[100.0]*300
     data["PF_QUIET"]=_bars(quiet)
     ups,downs,controls=select_case_control(data,"PF_XBTUSD",start)
     assert len(ups)==5
