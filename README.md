@@ -10,7 +10,7 @@ Clean-room seven-engine scanner for gradual directional moves on Kraken Futures 
 - No spot or Binance dependency and no order execution.
 
 ## Seven engines
-0. Orchestrator: durable history, scheduling, stream health, freshness and sequential handoff.
+0. Orchestrator: bounded in-memory rolling history, scheduling, stream health, freshness and sequential handoff.
 1. Market data: tradeable Kraken Futures universe, REST ticker bootstrap and Unified WebSocket v2 trade/L2 streams.
 2. Activity anomaly: per-contract completed 1m relative volume, trade-count ratio and acceleration.
 3. Order flow: aggressor-side buy/sell flow, CVD, equal-notional VPIN buckets and checksum-validated incremental L2 OFI.
@@ -32,20 +32,20 @@ Participation anomaly; high-frequency trade/price-jump context; order-flow toxic
 - Forward labels live in the offline backtest module, never in live feature calculations.
 - No predictive probabilities or production weights until chronological walk-forward validation.
 - Report precision, recall, F1, balanced accuracy, false-alert rate, coverage, lead-time distribution and adverse excursion.
-- Engine 1 currently enriches top quote-volume contracts with REST candles; the live trade/L2 stream subscribes to the complete explicitly tradeable Futures universe. Per-contract bar history warms from stream uptime and persists to SQLite.
-- On a fresh deployment, contracts outside the REST-enrichment cohort need up to 3 hours of completed 5m stream history before path-based early-move evaluation is available; the 1m activity baseline also needs at least 20 completed bars. Until then, the scanner reports warm-up/rejection reasons instead of treating missing history as a zero move.
+- Engine 1 currently enriches top quote-volume contracts with REST candles; the live trade/L2 stream subscribes to the complete explicitly tradeable Futures universe. Per-contract bar history is held in bounded RAM buffers only; no market history is written to disk.
+- After each fresh deployment or restart, contracts outside the REST-enrichment cohort need up to 3 hours of completed 5m stream history before path-based early-move evaluation is available; the 1m activity baseline also needs at least 20 completed bars. Until then, the scanner reports warm-up/rejection reasons instead of treating missing history as a zero move.
 
 ## Run
 Python 3.11+: `pip install -r requirements.txt`; `python -m app`; tests: `pytest -q`.
 
-## Persistent deployment (Docker)
+## Deployment (Docker, RAM-only state)
 1. Copy `.env.example` to `.env` on a Linux host with Docker Compose installed.
 2. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in that private `.env` file to enable Telegram alerts. Never commit the real values.
 3. Start with `docker compose up -d --build`.
-4. Inspect live diagnostics with `docker compose logs -f scanner`; stop with `docker compose down`. The SQLite history is retained in the named `scanner-data` volume.
-5. The container restarts automatically after process or host restarts. Telegram alerts are deduplicated per symbol/direction using the persistent SQLite cooldown (default six hours).
+4. Inspect live diagnostics with `docker compose logs -f scanner`; stop with `docker compose down`. Market history and alert cooldowns remain in RAM only and are discarded when the process restarts.
+5. The container restarts automatically after process or host restarts. Telegram alerts are deduplicated per symbol/direction in RAM (default six hours); a restart resets this cooldown.
 
-Without Telegram credentials the scanner still evaluates and persists candidates, and logs that alert delivery is disabled. A successful CI test run does not mean a host has been deployed or Telegram credentials have been configured.
+Without Telegram credentials the scanner still evaluates candidates in memory, and logs that alert delivery is disabled. A successful CI test run does not mean a host has been deployed or Telegram credentials have been configured.
 
 ## Readiness
 This is the first integrated research architecture, not yet a validated trading signal. Production readiness still requires live Kraken connection verification, historical replay/backtests, parameter calibration across regimes and long-running reconnect/data-gap tests.
