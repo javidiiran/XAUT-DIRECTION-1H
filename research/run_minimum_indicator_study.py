@@ -36,7 +36,7 @@ MIN_SPLIT_MS = 15 * 60_000
 CHUNK_MS = 6 * 3_600_000
 PURGE_MS = 12 * 3_600_000
 EARLY_STAGES = {"counter_move", "0_2pct", "2_5pct"}
-INDICATORS = [k for k in base.WEIGHTS if k != "open_interest_delta"]
+INDICATORS = list(base.WEIGHTS)
 ORIGINAL_LOAD_EVENTS = base.load_events
 ORIGINAL_HOUR_VALUES = base.hour_values
 ORIGINAL_BUILD_EVENT_ROWS = base.build_event_rows
