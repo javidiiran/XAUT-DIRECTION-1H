@@ -1,0 +1,46 @@
+from research.ten_indicator_weighted_replay import (
+    AVAILABLE_WEIGHT, WEIGHTS, percentile, safe_ratio, score_row, vpin,
+)
+
+
+def test_fixed_weights_sum_to_one_and_oi_is_the_only_unavailable_weight():
+    assert sum(WEIGHTS.values()) == 1.0
+    assert AVAILABLE_WEIGHT == 0.92
+    assert WEIGHTS["large_trade_volume"] == 0.12
+    assert WEIGHTS["cvd"] == 0.14
+    assert WEIGHTS["open_interest_delta"] == 0.08
+
+
+def test_composite_score_uses_observed_weight_and_reports_coverage():
+    values = {}
+    for name in WEIGHTS:
+        values[name] = None if name == "open_interest_delta" else 10.0
+        values["baseline_" + name] = None if name == "open_interest_delta" else 10.0
+    ratios, score_available, contribution, used_weight = score_row(values)
+    assert score_available == 100.0
+    assert contribution == 92.0
+    assert used_weight == 0.92
+    assert ratios["open_interest_delta"] is None
+
+
+def test_score_is_not_reported_when_observed_weight_is_too_low():
+    values = {name: None for name in WEIGHTS}
+    values.update({"baseline_" + name: None for name in WEIGHTS})
+    values["large_trade_volume"] = 20.0
+    values["baseline_large_trade_volume"] = 10.0
+    _ratios, score_available, _contribution, used_weight = score_row(values)
+    assert used_weight == 0.12
+    assert score_available is None
+
+
+def test_safe_ratio_and_percentile():
+    assert safe_ratio(30, 10) == 3.0
+    assert safe_ratio(30, 0) is None
+    assert percentile([1, 2, 3, 4, 5], 0.5) == 3.0
+
+
+def test_vpin_equal_volume_buckets():
+    balanced = [(1.0, "buy" if i % 2 == 0 else "sell", 100.0, 100.0) for i in range(100)]
+    one_sided = [(1.0, "buy", 100.0, 100.0) for _ in range(100)]
+    assert vpin(balanced, 50) == 0.0
+    assert vpin(one_sided, 50) == 1.0
