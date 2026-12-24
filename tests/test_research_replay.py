@@ -100,8 +100,10 @@ def test_order_event_aggregation_distinguishes_placements_and_cancellations():
 def test_select_case_control_picks_top_five_per_tehran_day_and_direction():
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    start = 0  # synthetic epoch-based candle timestamps from _bars
+    start = -12_600_000  # align synthetic bars to Tehran midnight at Unix epoch
     data = {"PF_XBTUSD": _bars([100.0]*400)}
+    for row in data["PF_XBTUSD"]:
+        row["time"] += start
     # Build six up and six down movers on the same day. Each candidate has
     # a distinct first 12h forward excursion, while quiet controls stay below 10%.
     for i in range(6):
@@ -112,8 +114,12 @@ def test_select_case_control_picks_top_five_per_tehran_day_and_direction():
             down[145+k] = 100.0*(1-(0.11+i*0.01)*k/144)
         data[f"PF_UP{i}"] = _bars(up)
         data[f"PF_DOWN{i}"] = _bars(down)
+        for row in data[f"PF_UP{i}"]+data[f"PF_DOWN{i}"]:
+            row["time"] += start
     quiet=[100.0]*300
     data["PF_QUIET"]=_bars(quiet)
+    for row in data["PF_QUIET"]:
+        row["time"] += start
     ups,downs,controls=select_case_control(data,"PF_XBTUSD",start)
     assert len(ups)==5
     assert len(downs)==5
