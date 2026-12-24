@@ -292,20 +292,24 @@ class RiskClassificationEngine:
             # coin-specific confirmations. They must never manufacture eligibility.
             confirmations = sum(1 for k in ("activity", "order_flow", "derivatives")
                                 if available.get(k) is not None and available[k] >= 0.35)
-            # This scanner is a pre-main-move hunter: allow a small initial move,
-            # but reject candidates whose 3h path has already expanded materially.
-            observed_returns = [
-                abs(float(item.get("net_return")))
+            # Entry is permitted through a 5% initial move in the candidate
+            # direction. Reject >5% directional expansion or >2% counter-move
+            # on any measured 3h/6h/12h path; measure from the scan decision point.
+            directional_returns = [
+                float(item.get("net_return")) * direction
                 for item in (mv.get("path_metrics") or {}).values()
                 if isinstance(item, dict) and isinstance(item.get("net_return"), (int, float))
             ]
-            # Reject candidates after material expansion on any measured 3h/6h/12h path.
-            pre_move = not observed_returns or max(observed_returns) < 0.02
+            initial_move = max(directional_returns) if directional_returns else 0.0
+            worst_counter_move = min(directional_returns) if directional_returns else 0.0
+            within_entry_window = initial_move <= 0.05 and worst_counter_move >= -0.02
             extreme_participation, anomaly_details = self._extreme_participation(av)
-            if not pre_move:
+            if not within_entry_window:
                 continue
-            if (not extreme_participation or activity_score is None or activity_score < 0.30
-                    or flow_score is None or flow_score < 0.62):
+            # Tightened evidence thresholds: exceptional participation plus
+            # strong directional flow and independent corroboration are mandatory.
+            if (not extreme_participation or activity_score is None or activity_score < 0.35
+                    or flow_score is None or flow_score < 0.65):
                 continue
             # At least one second, non-price confirmation must support the
             # activity+signed-flow pair: L2 OFI, OI/derivatives, or toxicity context.
@@ -333,7 +337,12 @@ class RiskClassificationEngine:
                 continue
             options.append({
                 "eligible": True, "direction": label, "ranking_score": round(final_score, 2),
-                "candidate_stage": "pre_move_pressure" if pre_move else "early_or_continuing_move",
+                "candidate_stage": ("counter_move" if initial_move <= 0 else
+                    "pre_move_pressure" if initial_move < 0.02 else
+                    "early_move_0_2pct" if initial_move <= 0.02 else "early_move_2_5pct"),
+                "initial_move_pct": round(initial_move * 100.0, 3),
+                "entry_window_max_initial_move_pct": 5.0,
+                "worst_counter_move_pct": round(worst_counter_move * 100.0, 3),
                 "score_type": "heuristic_evidence_rank_not_probability",
                 "best_observed_path_horizon": horizon,
                 "observed_path_return": path.get("net_return"),
@@ -343,16 +352,16 @@ class RiskClassificationEngine:
                 "exhaustion_penalty_fraction": round(exhaustion, 3),
                 "independent_confirmation_families": confirmations,
                 "extreme_participation_gate": anomaly_details,
-                "pre_main_move_only": True,
+                "pre_main_move_only": initial_move <= 0.05,
                 "family_scores": {k: round(v, 4) if v is not None else None for k, v in families.items()},
                 "missing_families": [k for k, v in families.items() if v is None],
                 "bitcoin_context": btc_details,
                 "vpin_robust_z": fv.get("vpin_robust_z"),
                 "vpin_change_5scans": fv.get("vpin_change_5scans"),
-                "reasons": (["extreme participation anomaly versus the instrument's own baseline",
-                             "directionally aligned taker flow", "pre-move candidate; price expansion is not required"]
-                            if pre_move else
-                            ["directional price-path evidence", "independent confirmation family"]),
+                "reasons": ["extreme participation anomaly versus the instrument's own baseline",
+                            "directionally aligned taker flow",
+                            "independent confirmation supports the early-entry window",
+                            "future continuation is evaluated from the scan decision price"],
             })
         return max(options, key=lambda x: x["ranking_score"]) if options else None
 
@@ -403,21 +412,25 @@ class RiskClassificationEngine:
 
     @staticmethod
     def rank_candidates(events):
-        """Keep all qualified candidates; flag top ten independently in each direction."""
+        """Return only the top ten qualified candidates independently in each direction."""
         candidates = []
         for event in events:
             candidate = event.evidence.get("continuation_candidate", {})
             if candidate.get("eligible"):
                 candidates.append({"symbol": event.symbol, **candidate})
+        selected = []
         for direction in ("up", "down"):
             directional = sorted(
                 (x for x in candidates if x.get("direction") == direction),
-                key=lambda x: x["ranking_score"], reverse=True)
+                key=lambda x: x["ranking_score"], reverse=True)[:10]
             for rank, candidate in enumerate(directional, 1):
                 candidate["directional_market_rank"] = rank
-                candidate["top_ten_daily_leader"] = rank <= 10
+                candidate["top_ten_daily_leader"] = True
                 candidate["top_five_indicator_leader"] = rank <= 5
-        candidates.sort(key=lambda x: (
+                candidate["qualified_directional_pool_size"] = sum(
+                    1 for x in candidates if x.get("direction") == direction)
+                selected.append(candidate)
+        selected.sort(key=lambda x: (
             0 if x.get("direction") == "up" else 1,
             x.get("directional_market_rank", 10**9)))
-        return candidates
+        return selected
