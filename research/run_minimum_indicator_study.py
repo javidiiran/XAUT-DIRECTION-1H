@@ -538,11 +538,14 @@ def main():
     if summary_path.exists():
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
         coverage = summary.get("data_coverage_by_symbol", {})
+        usable = [
+            item for item in coverage.values()
+            if isinstance(item, dict) and not item.get("error") and not item.get("excluded_reason")
+        ]
         oi_symbols = sum(
-            1 for item in coverage.values()
-            if isinstance(item, dict) and item.get("open_interest_points", 0) > 0
+            1 for item in usable if item.get("open_interest_points", 0) > 0
         )
-        total_symbols = len(coverage)
+        total_symbols = len(usable)
         row_path = base.OUT / "ten_indicator_weighted_rows.csv"
         oi_rows = total_rows = 0
         if row_path.exists():
@@ -552,6 +555,8 @@ def main():
                     if row.get("open_interest_delta_ratio") not in ("", None):
                         oi_rows += 1
         summary.update({
+            "symbols_with_data": total_symbols,
+            "symbols_excluded_data_quality": len(coverage) - total_symbols,
             "available_weight_pct": 100.0,
             "missing_indicator": None,
             "missing_indicator_reason": None,
