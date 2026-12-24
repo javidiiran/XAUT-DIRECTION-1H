@@ -318,6 +318,9 @@ def build_event_rows(event, candles, trade_bins, order_bins):
             continue
         if (i - 600) < 0:
             continue
+        if any(candles[j]["time"] - candles[j - 1]["time"] != BAR_MS
+               for j in range(i - 599, i + 1)):
+            continue
         current = hour_values(candles, trade_bins, order_bins, i, direction)
         if current is None:
             continue
