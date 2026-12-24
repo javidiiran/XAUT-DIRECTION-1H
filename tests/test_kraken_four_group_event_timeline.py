@@ -1,5 +1,5 @@
 from research.kraken_four_group_event_timeline import (
-    GROUPS, find_event_windows, tehran_iso, unpack_analytics,
+    GROUPS, find_event_windows, tehran_iso, unpack_analytics, unpack_funding_history,
 )
 
 
@@ -77,3 +77,20 @@ def test_find_event_windows_handles_dump_direction_separately():
 def test_timestamp_outputs_use_tehran_timezone():
     # 2026-12-01 00:00:00 UTC is 03:30 in Tehran.
     assert tehran_iso(1796083200000).endswith("+03:30")
+
+
+def test_historical_funding_fallback_keeps_timestamped_rates():
+    payload = {
+        "rates": [{
+            "timestamp": "2026-12-01T00:00:00.000Z",
+            "fundingRate": 0.000001,
+            "relativeFundingRate": 0.0002,
+        }]
+    }
+    start_ms = 1796083200000 - 1
+    end_ms = 1796083200000 + 1
+    rates = unpack_funding_history(payload, start_ms, end_ms)
+    assert len(rates) == 1
+    item = next(iter(rates.values()))
+    assert item["fundingRate"] == 0.000001
+    assert item["relativeFundingRate"] == 0.0002
