@@ -1,5 +1,5 @@
 from research.kraken_weekly_walkforward import (
-    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control, daily_top_five_leadup, compare_pre_move_features
+    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control, daily_top_five_leadup, compare_pre_move_features, classify_market_regime, build_transition_patterns
 )
 
 
@@ -162,3 +162,32 @@ def test_feature_discovery_compares_directional_pre_move_cases_with_controls():
     assert activity["control_events"]==1
     assert abs(activity["median_difference"]-0.6)<1e-12
     assert activity["research_status"]=="insufficient_sample"
+
+
+def test_market_regime_suppresses_countertrend_daily_top_five():
+    bear,ctx=classify_market_regime([-0.04,-0.02,-0.08,-0.01,-0.03],-0.045)
+    bull,_=classify_market_regime([0.04,0.02,0.08,0.01,0.03],0.045)
+    neutral,_=classify_market_regime([0.04,-0.02,0.01,-0.01],0.005)
+    assert bear=="bear" and ctx["breadth_down"]==1.0
+    assert bull=="bull"
+    assert neutral=="neutral"
+
+
+def test_transition_pattern_encodes_pre_move_state_change():
+    case={"symbol":"PF_CASE","event_direction":"up","event_time_ms":12*3600000,
+          "tehran_date":"2026-12-24","market_regime":"bull","daily_return_pct":12.0}
+    replay=[
+        {"symbol":"PF_CASE","direction":"up","timestamp_ms":1*3600000,
+         "activity_score":0.2,"directional_taker_imbalance":0.0,
+         "directional_order_pressure":0.0,"relative_volume_1h":1.0,
+         "relative_trade_count_1h":1.0,"rush_trade_concentration_score":0.1},
+        {"symbol":"PF_CASE","direction":"up","timestamp_ms":9*3600000,
+         "activity_score":0.8,"directional_taker_imbalance":0.5,
+         "directional_order_pressure":0.4,"relative_volume_1h":3.5,
+         "relative_trade_count_1h":3.2,"rush_trade_concentration_score":0.8},
+    ]
+    rows,summary=build_transition_patterns([case],[],replay)
+    p=rows[0]
+    assert p["activity_score_transition"]=="normal->surge"
+    assert p["directional_taker_imbalance_transition"]=="neutral->aligned"
+    assert summary[0]["events"]==1
