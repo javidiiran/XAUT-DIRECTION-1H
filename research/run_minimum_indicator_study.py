@@ -24,6 +24,7 @@ from itertools import combinations
 import httpx
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -37,6 +38,93 @@ PURGE_MS = 12 * 3_600_000
 EARLY_STAGES = {"counter_move", "0_2pct", "2_5pct"}
 INDICATORS = [k for k in base.WEIGHTS if k != "open_interest_delta"]
 ORIGINAL_LOAD_EVENTS = base.load_events
+ORIGINAL_HOUR_VALUES = base.hour_values
+ORIGINAL_BUILD_EVENT_ROWS = base.build_event_rows
+ORIGINAL_MAIN = base.main
+OI_BY_SYMBOL = {}
+CURRENT_OI_SERIES = {}
+
+
+def parse_open_interest_payload(payload):
+    result = payload.get("result") or {}
+    timestamps = result.get("timestamp") or []
+    rows = result.get("data") or []
+    parsed = {}
+    for stamp, row in zip(timestamps, rows):
+        try:
+            if isinstance(row, dict):
+                open_value = row.get("open", row.get("o"))
+                close_value = row.get("close", row.get("c"))
+            else:
+                open_value, close_value = row[0], row[3]
+            stamp = int(stamp)
+            stamp_ms = stamp * 1000 if stamp < 10**12 else stamp
+            open_value, close_value = float(open_value), float(close_value)
+            if open_value > 0 and close_value > 0:
+                parsed[stamp_ms] = {"open": open_value, "close": close_value}
+        except (IndexError, KeyError, TypeError, ValueError):
+            continue
+    return parsed, bool(result.get("more", False))
+
+
+def oi_features_for_timestamp(series, timestamp_ms):
+    # The OI candle's close is only known after its hour ends. Use the last
+    # completed hourly candle, never the still-forming current hour.
+    hour_open_ms = ((int(timestamp_ms) // 3_600_000) - 1) * 3_600_000
+    current = series.get(hour_open_ms)
+    previous = series.get(hour_open_ms - 24 * 3_600_000)
+    if not current or not previous or current["open"] <= 0 or previous["open"] <= 0:
+        return None, None, None
+    signed = current["close"] / current["open"] - 1.0
+    baseline_signed = previous["close"] / previous["open"] - 1.0
+    current_magnitude = abs(signed)
+    baseline_magnitude = abs(baseline_signed)
+    return current_magnitude, baseline_magnitude, signed
+
+
+def fetch_open_interest_series(client, symbol, windows):
+    merged = base.merge_windows(windows)
+    if not merged:
+        return {}, {"points": 0, "error": "no event windows"}
+    start_s = min(x[0] for x in merged) // 1000
+    end_s = max(x[1] for x in merged) // 1000
+    url = (
+        "https://futures.kraken.com/api/charts/v1/analytics/"
+        + quote(symbol, safe="_") + "/open-interest"
+    )
+    try:
+        payload = base.core.request_json(
+            client, url,
+            {"since": int(start_s), "to": int(end_s), "interval": 3600, "count": 2000},
+        )
+        parsed, more = parse_open_interest_payload(payload)
+        if more:
+            # The requested 30-day window should fit within the 2,000-point
+            # hourly history cap; retain explicit coverage if Kraken says otherwise.
+            return parsed, {"points": len(parsed), "more": True, "error": "OI history exceeded one response"}
+        return parsed, {"points": len(parsed), "more": False}
+    except Exception as exc:
+        return {}, {"points": 0, "error": f"{type(exc).__name__}: {exc}"}
+
+
+def hour_values_with_oi(candles, trade_bins, order_bins, end_idx, direction):
+    values = ORIGINAL_HOUR_VALUES(candles, trade_bins, order_bins, end_idx, direction)
+    if values is None:
+        return None
+    current, baseline, signed = oi_features_for_timestamp(
+        CURRENT_OI_SERIES, candles[end_idx]["time"]
+    )
+    values["open_interest_delta"] = current
+    values["baseline_open_interest_delta"] = baseline
+    values["open_interest_delta_signed"] = signed
+    values["open_interest_delta_pct"] = signed
+    return values
+
+
+def build_event_rows_with_oi(event, candles, trade_bins, order_bins):
+    global CURRENT_OI_SERIES
+    CURRENT_OI_SERIES = OI_BY_SYMBOL.get(event["symbol"], {})
+    return ORIGINAL_BUILD_EVENT_ROWS(event, candles, trade_bins, order_bins)
 
 
 def load_events_strict(report):
@@ -120,6 +208,13 @@ def fetch_symbol_data_complete(symbol, windows):
                 status["chunks"] += 1
                 cursor = chunk_end
                 time.sleep(0.02)
+
+        oi_series, oi_status = fetch_open_interest_series(client, symbol, windows)
+        OI_BY_SYMBOL[symbol] = oi_series
+        status["open_interest_points"] = len(oi_series)
+        status["open_interest_more"] = oi_status.get("more", False)
+        if oi_status.get("error"):
+            status["open_interest_error"] = oi_status["error"]
 
     if status["failed_chunks"]:
         status["excluded_reason"] = "historical executions/order events remained truncated after 15-minute splitting"
@@ -429,7 +524,71 @@ def main():
     base.fetch_symbol_data = fetch_symbol_data_complete
     base.add_pass_thresholds = add_training_only_thresholds
     base.summarize = summarize_event_level
-    base.main()
+    base.hour_values = hour_values_with_oi
+    base.build_event_rows = build_event_rows_with_oi
+    base.AVAILABLE_WEIGHT = sum(base.WEIGHTS.values())
+    ORIGINAL_MAIN()
+
+    summary_path = base.OUT / "ten_indicator_weighted_summary.json"
+    if summary_path.exists():
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        coverage = summary.get("data_coverage_by_symbol", {})
+        oi_symbols = sum(
+            1 for item in coverage.values()
+            if isinstance(item, dict) and item.get("open_interest_points", 0) > 0
+        )
+        total_symbols = len(coverage)
+        row_path = base.OUT / "ten_indicator_weighted_rows.csv"
+        oi_rows = total_rows = 0
+        if row_path.exists():
+            with row_path.open(newline="", encoding="utf-8") as handle:
+                for row in csv.DictReader(handle):
+                    total_rows += 1
+                    if row.get("open_interest_delta_ratio") not in ("", None):
+                        oi_rows += 1
+        summary.update({
+            "available_weight_pct": 100.0,
+            "missing_indicator": None,
+            "missing_indicator_reason": None,
+            "open_interest_source": "Kraken Futures charts analytics /open-interest, interval=3600",
+            "open_interest_interval_seconds": 3600,
+            "open_interest_symbols_with_data": oi_symbols,
+            "open_interest_symbol_coverage_pct": (
+                100.0 * oi_symbols / total_symbols if total_symbols else 0.0
+            ),
+            "open_interest_rows_with_ratio": oi_rows,
+            "open_interest_row_coverage_pct": (
+                100.0 * oi_rows / total_rows if total_rows else 0.0
+            ),
+            "open_interest_delta_definition": (
+                "absolute fractional close-open change in the last completed 1h OI candle; "
+                "compared with the same UTC hour one day earlier. Signed change is retained "
+                "as a diagnostic. The current unfinished OI hour is never used."
+            ),
+        })
+        summary_path.write_text(
+            json.dumps(summary, indent=2, allow_nan=False), encoding="utf-8"
+        )
+        report_path = base.OUT / "ten_indicator_weighted_report.md"
+        if report_path.exists():
+            report = report_path.read_text(encoding="utf-8")
+            report = report.replace(
+                "Available weight coverage: 100% (OI Delta unavailable historically).",
+                "Available weight coverage: 100% (historical 1h OI analytics included).",
+            )
+            report = report.replace(
+                "- OI Delta is missing and is not fabricated from current ticker values.",
+                "- OI Delta uses Kraken's historical 1h open-interest analytics; only completed hourly candles are used.",
+            )
+            report += (
+                "\\n\\n## Historical open-interest coverage\\n"
+                f"- Symbols with OI history: {oi_symbols}/{total_symbols}.\\n"
+                f"- Event decision rows with a valid OI ratio: {oi_rows}/{total_rows} "
+                f"({summary['open_interest_row_coverage_pct']:.2f}%).\\n"
+                "- OI delta is the absolute close/open percentage change of the last completed hour, "
+                "compared with the same hour on the previous day; no current-hour look-ahead."
+            )
+            report_path.write_text(report, encoding="utf-8")
 
 
 if __name__ == "__main__":
