@@ -104,8 +104,8 @@ def test_select_case_control_picks_top_five_per_tehran_day_and_direction():
     data = {"PF_XBTUSD": _bars([100.0]*400)}
     for row in data["PF_XBTUSD"]:
         row["time"] += start
-    # Build six up and six down movers on the same day. Each candidate has
-    # a distinct first 12h forward excursion, while quiet controls stay below 10%.
+    # Build six up and six down movers on the same Tehran day. The daily
+    # close/open return exceeds 10%; quiet controls remain below the threshold.
     for i in range(6):
         up = [100.0]*300
         down = [100.0]*300
@@ -125,7 +125,9 @@ def test_select_case_control_picks_top_five_per_tehran_day_and_direction():
     assert len(downs)==5
     assert len({x["symbol"] for x in ups})==5
     assert len({x["symbol"] for x in downs})==5
-    assert all(x["directional_forward_move_12h"]>=0.10 for x in ups+downs)
+    assert all(abs(x["daily_return_pct"])>=10 for x in ups+downs)
+    assert all(abs(x["intraday_threshold_crossing_pct"])>=10 for x in ups+downs)
+    assert all("directional_forward_move_12h" not in x for x in ups+downs)
     assert controls
 
 
