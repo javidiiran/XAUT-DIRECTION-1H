@@ -742,10 +742,12 @@ def compare_pre_move_features(cases,controls,replay):
                     "robust_effect_size":effect,
                     "relative_change":((am-bm)/abs(bm)) if am is not None and bm is not None and abs(bm)>1e-12 else None,
                     "candidate_rank":None,
-                    "research_status":"insufficient_sample" if min(len(a),len(b))<10 else
+                    "research_status":"insufficient_sample" if min(len(a),len(b))<5 else
+                        "exploratory_small_sample" if min(len(a),len(b))<10 else
                         "effect_not_estimable" if effect is None else "research_candidate"}
                 stage_rows.append(row)
-            ranked=sorted([x for x in stage_rows if x["research_status"]=="research_candidate"],
+            ranked=sorted([x for x in stage_rows if x["research_status"] in
+                          ("research_candidate","exploratory_small_sample")],
                           key=lambda x:abs(x["robust_effect_size"]),reverse=True)
             for rank,row in enumerate(ranked,1):row["candidate_rank"]=rank
             output.extend(stage_rows)
@@ -818,8 +820,10 @@ def build_indicator_effect_database(discovery_rows,transition_rows):
     for row in discovery_rows:
         ncase=int(row.get("case_events") or 0); ncontrol=int(row.get("control_events") or 0)
         effect=row.get("robust_effect_size")
-        if min(ncase,ncontrol)<10:
+        if min(ncase,ncontrol)<5:
             grade="insufficient_sample"
+        elif min(ncase,ncontrol)<10:
+            grade="exploratory_small_sample"
         elif effect is None:
             grade="not_estimable"
         elif abs(effect)>=1.0:
@@ -858,7 +862,8 @@ def build_indicator_effect_database(discovery_rows,transition_rows):
             "control_events":counts["control_events"],"case_total":ncase,
             "control_total":ncontrol,"case_rate":cr,"control_rate":nr,
             "prevalence_lift":lift,"rate_difference":diff,
-            "effect_grade":"insufficient_sample" if min(ncase,ncontrol)<10 else
+            "effect_grade":"insufficient_sample" if min(ncase,ncontrol)<5 else
+                "small_sample_pattern" if min(ncase,ncontrol)<10 else
                 "enriched_in_cases" if lift is not None and lift>=1.5 else
                 "depleted_in_cases" if lift is not None and lift<=0.67 else
                 "no_clear_enrichment",
@@ -1056,6 +1061,9 @@ def main():
         with (OUT/"daily_top_five_feature_discovery.csv").open("w",newline="",encoding="utf-8") as f:
             fields=list(discovery_rows[0]) if discovery_rows else ["direction","stage","feature"]
             writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(discovery_rows)
+        with (OUT/"all_daily_mover_feature_discovery.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(discovery_rows[0]) if discovery_rows else ["direction","stage","feature"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(discovery_rows)
         with (OUT/"indicator_discovery_candidates.csv").open("w",newline="",encoding="utf-8") as f:
             fields=list(discovery_rows[0]) if discovery_rows else ["direction","stage","feature"]
             writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader()
@@ -1063,6 +1071,9 @@ def main():
                 x["direction"],x["stage"],x["candidate_rank"] is None,
                 x["candidate_rank"] if x["candidate_rank"] is not None else 10**9)))
         with (OUT/"daily_top_five_feature_leadup.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(leadup_rows[0]) if leadup_rows else ["tehran_date","symbol","direction","stage"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(leadup_rows)
+        with (OUT/"all_daily_mover_feature_leadup.csv").open("w",newline="",encoding="utf-8") as f:
             fields=list(leadup_rows[0]) if leadup_rows else ["tehran_date","symbol","direction","stage"]
             writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(leadup_rows)
         # Full-universe OHLCV baseline provides enough chronological observations
@@ -1114,6 +1125,8 @@ def main():
             "daily_event_timeline_rows":len(full_day_timeline),
             "daily_top_five_feature_leadup_rows":len(leadup_rows),
             "daily_top_five_feature_discovery_rows":len(discovery_rows),
+            "all_daily_mover_feature_discovery_rows":len(discovery_rows),
+            "all_daily_mover_feature_leadup_rows":len(leadup_rows),
             "indicator_state_transition_rows":len(transition_rows),
             "discovered_transition_pattern_count":len(transition_summary),
             "pattern_database":database_counts,
@@ -1128,15 +1141,15 @@ def main():
             "event_centered_taker_flow_study":event_study,
             "market_regime_method":"Bear: BTC Tehran-day return <= -3% and at least 65% of crypto futures contracts down; bull: BTC >= +3% and at least 65% up; otherwise neutral. Bear days select down movers only; bull days up movers only; neutral days both directions.",
             "transition_pattern_method":"For each case/control, compare medians of first six hours versus last six hours of the 12h pre-event window; encode activity, directional taker/order pressure, relative volume/trade count and large-trade concentration as state transitions. For each transition, store case/control prevalence, prevalence lift and rate difference.",
-            "indicator_effect_method":"Per-event medians are compared with matched quiet controls using control median absolute deviation scaled by 1.4826. At least 10 independent case events and 10 controls are required for a research-candidate grade; effect sizes are associations, not causal effects or calibrated predictive weights.",
+            "indicator_effect_method":"Per-event medians are compared with matched quiet controls using control median absolute deviation scaled by 1.4826. At least five independent case events and five controls are shown as exploratory patterns; ten or more in each group are required for a stronger research-candidate grade. Effects are associations, not causal effects or calibrated predictive weights.",
 
             "daily_top_five_feature_discovery":{
                 "rows":len(discovery_rows),
-                "description":"Per-event medians for case versus matched quiet controls, split by pre-move stage. Robust effect sizes are ranked only when at least ten independent case events and ten controls exist. These remain research candidates, not validated production weights."
+                "description":"Per-event medians for every qualifying daily mover versus matched quiet controls, split by direction and pre-move stage. Five independent cases and controls are the minimum exploratory sample; ten or more are preferred. These remain research candidates, not validated production weights."
             },
             "daily_top_five_feature_leadup":{
                 "rows":len(leadup_rows),
-                "description":"Per top-five daily mover, medians and maxima of volume/trade activity, large-trade concentration, taker flow, public order pressure and BTC context by initial directional move stage in the 12 hours before the selected decision point."
+                "description":"Per qualifying daily mover, medians and maxima of volume/trade activity, large-trade concentration, taker flow, public order pressure and BTC context by initial directional move stage in the 12 hours before the threshold crossing."
             },
             "initial_move_stage_analysis":{
                 "full_universe_volume_only":stage_analysis(volume_rows,"activity_only"),
