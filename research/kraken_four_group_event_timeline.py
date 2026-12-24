@@ -14,8 +14,9 @@ import os
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
 import httpx
@@ -27,6 +28,11 @@ BASELINE_MS = 24 * 3_600_000
 INTERVAL_SECONDS = 300
 MAX_PAGES = 100
 HEADERS = {"User-Agent": "NEXUS-Kraken-Four-Group-Event-Study/1.0", "Accept": "application/json"}
+TEHRAN = ZoneInfo("Asia/Tehran")
+
+
+def tehran_iso(timestamp_ms):
+    return datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc).astimezone(TEHRAN).isoformat()
 
 GROUPS = {
     "activity": ("trade-volume", "trade-count", "rolling-volatility"),
@@ -289,7 +295,8 @@ def main():
             row = {
                 "event_id": event["event_id"], "symbol": symbol,
                 "tehran_date": event["tehran_date"], "direction": event["direction"],
-                "timestamp_ms": ts, "minutes_from_move_start": round((ts - start_ms) / 60_000, 2),
+                "timestamp_ms": ts, "timestamp_tehran": tehran_iso(ts),
+                "minutes_from_move_start": round((ts - start_ms) / 60_000, 2),
                 "phase": phase, "open": bar.get("open"), "high": bar.get("high"),
                 "low": bar.get("low"), "close": bar.get("close"), "volume": bar.get("volume"),
                 "directional_excursion_from_tehran_day_open_pct": round(excursion, 6) if excursion is not None else None,
@@ -305,7 +312,7 @@ def main():
                         raw_rows.append({
                             "event_id": event["event_id"], "symbol": symbol,
                             "direction": event["direction"], "timestamp_ms": ts,
-                            "phase": phase, "group": group,
+                            "timestamp_tehran": tehran_iso(ts), "phase": phase, "group": group,
                             "analytics_type": analytics_type,
                             "raw_value_json": json.dumps(value, separators=(",", ":"), allow_nan=False),
                         })
@@ -317,6 +324,8 @@ def main():
     for event in events:
         event_summary.append({
             **event,
+            "move_start_tehran": tehran_iso(event["move_start_ms"]),
+            "first_5pct_tehran": tehran_iso(event["first_5pct_ms"]),
             "move_duration_minutes": round((event["first_5pct_ms"] - event["move_start_ms"]) / 60_000, 2),
         })
 
@@ -345,6 +354,7 @@ def main():
         "movement_end_definition": "first 5m candle at or after start whose directional high/low from Tehran-day open reaches 5%",
         "baseline_definition": "up to 24h of preceding 5m analytics buckets, bounded by the available Tehran-day timeline",
         "interval_seconds": INTERVAL_SECONDS,
+        "display_timezone": "Asia/Tehran",
         "groups": {key: list(value) for key, value in GROUPS.items()},
         "analytics_coverage": coverage,
         "events_without_complete_analytics": incomplete_analytics_events,
