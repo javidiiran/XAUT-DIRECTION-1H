@@ -37,6 +37,15 @@ Participation anomaly; high-frequency trade/price-jump context; order-flow toxic
 ## Run
 Python 3.11+: `pip install -r requirements.txt`; `python -m app`; tests: `pytest -q`.
 
+## Persistent deployment (Docker)
+1. Copy `.env.example` to `.env` on a Linux host with Docker Compose installed.
+2. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in that private `.env` file to enable Telegram alerts. Never commit the real values.
+3. Start with `docker compose up -d --build`.
+4. Inspect live diagnostics with `docker compose logs -f scanner`; stop with `docker compose down`. The SQLite history is retained in the named `scanner-data` volume.
+5. The container restarts automatically after process or host restarts. Telegram alerts are deduplicated per symbol/direction using the persistent SQLite cooldown (default six hours).
+
+Without Telegram credentials the scanner still evaluates and persists candidates, and logs that alert delivery is disabled. A successful CI test run does not mean a host has been deployed or Telegram credentials have been configured.
+
 ## Readiness
 This is the first integrated research architecture, not yet a validated trading signal. Production readiness still requires live Kraken connection verification, historical replay/backtests, parameter calibration across regimes and long-running reconnect/data-gap tests.
 
