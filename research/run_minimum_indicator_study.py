@@ -1,0 +1,428 @@
+#!/usr/bin/env python3
+"""Strict, event-level validation wrapper for the weighted Kraken pump/dump replay.
+
+Keeps the agreed ten weights and the existing feature reconstruction, but:
+- rejects old/incomplete discovery artifacts instead of silently testing controls only;
+- recursively splits truncated executions/order-event windows;
+- excludes a symbol if any required event window remains truncated;
+- derives pass thresholds from training-only, pre-event, <=5% move observations;
+- scores each event once (first qualifying timestamp), preventing repeated 5m rows
+  from inflating precision/recall;
+- selects candidate indicator counts/combinations on training events and validates
+  those candidates on a purged chronological holdout.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import math
+import statistics
+import time
+from collections import defaultdict
+from itertools import combinations
+
+import httpx
+from research import ten_indicator_weighted_replay as base
+
+MIN_SPLIT_MS = 15 * 60_000
+CHUNK_MS = 6 * 3_600_000
+PURGE_MS = 12 * 3_600_000
+EARLY_STAGES = {"counter_move", "0_2pct", "2_5pct"}
+INDICATORS = [k for k in base.WEIGHTS if k != "open_interest_delta"]
+
+
+def load_events_strict(report):
+    up = report.get("daily_all_up_cases") or []
+    down = report.get("daily_all_down_cases") or []
+    if not up and not down:
+        raise RuntimeError(
+            "Discovery artifact has no daily_all_up_cases/daily_all_down_cases. "
+            "Refusing to run a controls-only or top-five-only replay; rerun the "
+            "current 30-day discovery workflow first."
+        )
+    events = base.load_events(report)
+    case_events = sum(x["sample_type"] == "case" for x in events)
+    if case_events != len(up) + len(down):
+        raise RuntimeError("Discovery case count mismatch; refusing incomplete replay.")
+    return events
+
+
+def _collect_with_split(fetcher, start_ms, end_ms, symbol, kind):
+    rows, stat = fetcher(symbol, start_ms, end_ms)
+    if not stat.get("truncated"):
+        return rows, stat, []
+    if end_ms - start_ms <= MIN_SPLIT_MS:
+        return [], stat, [(start_ms, end_ms, kind)]
+    midpoint = (start_ms + end_ms) // 2
+    left_rows, left_stat, left_bad = _collect_with_split(
+        fetcher, start_ms, midpoint, symbol, kind
+    )
+    right_rows, right_stat, right_bad = _collect_with_split(
+        fetcher, midpoint, end_ms, symbol, kind
+    )
+    combined = {
+        "pages": left_stat.get("pages", 0) + right_stat.get("pages", 0),
+        "trades": left_stat.get("trades", 0) + right_stat.get("trades", 0),
+        "events": left_stat.get("events", 0) + right_stat.get("events", 0),
+        "truncated": bool(left_bad or right_bad),
+        "split_retries": 1 + left_stat.get("split_retries", 0) + right_stat.get("split_retries", 0),
+    }
+    return left_rows + right_rows, combined, left_bad + right_bad
+
+
+def fetch_symbol_data_complete(symbol, windows):
+    candles = {}
+    trades = []
+    orders = []
+    status = {
+        "execution_pages": 0, "execution_trades": 0, "execution_truncated": False,
+        "order_pages": 0, "order_events": 0, "order_truncated": False,
+        "chunks": 0, "split_retries": 0, "failed_chunks": [],
+    }
+    core = base.core
+    with httpx.Client(timeout=30, headers=base.HEADERS) as client:
+        for left, right in base.merge_windows(windows):
+            cursor = left
+            while cursor < right:
+                chunk_end = min(cursor + CHUNK_MS, right)
+                candle_rows = core.fetch_candles(
+                    client, symbol, cursor // 1000, chunk_end // 1000
+                )
+                for row in candle_rows:
+                    candles[row["time"]] = row
+
+                trows, ts, tbad = _collect_with_split(
+                    lambda sym, a, b: core.fetch_executions(client, sym, a, b),
+                    cursor, chunk_end, symbol, "executions",
+                )
+                orows, os, obad = _collect_with_split(
+                    lambda sym, a, b: core.fetch_order_events(client, sym, a, b),
+                    cursor, chunk_end, symbol, "orders",
+                )
+                trades.extend(trows)
+                orders.extend(orows)
+                status["execution_pages"] += ts.get("pages", 0)
+                status["execution_trades"] += len(trows)
+                status["execution_truncated"] |= bool(tbad)
+                status["order_pages"] += os.get("pages", 0)
+                status["order_events"] += len(orows)
+                status["order_truncated"] |= bool(obad)
+                status["failed_chunks"].extend(tbad + obad)
+                status["split_retries"] += ts.get("split_retries", 0) + os.get("split_retries", 0)
+                status["chunks"] += 1
+                cursor = chunk_end
+                time.sleep(0.02)
+
+    if status["failed_chunks"]:
+        status["excluded_reason"] = "historical executions/order events remained truncated after 15-minute splitting"
+        return symbol, [], {}, {}, status
+
+    trade_dedup = {(x[0], x[1], x[2], x[3]): x for x in trades}
+    order_dedup = {(x[0], x[1], x[2], x[3], x[4]): x for x in orders}
+    return (
+        symbol,
+        sorted(candles.values(), key=lambda x: x["time"]),
+        base.aggregate_trades(list(trade_dedup.values())),
+        base.aggregate_orders(list(order_dedup.values())),
+        status,
+    )
+
+
+def early_row(row):
+    stage = row.get("initial_move_stage")
+    move = row.get("directional_move_3h")
+    if stage not in EARLY_STAGES or move is None:
+        return False
+    if stage == "counter_move":
+        return -0.02 <= float(move) < 0
+    return 0 <= float(move) <= 0.05
+
+
+def add_training_only_thresholds(rows):
+    event_times = sorted({int(x["event_time_ms"]) for x in rows})
+    if len(event_times) < 4:
+        raise RuntimeError("Too few independent event timestamps for purged train/test.")
+    cutoff = event_times[max(1, min(len(event_times) - 2, int(len(event_times) * 0.70)))]
+    train = [
+        x for x in rows
+        if int(x["event_time_ms"]) < cutoff - PURGE_MS
+        and x.get("event_phase") == "before" and early_row(x)
+    ]
+    test_start = cutoff + PURGE_MS
+    test = [x for x in rows if int(x["event_time_ms"]) >= test_start]
+    if not train or not test:
+        raise RuntimeError("Purged pre-event train/test split is empty.")
+
+    thresholds = {}
+    global_thresholds = {}
+    score_thresholds = {}
+    for direction in ("up", "down"):
+        global_thresholds[direction] = {
+            name: base.percentile(
+                [x.get(name + "_ratio") for x in train if x["direction"] == direction], 0.80
+            )
+            for name in INDICATORS
+        }
+        scores = [
+            x.get("score_available_9_pct") for x in train
+            if x["direction"] == direction and x.get("score_available_9_pct") is not None
+        ]
+        score_thresholds[direction] = base.percentile(scores, 0.90)
+
+    symbols = sorted({x["symbol"] for x in rows})
+    for symbol in symbols:
+        for direction in ("up", "down"):
+            subset = [x for x in train if x["symbol"] == symbol and x["direction"] == direction]
+            for name in INDICATORS:
+                vals = [x.get(name + "_ratio") for x in subset]
+                valid = [v for v in vals if v is not None]
+                thresholds[(symbol, direction, name)] = (
+                    base.percentile(valid, 0.80) if len(valid) >= 20
+                    else global_thresholds[direction][name]
+                )
+
+    for row in rows:
+        passed = []
+        for name in INDICATORS:
+            value = row.get(name + "_ratio")
+            threshold = thresholds.get((row["symbol"], row["direction"], name))
+            if value is not None and threshold is not None and value >= threshold:
+                passed.append(name)
+        row["indicators_passed"] = len(passed)
+        row["passed_indicators"] = "|".join(passed)
+
+    return {
+        "train_cutoff_event_ms": cutoff,
+        "purge_hours": 12,
+        "test_start_event_ms": test_start,
+        "train_rows": len(train),
+        "test_rows": len(test),
+        "train_events": len({x["event_id"] for x in train}),
+        "test_events": len({x["event_id"] for x in test}),
+        "global_80th_percentile_thresholds": global_thresholds,
+        "score_90th_percentile_thresholds": score_thresholds,
+        "per_coin_direction_threshold_count": len(thresholds),
+        "threshold_population": "training-only, pre-event, counter-move no worse than -2%, and 0-5% directional progress",
+    }
+
+
+def first_per_event(rows, predicate=lambda _x: True):
+    grouped = defaultdict(list)
+    for row in rows:
+        if predicate(row):
+            grouped[row["event_id"]].append(row)
+    return [
+        min(group, key=lambda x: int(x["timestamp_ms"]))
+        for group in grouped.values()
+    ]
+
+
+def event_metric(signals, baseline):
+    baseline_hits = sum(bool(x.get("hit_12h")) for x in baseline)
+    hits = sum(bool(x.get("hit_12h")) for x in signals)
+    precision = hits / len(signals) if signals else None
+    base_rate = baseline_hits / len(baseline) if baseline else None
+    return {
+        "events": len(baseline),
+        "signals": len(signals),
+        "hits": hits,
+        "baseline_hits": baseline_hits,
+        "precision": precision,
+        "recall": hits / baseline_hits if baseline_hits else None,
+        "baseline_hit_rate": base_rate,
+        "lift": precision / base_rate if precision is not None and base_rate else None,
+    }
+
+
+def _train_candidate_minimum(train_rows, direction):
+    baseline = first_per_event(train_rows)
+    for k in range(1, len(INDICATORS) + 1):
+        selected = first_per_event(train_rows, lambda x, k=k: x.get("indicators_passed", 0) >= k)
+        m = event_metric(selected, baseline)
+        if m["signals"] >= 30 and (m["lift"] or 0) >= 1.15 and (m["recall"] or 0) >= 0.02:
+            return k
+    return None
+
+
+def _combination_metrics(rows, baseline, names):
+    wanted = set(names)
+    selected = first_per_event(
+        rows,
+        lambda x: wanted.issubset(set(filter(None, x.get("passed_indicators", "").split("|")))),
+    )
+    return event_metric(selected, baseline)
+
+
+def summarize_event_level(rows, split_info):
+    test_start = int(split_info["test_start_event_ms"])
+    cutoff = int(split_info["train_cutoff_event_ms"])
+    train_all = [
+        x for x in rows
+        if int(x["event_time_ms"]) < cutoff - PURGE_MS
+        and x.get("event_phase") == "before" and early_row(x)
+    ]
+    test_all = [
+        x for x in rows
+        if int(x["event_time_ms"]) >= test_start
+        and x.get("event_phase") == "before" and early_row(x)
+    ]
+    result = {
+        "split": split_info,
+        "test_rows_all_phases": sum(int(x["event_time_ms"]) >= test_start for x in rows),
+        "metric_unit": "one first qualifying alert per independent event_id; repeated 5-minute rows do not inflate sample size",
+        "early_discovery_definition": "pre-event only; counter-move limited to -2% and directional progress limited to +5%",
+        "minimum_count_rule": "candidate K is selected on training only: at least 30 event alerts, lift >=1.15, recall >=2%; its holdout result is reported separately",
+        "directions": {},
+    }
+
+    for direction in ("up", "down"):
+        tr = [x for x in train_all if x["direction"] == direction]
+        te = [x for x in test_all if x["direction"] == direction]
+        train_baseline = first_per_event(tr)
+        test_baseline = first_per_event(te)
+        direction_result = {
+            "train_events": len(train_baseline),
+            "test_events": len(test_baseline),
+            "train_baseline": event_metric(train_baseline, train_baseline),
+            "baseline": event_metric(test_baseline, test_baseline),
+            "pass_count": {},
+            "individual_indicators": {},
+            "score_top_decile": {},
+            "stage_comparison": {},
+            "pass_patterns": [],
+            "candidate_minimum_k_selected_on_train": _train_candidate_minimum(tr, direction),
+            "train_selected_combinations": [],
+            "holdout_selected_combinations": [],
+        }
+
+        for k in range(1, len(INDICATORS) + 1):
+            train_signal = first_per_event(tr, lambda x, k=k: x.get("indicators_passed", 0) >= k)
+            test_signal = first_per_event(te, lambda x, k=k: x.get("indicators_passed", 0) >= k)
+            direction_result["pass_count"][str(k)] = {
+                "train": event_metric(train_signal, train_baseline),
+                "test": event_metric(test_signal, test_baseline),
+            }
+
+        for name in INDICATORS:
+            threshold = split_info["global_80th_percentile_thresholds"][direction].get(name)
+            train_signal = first_per_event(
+                tr, lambda x, name=name, threshold=threshold:
+                threshold is not None and x.get(name + "_ratio") is not None
+                and x[name + "_ratio"] >= threshold
+            )
+            test_signal = first_per_event(
+                te, lambda x, name=name, threshold=threshold:
+                threshold is not None and x.get(name + "_ratio") is not None
+                and x[name + "_ratio"] >= threshold
+            )
+            direction_result["individual_indicators"][name] = {
+                "train": event_metric(train_signal, train_baseline),
+                "test": event_metric(test_signal, test_baseline),
+            }
+
+        score_threshold = split_info["score_90th_percentile_thresholds"].get(direction)
+        for label, subset, baseline in (
+            ("train", tr, train_baseline), ("test", te, test_baseline)
+        ):
+            selected = first_per_event(
+                subset, lambda x: score_threshold is not None
+                and x.get("score_available_9_pct") is not None
+                and x["score_available_9_pct"] >= score_threshold
+            )
+            direction_result["score_top_decile"][label] = event_metric(selected, baseline)
+
+        for stage in ("counter_move", "0_2pct", "2_5pct"):
+            stage_tr = [x for x in tr if x.get("initial_move_stage") == stage]
+            stage_te = [x for x in te if x.get("initial_move_stage") == stage]
+            btr, bte = first_per_event(stage_tr), first_per_event(stage_te)
+            direction_result["stage_comparison"][stage] = {
+                "train_baseline": event_metric(btr, btr),
+                "test_baseline": event_metric(bte, bte),
+                "pass_count": {},
+            }
+            for k in range(1, len(INDICATORS) + 1):
+                str_ = first_per_event(stage_tr, lambda x, k=k: x.get("indicators_passed", 0) >= k)
+                ste = first_per_event(stage_te, lambda x, k=k: x.get("indicators_passed", 0) >= k)
+                direction_result["stage_comparison"][stage]["pass_count"][str(k)] = {
+                    "train": event_metric(str_, btr),
+                    "test": event_metric(ste, bte),
+                }
+
+        # Rank combinations on training events only; evaluate the selected list once on holdout.
+        ranked = []
+        for size in range(1, 6):
+            for combo in combinations(INDICATORS, size):
+                m = _combination_metrics(tr, train_baseline, combo)
+                if m["signals"] >= 20 and m["lift"] is not None:
+                    ranked.append({"indicators": list(combo), "count": size, "train": m})
+        ranked.sort(
+            key=lambda x: (x["train"]["lift"], x["train"]["precision"] or 0,
+                           x["train"]["signals"]), reverse=True
+        )
+        for item in ranked[:20]:
+            test_m = _combination_metrics(te, test_baseline, item["indicators"])
+            direction_result["train_selected_combinations"].append(item)
+            direction_result["holdout_selected_combinations"].append({
+                "indicators": item["indicators"],
+                "count": item["count"],
+                "train": item["train"],
+                "test": test_m,
+            })
+
+        # Exact co-occurring indicator sets at the first event-level alert.
+        first_any = first_per_event(te, lambda x: x.get("indicators_passed", 0) >= 1)
+        patterns = defaultdict(list)
+        for row in first_any:
+            patterns[row.get("passed_indicators", "")].append(row)
+        for pattern, selected in sorted(patterns.items(), key=lambda kv: len(kv[1]), reverse=True)[:30]:
+            direction_result["pass_patterns"].append({
+                "indicators": pattern.split("|") if pattern else [],
+                "events": len(selected),
+                "hits": sum(bool(x.get("hit_12h")) for x in selected),
+                "precision": sum(bool(x.get("hit_12h")) for x in selected) / len(selected),
+            })
+
+        result["directions"][direction] = direction_result
+
+    # Compact CSVs for direct review.
+    pass_rows = []
+    combo_rows = []
+    for direction, data in result["directions"].items():
+        for k, metrics in data["pass_count"].items():
+            pass_rows.append({
+                "direction": direction, "minimum_pass_count": k,
+                "train_signals": metrics["train"]["signals"],
+                "train_precision": metrics["train"]["precision"],
+                "train_recall": metrics["train"]["recall"],
+                "train_lift": metrics["train"]["lift"],
+                "test_signals": metrics["test"]["signals"],
+                "test_precision": metrics["test"]["precision"],
+                "test_recall": metrics["test"]["recall"],
+                "test_lift": metrics["test"]["lift"],
+            })
+        for item in data["holdout_selected_combinations"]:
+            combo_rows.append({
+                "direction": direction, "indicator_count": item["count"],
+                "indicators": "|".join(item["indicators"]),
+                "train_precision": item["train"]["precision"],
+                "train_lift": item["train"]["lift"],
+                "test_signals": item["test"]["signals"],
+                "test_precision": item["test"]["precision"],
+                "test_recall": item["test"]["recall"],
+                "test_lift": item["test"]["lift"],
+            })
+    base.write_csv(base.OUT / "event_level_minimum_indicator_counts.csv", pass_rows)
+    base.write_csv(base.OUT / "train_selected_holdout_combinations.csv", combo_rows)
+    return result
+
+
+def main():
+    base.load_events = load_events_strict
+    base.fetch_symbol_data = fetch_symbol_data_complete
+    base.add_pass_thresholds = add_training_only_thresholds
+    base.summarize = summarize_event_level
+    base.main()
+
+
+if __name__ == "__main__":
+    main()
