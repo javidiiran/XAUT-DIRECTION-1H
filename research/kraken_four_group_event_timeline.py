@@ -36,9 +36,9 @@ def tehran_iso(timestamp_ms):
 
 GROUPS = {
     "activity": ("trade-volume", "trade-count", "rolling-volatility"),
-    "order_flow": ("aggressor-differential", "cvd", "liquidation-volume", "top-traders"),
+    "order_flow": ("aggressor-differential", "cvd"),
     "liquidity": ("orderbook", "spreads", "liquidity", "slippage"),
-    "derivatives": ("open-interest", "funding", "long-short-ratio", "long-short-info", "future-basis"),
+    "derivatives": ("open-interest", "funding", "long-short-ratio", "long-short-info", "future-basis", "liquidation-volume", "top-traders"),
 }
 ANALYTICS_TYPES = tuple(kind for values in GROUPS.values() for kind in values)
 
