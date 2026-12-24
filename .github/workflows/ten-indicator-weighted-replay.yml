@@ -18,7 +18,7 @@ jobs:
   weighted-ten-indicator-replay:
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,6 +36,8 @@ jobs:
           path: research_output
       - name: Run unit tests
         run: pytest -q
+      - name: Collect timestamped four-group analytics from 0.5% to first 5% for every daily mover
+        run: python research/kraken_four_group_event_timeline.py
       - name: Reconstruct weighted indicators and run event-level minimum-indicator validation
         run: python research/run_minimum_indicator_study.py
       - name: Upload weighted 10-indicator results
@@ -43,6 +45,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kraken-futures-weighted-10-indicator-replay
-          path: ten_indicator_weighted_output/
+          path: |
+            four_group_event_output/
+            ten_indicator_weighted_output/
           if-no-files-found: warn
           retention-days: 30
