@@ -100,7 +100,7 @@ def test_order_event_aggregation_distinguishes_placements_and_cancellations():
 def test_select_case_control_picks_top_five_per_tehran_day_and_direction():
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    start = int(datetime(2026, 12, 20, 0, 0, tzinfo=ZoneInfo("Asia/Tehran")).timestamp()*1000)
+    start = 0  # synthetic epoch-based candle timestamps from _bars
     data = {"PF_XBTUSD": _bars([100.0]*400)}
     # Build six up and six down movers on the same day. Each candidate has
     # a distinct first 12h forward excursion, while quiet controls stay below 10%.
