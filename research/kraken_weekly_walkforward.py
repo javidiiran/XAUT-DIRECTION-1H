@@ -465,11 +465,11 @@ def select_case_control(data,btc_symbol,start_ms,daily_threshold=DAILY_EVENT_THR
         if abs(day_return)<daily_threshold:continue
         direction="up" if day_return>0 else "down"
         # Keep counter-trend movers too: the retrospective cohort must contain
-        # every +/-10% daily mover. Regime is a stratification/context variable,
+        # every daily mover meeting the configured threshold. Regime is context,
         # not a censoring filter on the case sample.
         indices=info["indices"];rows=info["rows"]
         # Anchor the lead-up window immediately before the first intraday
-        # crossing of +/-10% from the Tehran-day open, not a future 12h label.
+        # crossing of the configured threshold from the Tehran-day open.
         threshold_i=None
         day_open=info["day_rows"][0]["open"]
         for i in indices:
@@ -1134,7 +1134,9 @@ def main():
             "indicator_effect_database_rows":len(indicator_effects),
             "state_transition_effect_database_rows":len(transition_effects),
             "study_days":study_days,
-            "daily_mover_filter":"All eligible current Kraken Futures crypto contracts with completed Tehran calendar day close/open return >= +10% or <= -10%, in both directions and every BTC regime. Regime is retained as context/stratification only. Top five per day/direction are presentation-only. Event timestamp is first intraday crossing of +/-10% from that day's open.",
+            "daily_mover_filter":f"All eligible current Kraken Futures crypto contracts with completed Tehran calendar day close/open return >= +{DAILY_EVENT_THRESHOLD*100:.2f}% or <= -{DAILY_EVENT_THRESHOLD*100:.2f}%, in both directions and every BTC regime. Regime is retained as context/stratification only. No top-N cap is applied to the research cohort. Event timestamp is first intraday crossing of the configured threshold from that day's open.",
+            "daily_event_threshold_pct":DAILY_EVENT_THRESHOLD*100,
+            "daily_all_case_count":len(daily_cases),
             "prospective_signal_target":"At each as-of decision timestamp after a positive directional 3h move has begun and while the move remains within the early-entry range, predict first same-direction +/-10% target touch from the decision close within the next 12h. Daily cohort labels are not predictive features.",
 
             "matched_quiet_controls":controls,
