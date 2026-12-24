@@ -419,7 +419,11 @@ def classify_market_regime(day_returns, btc_day_return):
         "breadth_up":breadth_up,"breadth_down":breadth_down}
 
 def select_case_control(data,btc_symbol,start_ms):
-    """Select daily top-five crypto futures with absolute Tehran-day return >=10%."""
+    """Return every qualifying daily mover plus matched quiet controls.
+
+    The +/-10% daily return is a retrospective cohort label only. It is never
+    used as a decision-time feature or as the prospective 12h continuation label.
+    """
     zone=ZoneInfo("Asia/Tehran")
     daily_by_symbol={}
     for symbol,rows in data.items():
@@ -434,7 +438,9 @@ def select_case_control(data,btc_symbol,start_ms):
             if len(day_rows)<275 or day_rows[-1]["time"]-day_rows[0]["time"]<23*3600000:continue
             daily_ret=day_rows[-1]["close"]/day_rows[0]["open"]-1
             daily_by_symbol[(day,symbol)]={"indices":indices,"return":daily_ret,
-                "rows":rows,"day_rows":day_rows}
+                "rows":rows,"day_rows":day_rows,
+                "day_start_ms":day_rows[0]["time"],
+                "day_end_ms":day_rows[-1]["time"]+BAR_MS}
     days=sorted({day for day,_ in daily_by_symbol})
     selected_by_day={}
     for day in days:
@@ -465,8 +471,10 @@ def select_case_control(data,btc_symbol,start_ms):
         if threshold_i is None:continue
         bar=rows[threshold_i]
         prior_notional=[x["volume"]*x["close"] for x in rows[max(0,threshold_i-144):threshold_i]]
-        item={"symbol":symbol,"event_time_ms":bar["time"],"event_direction":direction,
-            "tehran_date":day,"daily_return_fraction":day_return,
+        item={"symbol":symbol,"event_time_ms":bar["time"],
+            "first_threshold_crossing_ms":bar["time"],"event_direction":direction,
+            "tehran_date":day,"day_start_ms":info["day_start_ms"],
+            "day_end_ms":info["day_end_ms"],"daily_return_fraction":day_return,
             "daily_return_pct":round(day_return*100,4),
             "intraday_threshold_crossing_pct":round((bar["close"]/day_open-1)*100,4),
             "median_event_notional_proxy":median(prior_notional),
@@ -476,7 +484,9 @@ def select_case_control(data,btc_symbol,start_ms):
     ups=[];downs=[];controls=[];used=set()
     for (day,direction),cohort in sorted(daily.items()):
         cohort.sort(key=lambda x:x["daily_return_fraction"],reverse=(direction=="up"))
-        chosen=cohort[:5]
+        # Retain every qualifying asset for event study. Top-five is a separate
+        # presentation layer and must not censor the research sample.
+        chosen=cohort
         (ups if direction=="up" else downs).extend(chosen)
         quiet=[]
         for (quiet_day,symbol),info in daily_by_symbol.items():
@@ -504,6 +514,46 @@ def select_case_control(data,btc_symbol,start_ms):
                 "matched_tehran_date":day,"market_regime":case["market_regime"]})
             used.add((day,match["symbol"]))
     return ups,downs,controls
+
+
+def top_five_daily_cases(cases):
+    """Presentation-only top five per Tehran day and direction; never censors research."""
+    grouped={}
+    for case in cases:
+        grouped.setdefault((case["tehran_date"],case["event_direction"]),[]).append(case)
+    out=[]
+    for key,items in sorted(grouped.items()):
+        out.extend(sorted(items,key=lambda x:abs(x["daily_return_fraction"]),reverse=True)[:5])
+    return out
+
+
+def build_full_day_event_timeline(cases,replay,data):
+    """Persist every 5m candle and as-of feature row for each qualifying asset-day."""
+    feature_by_key={(x["symbol"],x["direction"],x["timestamp_ms"]):x for x in replay}
+    output=[]
+    for case in cases:
+        symbol=case["symbol"]; direction=case["event_direction"]
+        for bar in data.get(symbol,[]):
+            ts=bar["time"]
+            if not case["day_start_ms"]<=ts<case["day_end_ms"]:
+                continue
+            feature=feature_by_key.get((symbol,direction,ts),{})
+            row={**bar,"symbol":symbol,"direction":direction,
+                 "tehran_date":case["tehran_date"],
+                 "daily_return_pct":case["daily_return_pct"],
+                 "market_regime":case["market_regime"],
+                 "first_threshold_crossing_ms":case["first_threshold_crossing_ms"],
+                 "minutes_from_first_threshold_crossing":
+                    round((ts-case["first_threshold_crossing_ms"])/60000,2),
+                 "event_phase":("before_threshold" if ts<case["first_threshold_crossing_ms"]
+                    else "threshold_bar" if ts==case["first_threshold_crossing_ms"]
+                    else "after_threshold"),
+                 "feature_row_available":bool(feature)}
+            for key,value in feature.items():
+                if key not in ("symbol","direction","timestamp_ms"):
+                    row[key]=value
+            output.append(row)
+    return sorted(output,key=lambda x:(x["tehran_date"],x["symbol"],x["time"]))
 
 
 def metric(rows,signal,label):
@@ -934,16 +984,19 @@ def main():
         # through unrelated high-frequency trades for the entire seven-day interval.
         event_windows={}
         for case in ups+downs:
-            event_windows.setdefault(case["symbol"],[]).append(case["event_time_ms"])
+            event_windows.setdefault(case["symbol"],[]).append({
+                "start_ms":max(fetch_start,case["day_start_ms"]-12*3600000),
+                "end_ms":case["day_end_ms"]})
         for control in controls:
-            event_windows.setdefault(control["symbol"],[]).append(control["matched_event_time_ms"])
+            event_windows.setdefault(control["symbol"],[]).append({
+                "start_ms":max(start_ms,int(control["matched_event_time_ms"])-12*3600000),
+                "end_ms":min(end_ms,int(control["matched_event_time_ms"])+BAR_MS)})
         bins={}; order_bins={}; coverage={}
         def fetch_exec_one(symbol,windows):
             combined=[]; statuses=[]; order_combined=[]; order_statuses=[]
             with httpx.Client(timeout=15,headers=HEADERS) as local:
-                for event_time in sorted(set(x for x in windows if x is not None)):
-                    left=max(start_ms,int(event_time)-12*3600000)
-                    right=min(end_ms,int(event_time)+BAR_MS)
+                unique_windows={(int(x["start_ms"]),int(x["end_ms"])) for x in windows}
+                for left,right in sorted(unique_windows):
                     trades,status=fetch_executions(local,symbol,left,right)
                     orders,order_status=fetch_order_events(local,symbol,left,right)
                     combined.extend(trades); statuses.append(status)
@@ -974,6 +1027,9 @@ def main():
             replay.extend(build_coin_rows(symbol,data[symbol],bins.get(symbol,{}),
                 order_bins.get(symbol,{}),btc_rows,btc_ret,bins.get(btc,{}),start_ms,end_ms))
         leadup_rows=daily_top_five_leadup(daily_cases,replay)
+        full_day_timeline=build_full_day_event_timeline(daily_cases,replay,data)
+        top_five_ups=top_five_daily_cases(ups)
+        top_five_downs=top_five_daily_cases(downs)
         discovery_rows=compare_pre_move_features(daily_cases,controls,replay)
         transition_rows,transition_summary=build_transition_patterns(daily_cases,controls,replay)
         indicator_effects,transition_effects=build_indicator_effect_database(discovery_rows,transition_rows)
@@ -1012,8 +1068,16 @@ def main():
             event_study[f"selected_event_sample_activity_flow_{h}h"]=metric(replay,"activity_plus_flow",f"hit_{h}h")
             event_study[f"selected_event_sample_activity_flow_orders_{h}h"]=metric(replay,"activity_flow_orders",f"hit_{h}h")
         with (OUT/"daily_top_five_cases.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(top_five_ups[0] if top_five_ups else top_five_downs[0] if top_five_downs else
+                        {"tehran_date":"","symbol":"","event_direction":""})
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader()
+            writer.writerows(top_five_ups+top_five_downs)
+        with (OUT/"daily_all_cases.csv").open("w",newline="",encoding="utf-8") as f:
             fields=list(daily_cases[0]) if daily_cases else ["tehran_date","symbol","event_direction"]
             writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(daily_cases)
+        with (OUT/"daily_event_timeline.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(full_day_timeline[0]) if full_day_timeline else ["tehran_date","symbol","direction","time"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(full_day_timeline)
         with (OUT/"volume_only_full_universe.csv").open("w",newline="",encoding="utf-8") as f:
             writer=csv.DictWriter(f,fieldnames=list(volume_rows[0]) if volume_rows else ["symbol"])
             writer.writeheader();writer.writerows(volume_rows)
@@ -1037,8 +1101,11 @@ def main():
         report={"window_utc":{"start":datetime.fromtimestamp(start_ms/1000,timezone.utc).isoformat(),
                               "end":datetime.fromtimestamp(end_ms/1000,timezone.utc).isoformat()},
             "universe":{"tradeable_contracts":len(contracts),"downloaded":len(data),"failures":failures},
-            "btc_contract":btc,"daily_top_five_up_cases":ups,"daily_top_five_down_cases":downs,
-            "daily_top_five_case_count":len(daily_cases),
+            "btc_contract":btc,"daily_top_five_up_cases":top_five_ups,
+            "daily_top_five_down_cases":top_five_downs,
+            "daily_all_up_cases":ups,"daily_all_down_cases":downs,
+            "daily_all_case_count":len(daily_cases),
+            "daily_event_timeline_rows":len(full_day_timeline),
             "daily_top_five_feature_leadup_rows":len(leadup_rows),
             "daily_top_five_feature_discovery_rows":len(discovery_rows),
             "indicator_state_transition_rows":len(transition_rows),
@@ -1047,7 +1114,8 @@ def main():
             "indicator_effect_database_rows":len(indicator_effects),
             "state_transition_effect_database_rows":len(transition_effects),
             "study_days":study_days,
-            "daily_mover_filter":"completed Tehran calendar day close/open return >= +10% or <= -10%; top five per allowed direction; lead-up timestamp is first intraday crossing of +/-10% from that day's open.",
+            "daily_mover_filter":"All eligible current Kraken Futures crypto contracts with completed Tehran calendar day close/open return >= +10% or <= -10%, subject to the predeclared BTC market-regime direction rule. Top five per day/direction are presentation-only. Event timestamp is first intraday crossing of +/-10% from that day's open.",
+            "prospective_signal_target":"At each as-of decision timestamp after a positive directional 3h move has begun and while the move remains within the early-entry range, predict first same-direction +/-10% target touch from the decision close within the next 12h. Daily cohort labels are not predictive features.",
 
             "matched_quiet_controls":controls,
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
@@ -1071,7 +1139,7 @@ def main():
                 "eligible_early_range":"-2% counter-move through +5% in signal direction"
             },
             "limitations":["5m OHLC trade candles cover the full currently tradeable PF/PI universe.",
-              "Taker executions and public order events are reconstructed only in 12-hour pre-event windows for selected daily movers and matched quiet controls; API pagination coverage is reported per symbol.",
+              "Taker executions and public order events are reconstructed from 12h before each qualifying Tehran day through the end of that day for every qualifying daily mover; matched quiet controls retain event-centered windows. API pagination coverage is reported per symbol.",
             "Only completed Tehran calendar days with at least 23 hours of 5m candles and close/open daily return >= +10% or <= -10% qualify; event time is the first intraday crossing of +/-10% from that day's open. No additional forward 12h +10% requirement is imposed on the daily cohort.",
             "Current tradeable contract universe is used; delisted or expired contracts absent from today's instrument list can be missing from the retrospective sample.",
             "Public order-event pressure is a placement/cancellation proxy, not a full reconstructed L2 order book.",
@@ -1084,7 +1152,7 @@ def main():
               "Contracts no longer tradeable today may be absent from this retrospective universe."]}
         (OUT/"walk_forward_report.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
         lines=["# Kraken Futures daily top-five case-control replay","",
-            f"Daily case count: {len(daily_cases)} (up={len(ups)}, down={len(downs)}); top five per Tehran day and direction; only daily returns >= +10% or <= -10%.","",
+            f"Daily case count: {len(daily_cases)} (up={len(ups)}, down={len(downs)}); every qualifying asset is retained. Top-five lists are presentation-only.","",
             f"UTC window: {report['window_utc']['start']} — {report['window_utc']['end']}","",
             f"Universe: {len(contracts)} current PF/PI contracts; {len(data)} candle histories downloaded; {len(failures)} failures.",
             f"BTC contract: {btc}","","## Up movers",json.dumps(ups,indent=2),"",
@@ -1097,7 +1165,9 @@ def main():
             "## Limitations",*[f"- {x}" for x in report["limitations"]]]
         (OUT/"walk_forward_report.md").write_text("\n".join(lines),encoding="utf-8")
         print(json.dumps({"window_utc":report["window_utc"],"universe":report["universe"],
-            "daily_top_five_up_cases":ups,"daily_top_five_down_cases":downs,"controls":controls,
+            "daily_top_five_up_cases":top_five_ups,"daily_top_five_down_cases":top_five_downs,
+            "daily_all_case_count":len(daily_cases),"full_day_timeline_rows":len(full_day_timeline),
+            "controls":controls,
             "full_universe_volume_walk_forward":wf,"event_taker_flow_study":event_study,
             "execution_coverage":coverage},indent=2))
 
