@@ -9,6 +9,10 @@ on:
   schedule:
     - cron: "25 2 * * *"
 
+concurrency:
+  group: kraken-30day-discovery-main
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
