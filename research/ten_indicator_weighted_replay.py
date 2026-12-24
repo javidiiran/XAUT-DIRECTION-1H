@@ -273,7 +273,8 @@ def score_row(values):
     weighted = sum(WEIGHTS[k] * ratios[k] for k in WEIGHTS
                    if ratios[k] is not None)
     used_weight = sum(WEIGHTS[k] for k in WEIGHTS if ratios[k] is not None)
-    return ratios, (100.0 * weighted / used_weight if used_weight else None), (100.0 * weighted), used_weight
+    score_available = (100.0 * weighted / used_weight) if used_weight >= 0.70 else None
+    return ratios, score_available, (100.0 * weighted), used_weight
 
 
 def fetch_symbol_data(symbol, windows):
@@ -342,7 +343,7 @@ def build_event_rows(event, candles, trade_bins, order_bins):
             "initial_move_stage": stage, "directional_move_3h": stage_move,
             "hit_12h": hit, "minutes_to_hit_12h": minutes,
             "score_available_9_pct": score_available,
-            "score_full_10_pct": score_full,
+            "score_10_weight_contribution_pct": score_full,
             "indicator_weight_coverage_pct": 100.0 * used_weight,
             "indicators_available": sum(v is not None for v in ratios.values()),
             "indicators_passed": None,
@@ -527,8 +528,9 @@ def main():
         "method": "event-centred replay; event-level chronological 70/30 split with 12h purge; per-coin/direction 80th-percentile pass thresholds and training-only score decile threshold",
         "weights": WEIGHTS,
         "baseline": "same contract, same 1-hour clock window 24 hours earlier",
-        "score_formula": "100 * sum(weight_i * current_i / prior_day_baseline_i); available-indicator score is normalized by available weight",
+        "score_formula": "100 * sum(weight_i * current_i / prior_day_baseline_i); comparable available-indicator score is shown only when at least 70% of the total weight is observed and is normalized by observed weight",
         "available_weight_pct": round(AVAILABLE_WEIGHT * 100, 2),
+        "minimum_score_coverage_pct": 70.0,
         "missing_indicator": "open_interest_delta",
         "missing_indicator_reason": "No timestamped historical public OI series was found for Kraken Futures; live ticker OI is not a valid historical substitute.",
         "proxy_limitations": {
