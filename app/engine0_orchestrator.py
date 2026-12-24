@@ -1,9 +1,9 @@
-"""Engine 0: resilient lifecycle, persistent history and evidence handoff."""
+"""Engine 0: resilient lifecycle, RAM-only rolling history and evidence handoff."""
 import time
 from collections import Counter
 from app.kraken_client import KrakenFuturesClient
 from app.kraken_stream import KrakenMarketStream
-from app.history import HistoryStore
+from app.memory_history import MemoryHistoryStore
 from app.engine1_market_data import MarketDataEngine
 from app.engine2_activity import ActivityAnomalyEngine
 from app.engine3_order_flow import OrderFlowEngine
@@ -15,7 +15,7 @@ from app.telegram_notifier import TelegramNotifier
 class Orchestrator:
     def __init__(self,settings,client=None,history=None,stream=None):
         self.settings=settings;self.client=client or KrakenFuturesClient(settings.base_url)
-        self.history=history or HistoryStore(getattr(settings,"history_db_path","data/market_history.sqlite3"))
+        self.history=history or MemoryHistoryStore()
         self.stream=stream or KrakenMarketStream()
         self.market_engine=MarketDataEngine(self.client,enrichment_limit=settings.enrichment_limit,
             candle_count=settings.candle_count,min_quote_volume_usd=settings.min_quote_volume_usd)
@@ -144,7 +144,7 @@ class Orchestrator:
         print({"local_trading_date":local_trading_date,
             "market_wide_indicator_leaders":ranked,
             "daily_best_leaders_so_far":daily_leaders,
-            "note":"full qualified ranking persisted; up to ten leaders per direction are flagged; heuristic evidence rank, not calibrated probability"},flush=True)
+            "note":"full qualified ranking held in RAM only; up to ten leaders per direction are flagged; heuristic evidence rank, not calibrated probability"},flush=True)
         return events
     def run_forever(self):
         interval=max(5,int(self.settings.scan_interval_seconds))
