@@ -163,6 +163,7 @@ def find_event_windows(cases, timeline):
             "direction": direction, "daily_excursion_pct": threshold,
             "daily_open": day_open, "day_start_ms": day_start, "day_end_ms": day_end,
             "move_start_ms": start_ms, "first_5pct_ms": end_ms,
+            "intrabar_order_ambiguous": start_ms == end_ms,
             "move_start_price": float(start_bar["open"]),
             "first_5pct_close": float(end_bar["close"]),
             "baseline_start_ms": max(day_start - BASELINE_MS, start_ms - BASELINE_MS),
