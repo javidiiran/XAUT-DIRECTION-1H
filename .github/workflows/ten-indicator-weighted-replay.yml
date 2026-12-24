@@ -1,0 +1,44 @@
+name: Kraken weighted 10-indicator pump-dump replay
+
+on:
+  workflow_run:
+    workflows: ["Kraken Futures 30-day daily pump-dump discovery"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  weighted-ten-indicator-replay:
+    if: \${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install research dependencies
+        run: pip install -r requirements.txt
+      - name: Download the completed 30-day discovery artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kraken-futures-30day-pump-dump-discovery
+          run-id: \${{ github.event.workflow_run.id }}
+          github-token: \${{ secrets.GITHUB_TOKEN }}
+          path: research_output
+      - name: Run unit tests
+        run: pytest -q
+      - name: Reconstruct weighted indicators and run purged out-of-sample replay
+        run: python research/ten_indicator_weighted_replay.py
+      - name: Upload weighted 10-indicator results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kraken-futures-weighted-10-indicator-replay
+          path: ten_indicator_weighted_output/
+          if-no-files-found: warn
+          retention-days: 30
