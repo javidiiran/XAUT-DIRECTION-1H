@@ -29,7 +29,7 @@ HOUR_BARS = 12
 DAY_BARS = 288
 PRE_EVENT_MS = 36 * 3_600_000  # include the full Tehran day plus one hour of pre-move context
 POST_EVENT_MS = 12 * 3_600_000
-FETCH_BACK_MS = 62 * 3_600_000
+FETCH_BACK_MS = 86 * 3_600_000  # 50h feature warmup plus 36h daily lead-in
 FETCH_FORWARD_MS = 24 * 3_600_000
 WEIGHTS = {
     "large_trade_volume": 0.12,
