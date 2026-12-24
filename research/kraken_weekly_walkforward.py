@@ -402,66 +402,87 @@ def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
     return rows
 
 
-def select_case_control(data,btc_symbol,start_ms):
-    """Select up to five genuine >=10% daily pump/dump contracts per Tehran day.
+def classify_market_regime(day_returns, btc_day_return):
+    """Regime from BTC daily move plus cross-sectional futures breadth."""
+    valid=[x for x in day_returns if x is not None and math.isfinite(x)]
+    if not valid or btc_day_return is None:
+        return "unknown", {"btc_daily_return":btc_day_return,"breadth_up":None,"breadth_down":None}
+    breadth_up=sum(x>0 for x in valid)/len(valid)
+    breadth_down=sum(x<0 for x in valid)/len(valid)
+    if btc_day_return<=-0.03 and breadth_down>=0.65:
+        regime="bear"
+    elif btc_day_return>=0.03 and breadth_up>=0.65:
+        regime="bull"
+    else:
+        regime="neutral"
+    return regime, {"btc_daily_return":btc_day_return,
+        "breadth_up":breadth_up,"breadth_down":breadth_down}
 
-    Ranking uses the completed Tehran calendar day's open-to-close return.
-    The event timestamp is the earliest in-day 5m decision whose next 12h
-    first reaches the directional 10% target, keeping lead-up features causal.
-    """
+def select_case_control(data,btc_symbol,start_ms):
+    """Daily Tehran top-five >10% movers, filtered by broad market regime."""
     zone=ZoneInfo("Asia/Tehran")
-    daily={}
+    daily_by_symbol={}
     for symbol,rows in data.items():
-        if symbol==btc_symbol or len(rows)<HORIZON_BARS+145:continue
+        if len(rows)<HORIZON_BARS+145:continue
         grouped={}
         for i,bar in enumerate(rows):
             if bar["time"]<start_ms:continue
             day=datetime.fromtimestamp(bar["time"]/1000,zone).date().isoformat()
             grouped.setdefault(day,[]).append(i)
         for day,indices in grouped.items():
-            first,last=indices[0],indices[-1]
             day_rows=[rows[k] for k in indices]
-            # Require a near-complete 24h session; omit partial first/last days.
-            if len(day_rows)<275:continue
-            if day_rows[-1]["time"]-day_rows[0]["time"]<23*3600000:continue
-            day_return=day_rows[-1]["close"]/day_rows[0]["open"]-1
-            if abs(day_return)<TARGET:continue
-            direction="up" if day_return>0 else "down"
-            sign=1 if direction=="up" else -1
-            event_i=None
-            for i in indices:
-                if i+HORIZON_BARS>=len(rows):continue
-                hit,ambiguous,_=future_label(rows,i,sign,HORIZON_BARS)
-                if hit is True and not ambiguous:
-                    event_i=i
-                    break
-            if event_i is None:continue
-            bar=rows[event_i]
-            prior_notional=[x["volume"]*x["close"] for x in rows[max(0,event_i-144):event_i]]
-            item={"symbol":symbol,"event_time_ms":bar["time"],"event_direction":direction,
-                  "tehran_date":day,"daily_return_fraction":day_return,
-                  "daily_return_pct":round(day_return*100,4),
-                  "directional_forward_move_12h":TARGET,
-                  "median_event_notional_proxy":median(prior_notional),
-                  "daily_open":day_rows[0]["open"],"daily_close":day_rows[-1]["close"]}
-            daily.setdefault((day,direction),[]).append(item)
+            if len(day_rows)<275 or day_rows[-1]["time"]-day_rows[0]["time"]<23*3600000:continue
+            daily_ret=day_rows[-1]["close"]/day_rows[0]["open"]-1
+            daily_by_symbol[(day,symbol)]={"indices":indices,"return":daily_ret,
+                "rows":rows,"day_rows":day_rows}
+    days=sorted({day for day,_ in daily_by_symbol})
+    selected_by_day={}
+    for day in days:
+        returns=[v["return"] for (d,sym),v in daily_by_symbol.items()
+                 if d==day and sym!=btc_symbol]
+        btc=daily_by_symbol.get((day,btc_symbol))
+        regime,context=classify_market_regime(returns,
+            btc["return"] if btc else None)
+        selected_by_day[day]=(regime,context)
+    daily={}
+    for (day,symbol),info in daily_by_symbol.items():
+        if symbol==btc_symbol:continue
+        regime,context=selected_by_day[day]
+        day_return=info["return"]
+        direction="up" if day_return>0 else "down"
+        if abs(day_return)<TARGET:continue
+        if regime=="bear" and direction!="down":continue
+        if regime=="bull" and direction!="up":continue
+        if regime=="unknown":continue
+        indices=info["indices"]; rows=info["rows"]
+        sign=1 if direction=="up" else -1
+        event_i=None
+        for i in indices:
+            if i+HORIZON_BARS>=len(rows):continue
+            hit,ambiguous,_=future_label(rows,i,sign,HORIZON_BARS)
+            if hit is True and not ambiguous:
+                event_i=i;break
+        if event_i is None:continue
+        bar=rows[event_i]
+        prior_notional=[x["volume"]*x["close"] for x in rows[max(0,event_i-144):event_i]]
+        item={"symbol":symbol,"event_time_ms":bar["time"],"event_direction":direction,
+            "tehran_date":day,"daily_return_fraction":day_return,
+            "daily_return_pct":round(day_return*100,4),
+            "directional_forward_move_12h":TARGET,
+            "median_event_notional_proxy":median(prior_notional),
+            "daily_open":info["day_rows"][0]["open"],
+            "daily_close":info["day_rows"][-1]["close"],
+            "market_regime":regime,**context}
+        daily.setdefault((day,direction),[]).append(item)
     ups=[];downs=[];controls=[];used=set()
     for (day,direction),cohort in sorted(daily.items()):
         cohort.sort(key=lambda x:x["daily_return_fraction"],reverse=(direction=="up"))
         chosen=cohort[:5]
         (ups if direction=="up" else downs).extend(chosen)
-        # Keep matched quiet controls for specificity checks; they are not pump/dump cases.
         quiet=[]
-        for symbol,rows in data.items():
-            if symbol==btc_symbol:continue
-            day_indices=[i for i,x in enumerate(rows)
-                if datetime.fromtimestamp(x["time"]/1000,zone).date().isoformat()==day]
-            if not day_indices:continue
-            first,last=day_indices[0],day_indices[-1]
-            if last-first<275:continue
-            daily_ret=rows[last]["close"]/rows[first]["open"]-1
-            if abs(daily_ret)>=TARGET:continue
-            event_i=day_indices[len(day_indices)//2]
+        for (quiet_day,symbol),info in daily_by_symbol.items():
+            if quiet_day!=day or symbol==btc_symbol or abs(info["return"])>=TARGET:continue
+            rows=info["rows"];indices=info["indices"];event_i=indices[len(indices)//2]
             if event_i+HORIZON_BARS>=len(rows):continue
             up=max(x["high"]/rows[event_i]["close"]-1 for x in rows[event_i+1:event_i+HORIZON_BARS+1])
             down=min(x["low"]/rows[event_i]["close"]-1 for x in rows[event_i+1:event_i+HORIZON_BARS+1])
@@ -481,9 +502,10 @@ def select_case_control(data,btc_symbol,start_ms):
                 max(1e-12,target or 1e-12))))
             controls.append({**match,"matched_event_time_ms":case["event_time_ms"],
                 "matched_case_symbol":case["symbol"],"matched_case_direction":direction,
-                "matched_tehran_date":day})
+                "matched_tehran_date":day,"market_regime":case["market_regime"]})
             used.add((day,match["symbol"]))
     return ups,downs,controls
+
 
 def metric(rows,signal,label):
     vals=[x for x in rows if x.get(label) is not None]
@@ -674,6 +696,66 @@ def compare_pre_move_features(cases,controls,replay):
             output.extend(stage_rows)
     return output
 
+
+def build_transition_patterns(cases,controls,replay):
+    """Build causal early->late pre-move state transitions and control contrasts."""
+    features=("activity_score","directional_taker_imbalance",
+              "directional_order_pressure","relative_volume_1h",
+              "relative_trade_count_1h","rush_trade_concentration_score")
+    def state(field,value,direction):
+        if value is None:return "missing"
+        if field=="activity_score":
+            return "surge" if value>=0.70 else "elevated" if value>=0.40 else "normal"
+        if field in ("directional_taker_imbalance","directional_order_pressure"):
+            aligned=value*direction
+            return "aligned" if aligned>=0.20 else "opposed" if aligned<=-0.20 else "neutral"
+        if field in ("relative_volume_1h","relative_trade_count_1h"):
+            return "surge" if value>=3 else "elevated" if value>=1.8 else "normal"
+        return "concentrated" if value>=0.5 else "ordinary"
+    def event_pattern(symbol,direction,event_time):
+        row={"symbol":symbol,"direction":"up" if direction>0 else "down",
+             "event_time_ms":event_time}
+        signatures=[]
+        for field in features:
+            early=[];late=[]
+            for x in replay:
+                if x["symbol"]!=symbol or x["direction"]!=row["direction"]:continue
+                delta=event_time-x["timestamp_ms"]
+                if 12*3600000>=delta>6*3600000:early.append(x.get(field))
+                elif 6*3600000>=delta>0:late.append(x.get(field))
+            a=[float(v) for v in early if isinstance(v,(int,float))]
+            b=[float(v) for v in late if isinstance(v,(int,float))]
+            av=median(a);bv=median(b)
+            sa=state(field,av,direction);sb=state(field,bv,direction)
+            row[f"{field}_early_state"]=sa;row[f"{field}_late_state"]=sb
+            row[f"{field}_transition"]=f"{sa}->{sb}"
+            if sa!="missing" or sb!="missing":signatures.append(f"{field}:{sa}>{sb}")
+        row["transition_pattern"]=" | ".join(signatures) if signatures else "insufficient_data"
+        return row
+    patterns=[]
+    for case in cases:
+        patterns.append({**event_pattern(case["symbol"],1 if case["event_direction"]=="up" else -1,
+                                        case["event_time_ms"]),
+                         "sample_type":"pump_dump_case","tehran_date":case["tehran_date"],
+                         "market_regime":case["market_regime"],
+                         "daily_return_pct":case["daily_return_pct"]})
+    for control in controls:
+        patterns.append({**event_pattern(control["symbol"],1 if control["matched_case_direction"]=="up" else -1,
+                                        control["matched_event_time_ms"]),
+                         "sample_type":"matched_quiet_control","tehran_date":control["tehran_date"],
+                         "market_regime":control["market_regime"],
+                         "matched_case_symbol":control["matched_case_symbol"]})
+    counts={}
+    for p in patterns:
+        key=(p["sample_type"],p["direction"],p["market_regime"],p["transition_pattern"])
+        counts[key]=counts.get(key,0)+1
+    summary=[]
+    for (kind,direction,regime,pattern),count in sorted(counts.items(),key=lambda z:-z[1]):
+        summary.append({"sample_type":kind,"direction":direction,"market_regime":regime,
+                        "transition_pattern":pattern,"events":count})
+    return patterns,summary
+
+
 def walk_forward(rows):
     times=sorted({x["timestamp_ms"] for x in rows})
     if len(times)<500:
@@ -781,6 +863,13 @@ def main():
                 order_bins.get(symbol,{}),btc_rows,btc_ret,bins.get(btc,{}),start_ms,end_ms))
         leadup_rows=daily_top_five_leadup(daily_cases,replay)
         discovery_rows=compare_pre_move_features(daily_cases,controls,replay)
+        transition_rows,transition_summary=build_transition_patterns(daily_cases,controls,replay)
+        with (OUT/"indicator_state_transitions.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(transition_rows[0]) if transition_rows else ["sample_type","direction","transition_pattern"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(transition_rows)
+        with (OUT/"discovered_transition_patterns.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(transition_summary[0]) if transition_summary else ["sample_type","direction","market_regime","transition_pattern","events"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(transition_summary)
         with (OUT/"daily_top_five_feature_discovery.csv").open("w",newline="",encoding="utf-8") as f:
             fields=list(discovery_rows[0]) if discovery_rows else ["direction","stage","feature"]
             writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(discovery_rows)
@@ -831,11 +920,15 @@ def main():
             "daily_top_five_case_count":len(daily_cases),
             "daily_top_five_feature_leadup_rows":len(leadup_rows),
             "daily_top_five_feature_discovery_rows":len(discovery_rows),
+            "indicator_state_transition_rows":len(transition_rows),
+            "discovered_transition_pattern_count":len(transition_summary),
             "study_days":study_days,
             "daily_mover_filter":"completed Tehran calendar day return >= +10% or <= -10%; top five per direction; event timestamp is earliest in-day 12h forward first-touch of +/-10%.",
             "matched_quiet_controls":controls,
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
+            "market_regime_method":"Bear: BTC Tehran-day return <= -3% and at least 65% of crypto futures contracts down; bull: BTC >= +3% and at least 65% up; otherwise neutral. Bear days select down movers only; bull days up movers only; neutral days both directions.",
+            "transition_pattern_method":"For each case/control, compare medians of first six hours versus last six hours of the 12h pre-event window; encode activity, directional taker/order pressure, relative volume/trade count and large-trade concentration as state transitions. Patterns are descriptive until out-of-sample validation.",
             "daily_top_five_feature_discovery":{
                 "rows":len(discovery_rows),
                 "description":"Per-event medians for case versus matched quiet controls, split by pre-move stage. Robust effect sizes are ranked only when at least ten independent case events and ten controls exist. These remain research candidates, not validated production weights."
