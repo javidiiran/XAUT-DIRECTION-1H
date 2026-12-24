@@ -1,5 +1,5 @@
 from research.kraken_weekly_walkforward import (
-    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract
+    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control
 )
 
 
@@ -95,3 +95,29 @@ def test_order_event_aggregation_distinguishes_placements_and_cancellations():
     assert item["place_count"] == 2
     assert item["cancel_count"] == 1
     assert item["signed_order_pressure"] > 0
+
+
+def test_select_case_control_picks_top_five_per_tehran_day_and_direction():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    start = int(datetime(2026, 12, 20, 0, 0, tzinfo=ZoneInfo("Asia/Tehran")).timestamp()*1000)
+    data = {"PF_XBTUSD": _bars([100.0]*400)}
+    # Build six up and six down movers on the same day. Each candidate has
+    # a distinct first 12h forward excursion, while quiet controls stay below 10%.
+    for i in range(6):
+        up = [100.0]*400
+        down = [100.0]*400
+        for k in range(1,145):
+            up[145+k] = 100.0*(1+(0.11+i*0.01)*k/144)
+            down[145+k] = 100.0*(1-(0.11+i*0.01)*k/144)
+        data[f"PF_UP{i}"] = _bars(up)
+        data[f"PF_DOWN{i}"] = _bars(down)
+    quiet=[100.0]*400
+    data["PF_QUIET"]=_bars(quiet)
+    ups,downs,controls=select_case_control(data,"PF_XBTUSD",start)
+    assert len(ups)==5
+    assert len(downs)==5
+    assert len({x["symbol"] for x in ups})==5
+    assert len({x["symbol"] for x in downs})==5
+    assert all(x["directional_forward_move_12h"]>=0.10 for x in ups+downs)
+    assert controls
