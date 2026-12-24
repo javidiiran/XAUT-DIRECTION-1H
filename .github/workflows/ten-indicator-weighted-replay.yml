@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   weighted-ten-indicator-replay:
-    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '2e26e31785dcda9383a0035c6a43389717e4cc30' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
