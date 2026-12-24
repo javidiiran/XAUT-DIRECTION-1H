@@ -70,3 +70,43 @@ def test_trade_and_order_aggregates_align_to_candle_timestamps():
     ])
     assert order_bins[300_000]["placed_buy"] == 100.0
     assert order_bins[600_000]["cancel_sell"] == 200.0
+
+
+
+def test_hourly_indicator_reconstruction_uses_timestamped_buckets():
+    from research.ten_indicator_weighted_replay import (
+        aggregate_orders, aggregate_trades, hour_values,
+    )
+
+    candles = []
+    trade_rows = []
+    order_rows = []
+    for i in range(700):
+        stamp = i * 300_000
+        close = 100.0 + i * 0.01
+        candles.append({
+            "time": stamp, "open": close, "high": close + 1.0,
+            "low": close - 1.0, "close": close, "volume": 10.0,
+        })
+        for n in range(10):
+            side = "buy" if n < 7 else "sell"
+            trade_rows.append((stamp + 1_000 + n, side, 1.0, 100.0))
+        for n in range(10):
+            if n < 7:
+                order_rows.append((stamp + 2_000 + n, "place", "buy", 1.0, 100.0))
+            else:
+                order_rows.append((stamp + 2_000 + n, "cancel", "sell", 1.0, 100.0))
+
+    values = hour_values(
+        candles, aggregate_trades(trade_rows), aggregate_orders(order_rows),
+        end_idx=650, direction=1,
+    )
+    assert values is not None
+    assert values["trade_count_delta"] == 120
+    assert values["cvd"] > 0
+    assert values["order_book_imbalance"] == 1.0
+    assert values["liquidity_pulling"] == 1.0
+    assert math.isclose(values["buy_sell_volume_ratio"], 7 / 3, rel_tol=1e-12)
+    assert values["rvol"] == 120.0
+    assert values["vpin"] is not None
+    assert values["atr_expansion"] > 0
