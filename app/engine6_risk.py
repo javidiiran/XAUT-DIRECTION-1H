@@ -308,8 +308,8 @@ class RiskClassificationEngine:
                 continue
             # Tightened evidence thresholds: exceptional participation plus
             # strong directional flow and independent corroboration are mandatory.
-            if (not extreme_participation or activity_score is None or activity_score < 0.35
-                    or flow_score is None or flow_score < 0.65):
+            if (not extreme_participation or activity_score is None or activity_score < 0.40
+                    or flow_score is None or flow_score < 0.70):
                 continue
             # At least one second, non-price confirmation must support the
             # activity+signed-flow pair: L2 OFI, OI/derivatives, or toxicity context.
@@ -317,7 +317,7 @@ class RiskClassificationEngine:
                 isinstance(value, (int, float)) and value >= 0.60
                 for value in (oi_score, self._toxicity_context(fv))
             ) or isinstance(fv.get("ofi"), (int, float)) and float(fv["ofi"]) * direction > 0
-            if confirmations < 2 or not supporting:
+            if confirmations < 3 or not supporting:
                 continue
             weights = {"price_path": 0.30, "activity": 0.23, "order_flow": 0.27,
                        "derivatives": 0.08, "toxicity_context": 0.04,
@@ -411,25 +411,22 @@ class RiskClassificationEngine:
 
     @staticmethod
     def rank_candidates(events):
-        """Return only the top ten qualified candidates independently in each direction."""
+        """Return every candidate that passes the evidence gates; rank without a count cap."""
         candidates = []
         for event in events:
             candidate = event.evidence.get("continuation_candidate", {})
             if candidate.get("eligible"):
                 candidates.append({"symbol": event.symbol, **candidate})
-        selected = []
         for direction in ("up", "down"):
             directional = sorted(
                 (x for x in candidates if x.get("direction") == direction),
-                key=lambda x: x["ranking_score"], reverse=True)[:10]
+                key=lambda x: x["ranking_score"], reverse=True)
             for rank, candidate in enumerate(directional, 1):
                 candidate["directional_market_rank"] = rank
-                candidate["top_ten_daily_leader"] = True
+                candidate["top_ten_daily_leader"] = rank <= 10
                 candidate["top_five_indicator_leader"] = rank <= 5
-                candidate["qualified_directional_pool_size"] = sum(
-                    1 for x in candidates if x.get("direction") == direction)
-                selected.append(candidate)
-        selected.sort(key=lambda x: (
+                candidate["qualified_directional_pool_size"] = len(directional)
+        candidates.sort(key=lambda x: (
             0 if x.get("direction") == "up" else 1,
             x.get("directional_market_rank", 10**9)))
-        return selected
+        return candidates
