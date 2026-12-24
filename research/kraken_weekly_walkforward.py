@@ -266,7 +266,6 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
             relative=clamp(math.log2(max(1.0,rel1/btc_rel_volume))/math.log2(3.0))
             activity=0.80*activity+0.20*relative
         past3=bar["close"]/candles[i-36]["close"]-1
-        pre_move=abs(past3)<0.02
         btc_now=btc_by_time.get(ts); btc1=btc_by_time.get(ts-12*BAR_MS); btc4=btc_by_time.get(ts-48*BAR_MS)
         br1=btc_now["close"]/btc1["close"]-1 if btc_now and btc1 and btc1["close"] else None
         br4=btc_now["close"]/btc4["close"]-1 if btc_now and btc4 and btc4["close"] else None
@@ -276,6 +275,18 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
         btc_trade=btc_trade_bins.get(ts,{})
         btc_imbalance=btc_trade.get("imbalance")
         for direction,label in ((1,"up"),(-1,"down")):
+            directional_initial_move=direction*past3
+            # Allow an early directional move up to +5%; tolerate up to 2% counter-move.
+            # The forward target remains +10% from this decision price over the next 12h.
+            early_move_eligible=(-0.02 <= directional_initial_move <= 0.05)
+            if directional_initial_move < 0:
+                initial_move_stage="counter_move"
+            elif directional_initial_move <= 0.02:
+                initial_move_stage="0_2pct"
+            elif directional_initial_move <= 0.05:
+                initial_move_stage="2_5pct"
+            else:
+                initial_move_stage="over_5pct"
             flow=clamp((imbalance*direction+0.10)/0.70) if imbalance is not None else None
             if activity is None or flow is None:continue
             expected=beta*br1 if beta is not None and br1 is not None else None
@@ -290,7 +301,7 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
             extreme=(strongest_ratio is not None and strongest_ratio>=2.5) or (
                 strongest_ratio is not None and strongest_ratio>=1.8
                 and strongest_z is not None and strongest_z>=3.0)
-            eligible=pre_move and extreme and activity>=0.30 and flow>=0.62
+            eligible=early_move_eligible and extreme and activity>=0.30 and flow>=0.62
             orders_aligned=(order_pressure is not None and order_pressure*direction>=0.20)
             orders_confirmed=eligible and orders_aligned
             score_no_btc=100*(0.46*activity+0.54*flow)
@@ -311,9 +322,12 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
                 "btc_return_1h":br1,"btc_return_4h":br4,"btc_beta_12h":beta,
                 "btc_correlation_12h":corr,"relative_strength_residual_1h":residual,
                 "btc_relative_volume_1h":btc_rel_volume,"btc_taker_imbalance":btc_imbalance,
-                "btc_context_score":btc_score,"past_return_3h":past3,"pre_move":pre_move,
+                "btc_context_score":btc_score,"past_return_3h":past3,
+                "directional_initial_move_3h":directional_initial_move,
+                "initial_move_stage":initial_move_stage,
+                "early_move_eligible":early_move_eligible,"pre_move":early_move_eligible,
                 "candidate_score_no_btc":score_no_btc,"candidate_score":score,
-                "activity_only":pre_move and activity>=0.45,
+                "activity_only":early_move_eligible and activity>=0.45,
                 "activity_plus_flow":eligible,"activity_flow_orders":orders_confirmed,
                 "daily_candidate":orders_confirmed,**labels})
     return out
@@ -338,12 +352,21 @@ def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
             extreme=strongest>=2.5 or (strongest>=1.8 and z is not None and z>=3.0)
             past1=bar["close"]/candles[i-12]["close"]-1
             past3=bar["close"]/candles[i-36]["close"]-1
-            pre_move=abs(past3)<0.02
             if abs(past1)<0.001:continue
             direction=1 if past1>0 else -1
+            directional_initial_move=direction*past3
+            early_move_eligible=(-0.02 <= directional_initial_move <= 0.05)
+            if directional_initial_move < 0:
+                initial_move_stage="counter_move"
+            elif directional_initial_move <= 0.02:
+                initial_move_stage="0_2pct"
+            elif directional_initial_move <= 0.05:
+                initial_move_stage="2_5pct"
+            else:
+                initial_move_stage="over_5pct"
             btc_now=btc_by.get(ts); btc_old=btc_by.get(ts-12*BAR_MS)
             btc1=btc_now["close"]/btc_old["close"]-1 if btc_now and btc_old and btc_old["close"] else None
-            signal=pre_move and extreme and activity>=0.30
+            signal=early_move_eligible and extreme and activity>=0.30
             labels={}; ambiguous=False
             for hours in (3,6,12):
                 y,amb,minutes=future_label(candles,i,direction,hours*12)
@@ -355,7 +378,10 @@ def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
                 "direction":"up" if direction>0 else "down",
                 "activity_score":activity,"strongest_relative_activity":strongest,
                 "activity_robust_z":z,"extreme_participation":extreme,
-                "past_return_1h":past1,"past_return_3h":past3,"pre_move":pre_move,
+                "past_return_1h":past1,"past_return_3h":past3,
+                "directional_initial_move_3h":directional_initial_move,
+                "initial_move_stage":initial_move_stage,
+                "early_move_eligible":early_move_eligible,"pre_move":early_move_eligible,
                 "btc_return_1h":btc1,"candidate_score":100*activity,
                 "candidate_score_no_btc":100*activity,
                 "activity_only":signal,"activity_plus_flow":False,
@@ -517,6 +543,19 @@ def _summarize_split(subset):
     return report
 
 
+def stage_analysis(rows, signal):
+    """12h continuation performance by directional move already made at decision time."""
+    result={}
+    for stage in ("counter_move","0_2pct","2_5pct","over_5pct"):
+        subset=[x for x in rows if x.get("initial_move_stage")==stage]
+        result[stage]={
+            "rows":len(subset),
+            "signals":sum(bool(x.get(signal)) for x in subset),
+            "forward_12h":metric(subset,signal,"hit_12h"),
+        }
+    return result
+
+
 def walk_forward(rows):
     times=sorted({x["timestamp_ms"] for x in rows})
     if len(times)<500:
@@ -654,6 +693,12 @@ def main():
             "btc_contract":btc,"up_movers":ups,"down_movers":downs,"matched_quiet_controls":controls,
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
+            "initial_move_stage_analysis":{
+                "full_universe_volume_only":stage_analysis(volume_rows,"activity_only"),
+                "selected_event_activity_plus_flow":stage_analysis(replay,"activity_plus_flow"),
+                "definition":"Directional 3h move at decision: counter_move=-2% to 0%; 0_2pct=0% to 2%; 2_5pct=2% to 5%; over_5pct>5%. The forward +10% target is measured from the decision close over the next 12h.",
+                "eligible_early_range":"-2% counter-move through +5% in signal direction"
+            },
             "limitations":["5m OHLC trade candles cover the full currently tradeable PF/PI universe.",
               "Taker executions and public order events are reconstructed only in 12-hour pre-event windows for selected movers and matched quiet controls; BTC is conditioned through its full candle history.",
             "Public order-event pressure is a placement/cancellation proxy, not a full reconstructed L2 order book.",
