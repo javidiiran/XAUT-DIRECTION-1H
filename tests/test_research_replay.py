@@ -105,12 +105,12 @@ def test_select_case_control_retains_all_daily_movers_and_matches_controls():
     for row in data["PF_XBTUSD"]:
         row["time"] += start
     # Build six up and six down movers on the same Tehran day. The daily
-    # close/open return exceeds 10%; quiet controls remain below the threshold.
+    # close/open return exceeds the default 15% cohort threshold; quiet controls remain below it.
     for i in range(6):
         up = [100.0]*300
         down = [100.0]*300
         for k in range(1,145):
-            up[145+k] = 100.0*(1+(0.11+i*0.01)*k/144)
+            up[145+k] = 100.0*(1+(0.16+i*0.01)*k/144)
             down[145+k] = 100.0*(1-(0.11+i*0.01)*k/144)
         data[f"PF_UP{i}"] = _bars(up)
         data[f"PF_DOWN{i}"] = _bars(down)
@@ -128,8 +128,8 @@ def test_select_case_control_retains_all_daily_movers_and_matches_controls():
     assert len(top_five_daily_cases(ups))==5
     assert len(top_five_daily_cases(downs))==5
     assert all(x["day_end_ms"]>x["day_start_ms"] for x in ups+downs)
-    assert all(abs(x["daily_return_pct"])>=10 for x in ups+downs)
-    assert all(abs(x["intraday_threshold_crossing_pct"])>=10 for x in ups+downs)
+    assert all(abs(x["daily_return_pct"])>=15 for x in ups+downs)
+    assert all(abs(x["intraday_threshold_crossing_pct"])>=15 for x in ups+downs)
     assert all("directional_forward_move_12h" not in x for x in ups+downs)
     assert controls
 
