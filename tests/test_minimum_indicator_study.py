@@ -1,5 +1,5 @@
 from research.run_minimum_indicator_study import (
-    early_row, event_metric, first_per_event, load_events_strict,
+    early_row, event_metric, first_per_event, load_events_strict, write_early_move_outputs,
 )
 
 
@@ -62,3 +62,52 @@ def test_complete_discovery_artifact_keeps_up_and_down_cases_separate():
     assert [(x["symbol"], x["direction"], x["sample_type"]) for x in events] == [
         ("PF_AUSD", "up", "case"), ("PF_BUSD", "down", "case")
     ]
+
+
+
+def test_early_move_export_tracks_first_half_percent_to_five_percent(tmp_path):
+    import csv
+
+    fields = [
+        "event_id", "symbol", "direction", "timestamp_ms", "sample_type",
+        "tehran_date", "daily_return_pct", "daily_open", "day_start_ms",
+        "daily_directional_move_pct", "daily_directional_excursion_pct",
+        "rvol_ratio",
+    ]
+    rows = []
+    for ts, move, excursion, ratio in [
+        (0, 0.1, 0.2, 0.8),
+        (60_000, 0.6, 0.7, 1.1),
+        (120_000, 1.8, 2.0, 1.4),
+        (180_000, 4.5, 5.1, 1.8),
+    ]:
+        rows.append({
+            "event_id": "event-a", "symbol": "PF_TESTUSD", "direction": "up",
+            "timestamp_ms": ts, "sample_type": "case", "tehran_date": "2026-12-01",
+            "daily_return_pct": "18", "daily_open": "100", "day_start_ms": "0",
+            "daily_directional_move_pct": str(move),
+            "daily_directional_excursion_pct": str(excursion),
+            "rvol_ratio": str(ratio),
+        })
+    with (tmp_path / "ten_indicator_weighted_rows.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    result = write_early_move_outputs(tmp_path)
+    assert result["events_total"] == 1
+    assert result["events_complete"] == 1
+    assert result["raw_early_rows"] == 4
+
+    with (tmp_path / "event_early_move_0_5pct.csv").open(newline="") as handle:
+        exported = list(csv.DictReader(handle))
+    assert [row["early_window_phase"] for row in exported] == [
+        "pre_move_60m", "move_0_2pct", "move_0_2pct", "move_2_5pct"
+    ]
+
+    with (tmp_path / "event_early_move_feature_stages.csv").open(newline="") as handle:
+        stages = list(csv.DictReader(handle))
+    rvol = [row for row in stages if row["feature"] == "rvol"]
+    assert {row["stage"] for row in rvol} == {
+        "pre_move_60m", "move_0_2pct", "move_2_5pct"
+    }
