@@ -390,71 +390,67 @@ def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
 
 
 def select_case_control(data,btc_symbol,start_ms):
-    movers=[]; quiet=[]
+    """Select the five strongest +10% 12h continuation cases per Tehran day/direction."""
+    zone=ZoneInfo("Asia/Tehran")
+    daily_best={}
+    quiet_by_day={}
     for symbol,rows in data.items():
         if symbol==btc_symbol or len(rows)<HORIZON_BARS+145:continue
-        maxup=maxdown=0.0; up_event=down_event=None
-        first_index=next((i for i in range(145,len(rows)-HORIZON_BARS) if rows[i]["time"]>=start_ms),None)
-        if first_index is None:continue
-        for i in range(first_index,len(rows)-HORIZON_BARS):
-            base=rows[i]["close"]; fut=rows[i+1:i+HORIZON_BARS+1]
-            future_up=max(x["high"]/base-1 for x in fut)
-            future_down=min(x["low"]/base-1 for x in fut)
-            maxup=max(maxup,future_up); maxdown=min(maxdown,future_down)
-            if up_event is None and future_up>=TARGET:up_event=rows[i]["time"]
-            if down_event is None and future_down<=-TARGET:down_event=rows[i]["time"]
-        event_times=[x for x in (up_event,down_event) if x is not None]
-        reference_time=min(event_times) if event_times else None
-        pre_event=[x for x in rows if reference_time is not None
-                   and reference_time-12*3600000<=x["time"]<reference_time]
-        notional=median([x["volume"]*x["close"] for x in pre_event])
-        item={"symbol":symbol,"max_forward_up_12h":maxup,"max_forward_down_12h":maxdown,
-              "up_event_time_ms":up_event,"down_event_time_ms":down_event,
-              "event_time_ms":reference_time,"median_event_notional_proxy":notional}
-        (movers if maxup>=TARGET or maxdown<=-TARGET else quiet).append(item)
-    up_items=[]
-    for x in movers:
-        if x["max_forward_up_12h"]<TARGET:continue
-        event_time=x["up_event_time_ms"]
-        pre=[r for r in data[x["symbol"]] if event_time-12*3600000<=r["time"]<event_time]
-        up_items.append({**x,"event_time_ms":event_time,"event_direction":"up",
-                         "median_event_notional_proxy":median([r["volume"]*r["close"] for r in pre])})
-    down_items=[]
-    for x in movers:
-        if x["max_forward_down_12h"]>-TARGET:continue
-        event_time=x["down_event_time_ms"]
-        pre=[r for r in data[x["symbol"]] if event_time-12*3600000<=r["time"]<event_time]
-        down_items.append({**x,"event_time_ms":event_time,"event_direction":"down",
-                           "median_event_notional_proxy":median([r["volume"]*r["close"] for r in pre])})
-    ups=sorted(up_items,key=lambda x:x["max_forward_up_12h"],reverse=True)[:10]
-    downs=sorted(down_items,key=lambda x:x["max_forward_down_12h"])[:4]
-    used={x["symbol"] for x in ups+downs}; controls=[]
-    for case in ups+downs:
-        target=case["median_event_notional_proxy"] or 0
-        pool=[]
-        for candidate in quiet:
-            if candidate["symbol"] in used:continue
-            if candidate["symbol"].split("_",1)[0]!=case["symbol"].split("_",1)[0]:continue
-            event_time=case["event_time_ms"]
-            pre=[x for x in data[candidate["symbol"]]
-                 if event_time-12*3600000<=x["time"]<event_time]
-            notional=median([x["volume"]*x["close"] for x in pre])
-            pool.append({**candidate,"median_event_notional_proxy":notional})
-        if not pool:
-            for candidate in quiet:
-                if candidate["symbol"] in used:continue
-                event_time=case["event_time_ms"]
-                pre=[x for x in data[candidate["symbol"]]
-                     if event_time-12*3600000<=x["time"]<event_time]
-                notional=median([x["volume"]*x["close"] for x in pre])
-                pool.append({**candidate,"median_event_notional_proxy":notional})
-        if not pool:break
-        match=min(pool,key=lambda x:abs(math.log(max(1e-12,x["median_event_notional_proxy"] or 1e-12)/
-                                                   max(1e-12,target or 1e-12))))
-        controls.append({**match,"matched_event_time_ms":case["event_time_ms"],
-                         "matched_case_symbol":case["symbol"],
-                         "matched_case_direction":case["event_direction"]})
-        used.add(match["symbol"])
+        for i in range(145,len(rows)-HORIZON_BARS):
+            bar=rows[i]; ts=bar["time"]
+            if ts<start_ms:continue
+            future=rows[i+1:i+HORIZON_BARS+1]
+            if len(future)!=HORIZON_BARS or any(
+                future[k]["time"]-future[k-1]["time"]!=BAR_MS for k in range(1,len(future))
+            ) or future[0]["time"]-bar["time"]!=BAR_MS:
+                continue
+            base=bar["close"]
+            if base<=0:continue
+            up=max(x["high"]/base-1 for x in future)
+            down=min(x["low"]/base-1 for x in future)
+            day=datetime.fromtimestamp(ts/1000,zone).date().isoformat()
+            notionals=[x["volume"]*x["close"] for x in rows[max(0,i-144):i]]
+            notional=median(notionals)
+            for direction,move in (("up",up),("down",abs(down))):
+                item={"symbol":symbol,"event_time_ms":ts,"event_direction":direction,
+                      "max_forward_up_12h":up,"max_forward_down_12h":down,
+                      "directional_forward_move_12h":move,
+                      "median_event_notional_proxy":notional,"tehran_date":day}
+                key=(day,direction,symbol)
+                previous=daily_best.get(key)
+                if previous is None or move>previous["directional_forward_move_12h"]:
+                    daily_best[key]=item
+            quiet_by_day.setdefault(day,{})
+            if up<TARGET and down>-TARGET:
+                prior=quiet_by_day[day].get(symbol)
+                quiet_item={"symbol":symbol,"event_time_ms":ts,
+                    "max_forward_up_12h":up,"max_forward_down_12h":down,
+                    "median_event_notional_proxy":notional,"tehran_date":day}
+                if prior is None or max(up,abs(down))<max(
+                    prior["max_forward_up_12h"],abs(prior["max_forward_down_12h"])):
+                    quiet_by_day[day][symbol]=quiet_item
+    ups=[];downs=[];controls=[];used=set()
+    for day in sorted({key[0] for key in daily_best}):
+        for direction in ("up","down"):
+            cohort=[x for (d,dr,_),x in daily_best.items()
+                    if d==day and dr==direction and x["directional_forward_move_12h"]>=TARGET]
+            cohort.sort(key=lambda x:x["directional_forward_move_12h"],reverse=(direction=="up"))
+            chosen=cohort[:5]
+            (ups if direction=="up" else downs).extend(chosen)
+            quiet=list(quiet_by_day.get(day,{}).values())
+            for case in chosen:
+                target=case["median_event_notional_proxy"] or 0
+                pool=[x for x in quiet if (day,x["symbol"]) not in used
+                      and x["symbol"].split("_",1)[0]==case["symbol"].split("_",1)[0]]
+                if not pool:
+                    pool=[x for x in quiet if (day,x["symbol"]) not in used]
+                if not pool:continue
+                match=min(pool,key=lambda x:abs(math.log(max(1e-12,x["median_event_notional_proxy"] or 1e-12)/
+                                                           max(1e-12,target or 1e-12))))
+                controls.append({**match,"matched_event_time_ms":case["event_time_ms"],
+                    "matched_case_symbol":case["symbol"],"matched_case_direction":direction,
+                    "matched_tehran_date":day})
+                used.add((day,match["symbol"]))
     return ups,downs,controls
 
 def metric(rows,signal,label):
@@ -613,7 +609,8 @@ def main():
         btc=next((s for s in ("PF_XBTUSD","PI_XBTUSD") if s in data),None)
         if btc is None:raise RuntimeError("BTC Futures candles unavailable")
         ups,downs,controls=select_case_control(data,btc,start_ms)
-        selected=sorted({btc,*(x["symbol"] for x in ups+downs+controls)})
+        daily_cases=ups+downs
+        selected=sorted({btc,*(x["symbol"] for x in daily_cases+controls)})
         print(f"Case-control selection: up={len(ups)}, down={len(downs)}, quiet_controls={len(controls)}; execution symbols={len(selected)}",flush=True)
         # Fetch taker executions only in each selected event's 12h pre-move window.
         # This is the period needed to test early-warning features and avoids paging
@@ -667,6 +664,9 @@ def main():
         for h in (3,6,12):
             event_study[f"selected_event_sample_activity_flow_{h}h"]=metric(replay,"activity_plus_flow",f"hit_{h}h")
             event_study[f"selected_event_sample_activity_flow_orders_{h}h"]=metric(replay,"activity_flow_orders",f"hit_{h}h")
+        with (OUT/"daily_top_five_cases.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(daily_cases[0]) if daily_cases else ["tehran_date","symbol","event_direction"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(daily_cases)
         with (OUT/"volume_only_full_universe.csv").open("w",newline="",encoding="utf-8") as f:
             writer=csv.DictWriter(f,fieldnames=list(volume_rows[0]) if volume_rows else ["symbol"])
             writer.writeheader();writer.writerows(volume_rows)
@@ -690,7 +690,8 @@ def main():
         report={"window_utc":{"start":datetime.fromtimestamp(start_ms/1000,timezone.utc).isoformat(),
                               "end":datetime.fromtimestamp(end_ms/1000,timezone.utc).isoformat()},
             "universe":{"tradeable_contracts":len(contracts),"downloaded":len(data),"failures":failures},
-            "btc_contract":btc,"up_movers":ups,"down_movers":downs,"matched_quiet_controls":controls,
+            "btc_contract":btc,"daily_top_five_up_cases":ups,"daily_top_five_down_cases":downs,
+            "daily_top_five_case_count":len(daily_cases),"matched_quiet_controls":controls,
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
             "initial_move_stage_analysis":{
@@ -710,7 +711,8 @@ def main():
               "Same-5m-bar double target touches are excluded as ambiguous.",
               "Contracts no longer tradeable today may be absent from this retrospective universe."]}
         (OUT/"walk_forward_report.json").write_text(json.dumps(report,indent=2,allow_nan=False),encoding="utf-8")
-        lines=["# Kraken Futures seven-day case-control replay","",
+        lines=["# Kraken Futures daily top-five case-control replay","",
+            f"Daily case count: {len(daily_cases)} (up={len(ups)}, down={len(downs)}); top five per Tehran day and direction.","",
             f"UTC window: {report['window_utc']['start']} — {report['window_utc']['end']}","",
             f"Universe: {len(contracts)} current PF/PI contracts; {len(data)} candle histories downloaded; {len(failures)} failures.",
             f"BTC contract: {btc}","","## Up movers",json.dumps(ups,indent=2),"",
@@ -722,7 +724,7 @@ def main():
             "## Limitations",*[f"- {x}" for x in report["limitations"]]]
         (OUT/"walk_forward_report.md").write_text("\n".join(lines),encoding="utf-8")
         print(json.dumps({"window_utc":report["window_utc"],"universe":report["universe"],
-            "up_movers":ups,"down_movers":downs,"controls":controls,
+            "daily_top_five_up_cases":ups,"daily_top_five_down_cases":downs,"controls":controls,
             "full_universe_volume_walk_forward":wf,"event_taker_flow_study":event_study,
             "execution_coverage":coverage},indent=2))
 
