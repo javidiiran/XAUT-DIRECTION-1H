@@ -1,5 +1,5 @@
 from research.kraken_weekly_walkforward import (
-    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control, daily_top_five_leadup
+    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control, daily_top_five_leadup, compare_pre_move_features
 )
 
 
@@ -137,3 +137,21 @@ def test_daily_top_five_leadup_summarizes_predecision_stages_only():
     assert early["observations"]==1
     assert early["activity_score_median"]==0.8
     assert all(x["observations"]==0 for x in rows if x["stage"]!="0_2pct")
+
+
+def test_feature_discovery_compares_directional_pre_move_cases_with_controls():
+    case={"symbol":"PF_CASE","event_direction":"up","event_time_ms":12*3600000}
+    control={"symbol":"PF_CONTROL","matched_case_direction":"up",
+             "matched_event_time_ms":12*3600000}
+    replay=[
+        {"symbol":"PF_CASE","direction":"up","timestamp_ms":11*3600000,
+         "initial_move_stage":"0_2pct","activity_score":0.9},
+        {"symbol":"PF_CONTROL","direction":"up","timestamp_ms":11*3600000,
+         "initial_move_stage":"0_2pct","activity_score":0.3},
+    ]
+    rows=compare_pre_move_features([case],[control],replay)
+    activity=next(x for x in rows if x["direction"]=="up"
+                  and x["stage"]=="0_2pct" and x["feature"]=="activity_score")
+    assert activity["case_observations"]==1
+    assert activity["control_observations"]==1
+    assert abs(activity["median_difference"]-0.6)<1e-12
