@@ -29,7 +29,7 @@ HOUR_BARS = 12
 DAY_BARS = 288
 PRE_EVENT_MS = 12 * 3_600_000
 POST_EVENT_MS = 12 * 3_600_000
-FETCH_BACK_MS = 50 * 3_600_000
+FETCH_BACK_MS = 62 * 3_600_000
 FETCH_FORWARD_MS = 24 * 3_600_000
 WEIGHTS = {
     "large_trade_volume": 0.12,
@@ -356,17 +356,26 @@ def build_event_rows(event, candles, trade_bins, order_bins):
 
 
 def add_pass_thresholds(rows):
-    times = sorted({x["timestamp_ms"] for x in rows})
-    if not times:
-        return {"train_cutoff_ms": None, "test_rows": 0}
-    cutoff = times[max(0, min(len(times) - 1, int(len(times) * 0.70)))]
-    train = [x for x in rows if x["timestamp_ms"] < cutoff]
-    test = [x for x in rows if x["timestamp_ms"] >= cutoff]
+    event_times = sorted({x["event_time_ms"] for x in rows})
+    if len(event_times) < 4:
+        raise RuntimeError("Too few independent event timestamps for a purged train/test split")
+    cutoff = event_times[max(1, min(len(event_times) - 2, int(len(event_times) * 0.70)))]
+    purge_ms = 12 * 3_600_000
+    train = [x for x in rows if x["event_time_ms"] < cutoff - purge_ms]
+    test = [x for x in rows if x["event_time_ms"] >= cutoff + purge_ms]
+    if not train or not test:
+        raise RuntimeError("Purged event-level split left an empty training or test set")
     thresholds = {}
     global_thresholds = {}
-    for indicator in WEIGHTS:
-        vals = [x.get(indicator + "_ratio") for x in train]
-        global_thresholds[indicator] = percentile(vals, 0.80)
+    score_thresholds = {}
+    for direction in ("up", "down"):
+        global_thresholds[direction] = {}
+        for indicator in WEIGHTS:
+            vals = [x.get(indicator + "_ratio") for x in train if x["direction"] == direction]
+            global_thresholds[direction][indicator] = percentile(vals, 0.80)
+        scores = [x.get("score_available_9_pct") for x in train
+                  if x["direction"] == direction and x.get("score_available_9_pct") is not None]
+        score_thresholds[direction] = percentile(scores, 0.90)
     for symbol in sorted({x["symbol"] for x in rows}):
         for direction in ("up", "down"):
             subset = [x for x in train if x["symbol"] == symbol and x["direction"] == direction]
@@ -374,7 +383,7 @@ def add_pass_thresholds(rows):
                 vals = [x.get(indicator + "_ratio") for x in subset]
                 thresholds[(symbol, direction, indicator)] = (
                     percentile(vals, 0.80) if len([v for v in vals if v is not None]) >= 20
-                    else global_thresholds[indicator]
+                    else global_thresholds[direction][indicator]
                 )
     for row in rows:
         passed = []
@@ -385,8 +394,11 @@ def add_pass_thresholds(rows):
                 passed.append(indicator)
         row["indicators_passed"] = len(passed)
         row["passed_indicators"] = "|".join(passed)
-    return {"train_cutoff_ms": cutoff, "train_rows": len(train), "test_rows": len(test),
+    return {"train_cutoff_event_ms": cutoff, "purge_hours": 12,
+            "test_start_event_ms": cutoff + purge_ms,
+            "train_rows": len(train), "test_rows": len(test),
             "global_80th_percentile_thresholds": global_thresholds,
+            "score_90th_percentile_thresholds": score_thresholds,
             "per_coin_direction_threshold_count": len(thresholds)}
 
 
@@ -406,8 +418,8 @@ def metric(subset, predicate):
 
 
 def summarize(rows, split_info):
-    test = [x for x in rows if split_info["train_cutoff_ms"] is not None
-            and x["timestamp_ms"] >= split_info["train_cutoff_ms"]]
+    test = [x for x in rows if split_info["test_start_event_ms"] is not None
+            and x["event_time_ms"] >= split_info["test_start_event_ms"]]
     result = {"split": split_info, "test_rows": len(test), "directions": {}}
     for direction in ("up", "down"):
         subset = [x for x in test if x["direction"] == direction and x["event_phase"] == "before"]
@@ -415,10 +427,9 @@ def summarize(rows, split_info):
             "early_pre_event_rows": len(subset),
             "baseline": metric(subset, lambda _x: True),
             "score_top_decile": metric(subset, lambda x: x.get("score_available_9_pct") is not None
-                                       and x["score_available_9_pct"] >= percentile(
-                                           [z.get("score_available_9_pct") for z in
-                                            test if z["direction"] == direction
-                                            and z.get("score_available_9_pct") is not None], 0.90)),
+                                       and split_info["score_90th_percentile_thresholds"].get(direction) is not None
+                                       and x["score_available_9_pct"] >=
+                                       split_info["score_90th_percentile_thresholds"][direction]),
             "pass_count": {},
             "individual_indicators": {},
             "phase_comparison": {},
@@ -430,7 +441,8 @@ def summarize(rows, split_info):
         for indicator in WEIGHTS:
             direction_result["individual_indicators"][indicator] = metric(
                 subset, lambda x, indicator=indicator: x.get(indicator + "_ratio") is not None
-                and x[indicator + "_ratio"] >= split_info["global_80th_percentile_thresholds"].get(indicator, float("inf")))
+                and x[indicator + "_ratio"] >=
+                split_info["global_80th_percentile_thresholds"].get(direction, {}).get(indicator, float("inf")))
         for phase in ("before", "at", "after"):
             phase_rows = [x for x in test if x["direction"] == direction and x["event_phase"] == phase]
             direction_result["phase_comparison"][phase] = {
@@ -512,7 +524,7 @@ def main():
     split_info = add_pass_thresholds(all_rows)
     summary = summarize(all_rows, split_info)
     summary.update({
-        "method": "event-centred replay; first 70% of decision timestamps for per-coin/direction 80th-percentile pass thresholds; final 30% held out",
+        "method": "event-centred replay; event-level chronological 70/30 split with 12h purge; per-coin/direction 80th-percentile pass thresholds and training-only score decile threshold",
         "weights": WEIGHTS,
         "baseline": "same contract, same 1-hour clock window 24 hours earlier",
         "score_formula": "100 * sum(weight_i * current_i / prior_day_baseline_i); available-indicator score is normalized by available weight",
