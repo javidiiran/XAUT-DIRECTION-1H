@@ -111,7 +111,7 @@ def test_select_case_control_retains_all_daily_movers_and_matches_controls():
         down = [100.0]*300
         for k in range(1,145):
             up[145+k] = 100.0*(1+(0.16+i*0.01)*k/144)
-            down[145+k] = 100.0*(1-(0.11+i*0.01)*k/144)
+            down[145+k] = 100.0*(1-(0.16+i*0.01)*k/144)
         data[f"PF_UP{i}"] = _bars(up)
         data[f"PF_DOWN{i}"] = _bars(down)
         for row in data[f"PF_UP{i}"]+data[f"PF_DOWN{i}"]:
@@ -242,7 +242,7 @@ def test_full_day_timeline_keeps_pre_threshold_and_post_threshold_bars():
 
 def test_top_five_is_only_a_report_view_not_a_research_filter():
     cases=[{"tehran_date":"2026-12-24","event_direction":"up",
-            "daily_return_fraction":0.11+i*0.01,"symbol":f"PF_{i}"} for i in range(7)]
+            "daily_return_fraction":0.16+i*0.01,"symbol":f"PF_{i}"} for i in range(7)]
     selected=top_five_daily_cases(cases)
     assert len(selected)==5
     assert {x["symbol"] for x in selected}.issubset({x["symbol"] for x in cases})
