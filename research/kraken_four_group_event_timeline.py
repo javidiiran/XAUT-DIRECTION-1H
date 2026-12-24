@@ -77,12 +77,7 @@ def unpack_analytics(payload):
     n = len(stamps)
     rows = []
     for i, stamp in enumerate(stamps):
-        if isinstance(data, list) and len(data) == n:
-            value = data[i]
-        elif isinstance(data, dict):
-            value = _at_index(data, i, n)
-        else:
-            value = data
+        value = _at_index(data, i, n)
         rows.append({"timestamp_ms": _timestamp_ms(stamp), "data": value})
     return rows, bool(result.get("more", False))
 
@@ -263,23 +258,30 @@ def main():
         bars = [
             row for row in timeline
             if row.get("symbol") == symbol and row.get("tehran_date") == event["tehran_date"]
-            and baseline_start <= int(row["time"]) <= end_ms
+            and start_ms <= int(row["time"]) <= end_ms
         ]
-        for bar in sorted(bars, key=lambda x: int(x["time"])):
-            ts = int(bar["time"])
+        bars_by_time = {int(row["time"]): row for row in bars}
+        analytics_times = {
+            ts for values in data.values() for ts in values
+            if baseline_start <= ts <= end_ms
+        }
+        timeline_times = set(bars_by_time)
+        all_times = sorted(analytics_times | timeline_times)
+        for ts in all_times:
+            bar = bars_by_time.get(ts, {})
             sign = 1 if event["direction"] in ("up", "pump") else -1
-            extreme = float(bar["high"] if sign > 0 else bar["low"])
-            excursion = sign * (extreme / event["daily_open"] - 1.0) * 100.0
+            excursion = None
+            if ts >= start_ms and bar:
+                extreme = float(bar["high"] if sign > 0 else bar["low"])
+                excursion = sign * (extreme / event["daily_open"] - 1.0) * 100.0
             phase = "baseline_24h" if ts < start_ms else "early_move_0p5_to_5pct"
-            if ts > end_ms:
-                continue
             row = {
                 "event_id": event["event_id"], "symbol": symbol,
                 "tehran_date": event["tehran_date"], "direction": event["direction"],
                 "timestamp_ms": ts, "minutes_from_move_start": round((ts - start_ms) / 60_000, 2),
                 "phase": phase, "open": bar.get("open"), "high": bar.get("high"),
                 "low": bar.get("low"), "close": bar.get("close"), "volume": bar.get("volume"),
-                "directional_excursion_from_tehran_day_open_pct": round(excursion, 6),
+                "directional_excursion_from_tehran_day_open_pct": round(excursion, 6) if excursion is not None else None,
                 "at_or_after_first_5pct": ts >= end_ms,
             }
             group_values = {}
