@@ -618,7 +618,7 @@ def daily_top_five_leadup(cases, replay):
 
 
 def compare_pre_move_features(cases,controls,replay):
-    """Compare directional pre-move feature distributions with matched quiet controls."""
+    """Compare per-event pre-move medians with matched quiet controls (no bar pseudoreplication)."""
     fields=("activity_score","relative_volume_1h","relative_volume_7h",
         "relative_trade_count_1h","volume_robust_z","trade_count_robust_z",
         "activity_acceleration_ratio","strongest_relative_activity",
@@ -631,30 +631,48 @@ def compare_pre_move_features(cases,controls,replay):
     output=[]
     for direction in ("up","down"):
         for stage in ("counter_move","0_2pct","2_5pct"):
-            case_rows=[]; control_rows=[]
+            case_values={field:[] for field in fields}
+            control_values={field:[] for field in fields}
             for case in cases:
                 if case["event_direction"]!=direction:continue
                 t=case["event_time_ms"]
-                case_rows.extend(x for x in replay if x["symbol"]==case["symbol"]
+                obs=[x for x in replay if x["symbol"]==case["symbol"]
                     and x["direction"]==direction and t-12*3600000<=x["timestamp_ms"]<t
-                    and x.get("initial_move_stage")==stage)
+                    and x.get("initial_move_stage")==stage]
+                for field in fields:
+                    vals=[float(x[field]) for x in obs if isinstance(x.get(field),(int,float))]
+                    if vals:case_values[field].append(median(vals))
             for control in controls:
                 if control["matched_case_direction"]!=direction:continue
                 t=control["matched_event_time_ms"]
-                control_rows.extend(x for x in replay if x["symbol"]==control["symbol"]
+                obs=[x for x in replay if x["symbol"]==control["symbol"]
                     and x["direction"]==direction and t-12*3600000<=x["timestamp_ms"]<t
-                    and x.get("initial_move_stage")==stage)
+                    and x.get("initial_move_stage")==stage]
+                for field in fields:
+                    vals=[float(x[field]) for x in obs if isinstance(x.get(field),(int,float))]
+                    if vals:control_values[field].append(median(vals))
+            stage_rows=[]
             for field in fields:
-                a=[float(x[field]) for x in case_rows if isinstance(x.get(field),(int,float))]
-                b=[float(x[field]) for x in control_rows if isinstance(x.get(field),(int,float))]
+                a=case_values[field]; b=control_values[field]
                 am,bm=median(a),median(b)
-                output.append({"direction":direction,"stage":stage,"feature":field,
-                    "case_observations":len(a),"control_observations":len(b),
+                mad=median([abs(x-bm) for x in b]) if b and bm is not None else None
+                scale=1.4826*mad if mad is not None else None
+                effect=(am-bm)/scale if am is not None and bm is not None and scale is not None and scale>1e-12 else None
+                row={"direction":direction,"stage":stage,"feature":field,
+                    "case_events":len(a),"control_events":len(b),
                     "case_median":am,"control_median":bm,
                     "median_difference":(am-bm) if am is not None and bm is not None else None,
-                    "relative_change":((am-bm)/abs(bm)) if am is not None and bm is not None and abs(bm)>1e-12 else None})
+                    "robust_effect_size":effect,
+                    "relative_change":((am-bm)/abs(bm)) if am is not None and bm is not None and abs(bm)>1e-12 else None,
+                    "candidate_rank":None,
+                    "research_status":"insufficient_sample" if min(len(a),len(b))<10 else
+                        "effect_not_estimable" if effect is None else "research_candidate"}
+                stage_rows.append(row)
+            ranked=sorted([x for x in stage_rows if x["research_status"]=="research_candidate"],
+                          key=lambda x:abs(x["robust_effect_size"]),reverse=True)
+            for rank,row in enumerate(ranked,1):row["candidate_rank"]=rank
+            output.extend(stage_rows)
     return output
-
 
 def walk_forward(rows):
     times=sorted({x["timestamp_ms"] for x in rows})
@@ -766,6 +784,12 @@ def main():
         with (OUT/"daily_top_five_feature_discovery.csv").open("w",newline="",encoding="utf-8") as f:
             fields=list(discovery_rows[0]) if discovery_rows else ["direction","stage","feature"]
             writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(discovery_rows)
+        with (OUT/"indicator_discovery_candidates.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(discovery_rows[0]) if discovery_rows else ["direction","stage","feature"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader()
+            writer.writerows(sorted(discovery_rows,key=lambda x:(
+                x["direction"],x["stage"],x["candidate_rank"] is None,
+                x["candidate_rank"] if x["candidate_rank"] is not None else 10**9)))
         with (OUT/"daily_top_five_feature_leadup.csv").open("w",newline="",encoding="utf-8") as f:
             fields=list(leadup_rows[0]) if leadup_rows else ["tehran_date","symbol","direction","stage"]
             writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(leadup_rows)
@@ -814,7 +838,7 @@ def main():
             "event_centered_taker_flow_study":event_study,
             "daily_top_five_feature_discovery":{
                 "rows":len(discovery_rows),
-                "description":"Directional medians for case versus matched quiet controls, split by pre-move stage. These are discovery comparisons, not validated predictive weights."
+                "description":"Per-event medians for case versus matched quiet controls, split by pre-move stage. Robust effect sizes are ranked only when at least ten independent case events and ten controls exist. These remain research candidates, not validated production weights."
             },
             "daily_top_five_feature_leadup":{
                 "rows":len(leadup_rows),
