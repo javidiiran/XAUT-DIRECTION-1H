@@ -7,7 +7,7 @@ from research.ten_indicator_weighted_replay import (
 
 def test_fixed_weights_sum_to_one_and_oi_is_the_only_unavailable_weight():
     assert math.isclose(sum(WEIGHTS.values()), 1.0, rel_tol=0, abs_tol=1e-12)
-    assert AVAILABLE_WEIGHT == 0.92
+    assert math.isclose(AVAILABLE_WEIGHT, 0.92, rel_tol=0, abs_tol=1e-12)
     assert WEIGHTS["large_trade_volume"] == 0.12
     assert WEIGHTS["cvd"] == 0.14
     assert WEIGHTS["open_interest_delta"] == 0.08
