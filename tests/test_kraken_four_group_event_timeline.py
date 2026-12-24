@@ -50,3 +50,25 @@ def test_four_groups_cover_all_required_analytics_categories():
     assert "orderbook" in GROUPS["liquidity"]
     assert "open-interest" in GROUPS["derivatives"]
     assert "funding" in GROUPS["derivatives"]
+
+def test_find_event_windows_handles_dump_direction_separately():
+    cases = [{
+        "symbol": "PF_TESTUSD", "tehran_date": "2026-12-02",
+        "event_direction": "down", "daily_open": "100",
+        "day_start_ms": "0", "day_end_ms": "900000",
+        "daily_return_pct": "-19",
+    }]
+    timeline = [
+        {"symbol": "PF_TESTUSD", "tehran_date": "2026-12-02", "time": "0",
+         "open": "100", "high": "100.1", "low": "99.4", "close": "99.6", "volume": "10"},
+        {"symbol": "PF_TESTUSD", "tehran_date": "2026-12-02", "time": "300000",
+         "open": "99.6", "high": "99.7", "low": "98", "close": "98.2", "volume": "12"},
+        {"symbol": "PF_TESTUSD", "tehran_date": "2026-12-02", "time": "600000",
+         "open": "98.2", "high": "98.3", "low": "94.8", "close": "95.1", "volume": "20"},
+    ]
+    events = find_event_windows(cases, timeline)
+    assert len(events) == 1
+    assert events[0]["direction"] == "down"
+    assert events[0]["move_start_ms"] == 0
+    assert events[0]["first_5pct_ms"] == 600_000
+    assert events[0]["intrabar_order_ambiguous"] is False
