@@ -1124,7 +1124,6 @@ def main():
             "btc_contract":btc,"daily_top_five_up_cases":top_five_ups,
             "daily_top_five_down_cases":top_five_downs,
             "daily_all_up_cases":ups,"daily_all_down_cases":downs,
-            "daily_all_case_count":len(daily_cases),
             "daily_event_timeline_rows":len(full_day_timeline),
             "daily_top_five_feature_leadup_rows":len(leadup_rows),
             "daily_top_five_feature_discovery_rows":len(discovery_rows),
