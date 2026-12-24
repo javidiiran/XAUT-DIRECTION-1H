@@ -116,15 +116,12 @@ class HistoryStore:
         ranks={"up":0,"down":0}
         for symbol,direction,score,ts,raw in rows:
             ranks[direction]+=1
-            # Persist the full history internally, but expose only the
-            # ten strongest daily leaders per direction to scanner consumers.
-            if ranks[direction] > 10:
-                continue
+            # Return every qualified daily leader; top ten is rank metadata only.
             candidate=json.loads(raw)
             candidate.update({"symbol":symbol,"direction":direction,
                 "daily_best_score":score,"daily_best_timestamp_ms":ts,
                 "daily_directional_rank":ranks[direction],
-                "top_ten_daily_leader":True})
+                "top_ten_daily_leader":ranks[direction] <= 10})
             out.append(candidate)
         return out
 
