@@ -51,3 +51,22 @@ def test_daily_best_leaders_keep_peak_score_and_rank_directions_separately(tmp_p
     assert by_symbol["PF_UP2"]["daily_best_score"] == 75.0
     assert by_symbol["PF_DOWN1"]["top_ten_daily_leader"] is True
     assert by_symbol["PF_UP1"]["daily_directional_rank"] == 2
+
+
+def test_daily_leader_output_is_capped_at_ten_per_direction(tmp_path):
+    store = HistoryStore(tmp_path / "history.sqlite3")
+    timestamp = 1_800_000_000_000
+    candidates = []
+    for i in range(14):
+        candidates.append({"symbol": f"PF_UP{i}", "direction": "up",
+                           "ranking_score": float(i)})
+        candidates.append({"symbol": f"PF_DOWN{i}", "direction": "down",
+                           "ranking_score": float(i)})
+    store.save_ranking(timestamp, candidates)
+    local_date = datetime.fromtimestamp(
+        timestamp / 1000, tz=ZoneInfo("Asia/Tehran")
+    ).date().isoformat()
+    daily = store.daily_leaders(local_date)
+    assert sum(x["direction"] == "up" for x in daily) == 10
+    assert sum(x["direction"] == "down" for x in daily) == 10
+    assert all(x["top_ten_daily_leader"] for x in daily)
