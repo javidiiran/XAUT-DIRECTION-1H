@@ -198,6 +198,14 @@ def main():
     cases = load_csv(cases_path)
     timeline = load_csv(timeline_path)
     events = find_event_windows(cases, timeline)
+    event_keys = {(event["symbol"], event["tehran_date"], event["direction"]) for event in events}
+    missing_event_windows = [
+        {"symbol": case.get("symbol"), "tehran_date": case.get("tehran_date"),
+         "direction": case.get("event_direction", case.get("direction"))}
+        for case in cases
+        if (case.get("symbol"), case.get("tehran_date"),
+            case.get("event_direction", case.get("direction"))) not in event_keys
+    ]
     if not events:
         raise RuntimeError("No complete >=15% event windows reached both the 0.5% start and first 5% threshold")
 
@@ -313,7 +321,20 @@ def main():
     write_csv(OUT / "event_windows.csv", event_summary)
     write_csv(OUT / "four_group_timestamped_timeline.csv", event_rows)
     write_csv(OUT / "four_group_raw_analytics_long.csv", raw_rows)
+    incomplete_analytics_events = [
+        event["event_id"] for event in events
+        if any(
+            coverage.get(event["symbol"], {}).get(kind, {}).get("truncated")
+            or coverage.get(event["symbol"], {}).get(kind, {}).get("error")
+            or coverage.get(event["symbol"], {}).get(kind, {}).get("points", 0) == 0
+            for kind in ANALYTICS_TYPES
+        )
+    ]
     coverage_report = {
+        "collection_status": "complete" if not missing_event_windows and not incomplete_analytics_events else "incomplete",
+        "input_daily_case_count": len(cases),
+        "cases_with_timestamped_windows": len(events),
+        "cases_missing_timestamped_windows": missing_event_windows,
         "study_days": report.get("study_days"),
         "daily_event_threshold_pct": report.get("daily_event_threshold_pct"),
         "event_count": len(events),
@@ -324,14 +345,7 @@ def main():
         "interval_seconds": INTERVAL_SECONDS,
         "groups": {key: list(value) for key, value in GROUPS.items()},
         "analytics_coverage": coverage,
-        "events_without_complete_analytics": [
-            event["event_id"] for event in events
-            if any(
-                coverage.get(event["symbol"], {}).get(kind, {}).get("truncated")
-                or coverage.get(event["symbol"], {}).get(kind, {}).get("error")
-                for kind in ANALYTICS_TYPES
-            )
-        ],
+        "events_without_complete_analytics": incomplete_analytics_events,
         "limitations": [
             "The orderbook analytics endpoint supplies time-bucketed order-book/liquidity metrics, not a replay of every individual L2 update.",
             "Funding and some derivatives analytics may update less frequently than the requested 5m bucket; original timestamps and nulls are preserved.",
