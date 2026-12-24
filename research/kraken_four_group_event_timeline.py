@@ -265,10 +265,29 @@ def main():
                     result[analytics_type] = values
                     status[analytics_type] = state
                 except Exception as exc:
+                    if analytics_type == "funding":
+                        try:
+                            funding_payload = request_json(
+                                client,
+                                "https://futures.kraken.com/derivatives/api/v3/historical-funding-rates",
+                                {"symbol": symbol},
+                            )
+                            values = unpack_funding_history(funding_payload, left, right)
+                            result[analytics_type] = values
+                            status[analytics_type] = {
+                                "pages": 1, "points": len(values), "truncated": False,
+                                "error": None, "source": "historical-funding-rates-fallback",
+                            }
+                            continue
+                        except Exception as fallback_exc:
+                            exc = RuntimeError(
+                                f"charts funding failed ({exc}); historical fallback failed ({fallback_exc})"
+                            )
                     result[analytics_type] = {}
                     status[analytics_type] = {
                         "pages": 0, "points": 0, "truncated": False,
                         "error": f"{type(exc).__name__}: {exc}",
+                        "source": "charts-analytics",
                     }
         return symbol, result, status
 
