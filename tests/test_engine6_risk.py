@@ -2,10 +2,10 @@ from app.engine6_risk import RiskClassificationEngine
 from app.models import MarketSnapshot, ScanEvent
 
 
-def test_missing_market_depth_blocks_data_quality_gate():
+def test_missing_market_depth_is_degraded_not_hard_blocked():
     s = MarketSnapshot("PF_TESTUSD", 1000, price=10, bid=9.9, ask=10.1)
     r = RiskClassificationEngine().evaluate(s)
-    assert r.values["data_quality_gate"] == "blocked"
+    assert r.values["data_quality_gate"] == "degraded"
 
 
 def _event(symbol, net, path_direction, activity_ratio=2.5, flow=None, retrace=0.02, oi=0.04):
@@ -77,7 +77,7 @@ def test_pre_move_candidate_uses_activity_and_directional_orderflow_without_larg
     event = _event("PF_PREMOVE", 0.003, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
     candidate = engine._continuation_candidate(event)
     assert candidate is not None
-    assert candidate["candidate_stage"] == "pre_move_pressure"
+    assert candidate["candidate_stage"] == "early_move_under_2pct"
     assert candidate["direction"] == "up"
 
 
@@ -149,13 +149,16 @@ def test_allows_directional_initial_move_up_to_five_percent():
     candidate = engine._continuation_candidate(event)
     assert candidate is not None
     assert candidate["initial_move_pct"] == 4.5
-    assert candidate["candidate_stage"] == "early_move_2_5pct"
+    assert candidate["candidate_stage"] == "developing_move"
 
 
-def test_rejects_directional_initial_move_above_five_percent():
+def test_allows_directional_initial_move_above_five_percent_without_excessive_counter_move():
     engine = RiskClassificationEngine()
-    event = _event("PF_LATE", 0.051, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
-    assert engine._continuation_candidate(event) is None
+    event = _event("PF_LATE", 0.061, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
+    candidate = engine._continuation_candidate(event)
+    assert candidate is not None
+    assert candidate["initial_move_pct"] == 6.1
+    assert candidate["entry_window_max_initial_move_pct"] is None
 
 
 def test_rejects_counter_move_worse_than_two_percent():
