@@ -87,6 +87,8 @@ def load_events(report):
                 "tehran_date": case.get("tehran_date"),
                 "market_regime": case.get("market_regime"),
                 "daily_return_pct": case.get("daily_return_pct"),
+                "daily_open": case.get("daily_open"),
+                "day_start_ms": case.get("day_start_ms"),
             })
     for control in report.get("matched_quiet_controls", []):
         direction = control.get("matched_case_direction")
@@ -99,6 +101,8 @@ def load_events(report):
             "tehran_date": control.get("matched_tehran_date"),
             "market_regime": control.get("market_regime"),
             "daily_return_pct": None,
+            "daily_open": None,
+            "day_start_ms": None,
         })
     return events
 
@@ -336,6 +340,15 @@ def build_event_rows(event, candles, trade_bins, order_bins):
         hit, ambiguous, minutes = core.future_label(candles, i, direction, 144)
         if ambiguous:
             continue
+        daily_open = event.get("daily_open")
+        daily_directional_move_pct = (
+            direction * (bar["close"] / float(daily_open) - 1.0) * 100.0
+            if daily_open not in (None, 0, "0") else None
+        )
+        directional_excursion_pct = (
+            direction * ((bar["high"] if direction > 0 else bar["low"]) / float(daily_open) - 1.0) * 100.0
+            if daily_open not in (None, 0, "0") else None
+        )
         row = {
             "symbol": event["symbol"], "direction": event["direction"],
             "timestamp_ms": ts, "event_time_ms": event_time,
@@ -343,6 +356,10 @@ def build_event_rows(event, candles, trade_bins, order_bins):
             "sample_type": event["sample_type"], "event_id": event["event_id"],
             "tehran_date": event.get("tehran_date"), "market_regime": event.get("market_regime"),
             "daily_return_pct": event.get("daily_return_pct"),
+            "day_start_ms": event.get("day_start_ms"),
+            "daily_open": daily_open,
+            "daily_directional_move_pct": daily_directional_move_pct,
+            "daily_directional_excursion_pct": directional_excursion_pct,
             "initial_move_stage": stage, "directional_move_3h": stage_move,
             "hit_12h": hit, "minutes_to_hit_12h": minutes,
             "score_available_9_pct": score_available,
