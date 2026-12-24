@@ -53,7 +53,7 @@ def test_daily_best_leaders_keep_peak_score_and_rank_directions_separately(tmp_p
     assert by_symbol["PF_UP1"]["daily_directional_rank"] == 2
 
 
-def test_daily_leader_output_is_capped_at_ten_per_direction(tmp_path):
+def test_daily_leader_output_keeps_all_candidates_and_marks_top_ten(tmp_path):
     store = HistoryStore(tmp_path / "history.sqlite3")
     timestamp = 1_800_000_000_000
     candidates = []
@@ -67,6 +67,7 @@ def test_daily_leader_output_is_capped_at_ten_per_direction(tmp_path):
         timestamp / 1000, tz=ZoneInfo("Asia/Tehran")
     ).date().isoformat()
     daily = store.daily_leaders(local_date)
-    assert sum(x["direction"] == "up" for x in daily) == 10
-    assert sum(x["direction"] == "down" for x in daily) == 10
-    assert all(x["top_ten_daily_leader"] for x in daily)
+    assert sum(x["direction"] == "up" for x in daily) == 14
+    assert sum(x["direction"] == "down" for x in daily) == 14
+    assert sum(x["top_ten_daily_leader"] for x in daily if x["direction"] == "up") == 10
+    assert sum(x["top_ten_daily_leader"] for x in daily if x["direction"] == "down") == 10
