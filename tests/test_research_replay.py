@@ -246,3 +246,33 @@ def test_top_five_is_only_a_report_view_not_a_research_filter():
     selected=top_five_daily_cases(cases)
     assert len(selected)==5
     assert {x["symbol"] for x in selected}.issubset({x["symbol"] for x in cases})
+
+
+
+def test_select_case_control_includes_intraday_15_percent_wicks_even_if_close_reverses():
+    start = -12_600_000
+    btc = _bars([100.0] * 300)
+    spike_highs = [100.0] * 300
+    spike_highs[200] = 116.0
+    dump_lows = [100.0] * 300
+    dump_lows[200] = 84.0
+    quiet = _bars([100.0] * 300)
+    data = {
+        "PF_XBTUSD": btc,
+        "PF_SPIKE": _bars([100.0] * 300, highs=spike_highs),
+        "PF_DUMP": _bars([100.0] * 300, lows=dump_lows),
+        "PF_QUIET": quiet,
+    }
+    for rows in data.values():
+        for row in rows:
+            row["time"] += start
+
+    ups, downs, _controls = select_case_control(data, "PF_XBTUSD", start)
+    assert any(row["symbol"] == "PF_SPIKE" for row in ups)
+    assert any(row["symbol"] == "PF_DUMP" for row in downs)
+    spike = next(row for row in ups if row["symbol"] == "PF_SPIKE")
+    dump = next(row for row in downs if row["symbol"] == "PF_DUMP")
+    assert spike["daily_close_return_pct"] == 0.0
+    assert dump["daily_close_return_pct"] == 0.0
+    assert spike["intraday_threshold_crossing_pct"] >= 15.0
+    assert dump["intraday_threshold_crossing_pct"] <= -15.0
