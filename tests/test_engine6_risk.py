@@ -50,7 +50,7 @@ def test_no_independent_confirmation_means_no_candidate():
     assert candidate is None
 
 
-def test_rank_returns_at_most_ten_candidates_per_direction():
+def test_rank_keeps_all_qualified_candidates_and_marks_top_ten():
     events = []
     for i in range(14):
         event = _event(f"PF_{i}", 0.01, 1, activity_ratio=3.0)
@@ -59,16 +59,16 @@ def test_rank_returns_at_most_ten_candidates_per_direction():
         }
         events.append(event)
     ranked = RiskClassificationEngine.rank_candidates(events)
-    assert len(ranked) == 10
+    assert len(ranked) == 14
     assert ranked[0]["symbol"] == "PF_13"
-    assert [x["directional_market_rank"] for x in ranked] == list(range(1, 11))
-    assert all(x["top_ten_daily_leader"] for x in ranked)
+    assert [x["directional_market_rank"] for x in ranked] == list(range(1, 15))
+    assert sum(x["top_ten_daily_leader"] for x in ranked) == 10
     down = _event("PF_SHORT", -0.001, -1, flow=-0.65)
     down.evidence["continuation_candidate"] = {
         "eligible": True, "ranking_score": 80, "direction": "down"
     }
     mixed = RiskClassificationEngine.rank_candidates(events + [down])
-    assert sum(x["direction"] == "up" for x in mixed) == 10
+    assert sum(x["direction"] == "up" for x in mixed) == 14
     assert sum(x["direction"] == "down" for x in mixed) == 1
 
 
@@ -161,4 +161,11 @@ def test_rejects_directional_initial_move_above_five_percent():
 def test_rejects_counter_move_worse_than_two_percent():
     engine = RiskClassificationEngine()
     event = _event("PF_COUNTER", -0.021, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
+    assert engine._continuation_candidate(event) is None
+
+
+def test_stricter_candidate_gate_requires_three_confirmation_families():
+    engine = RiskClassificationEngine()
+    event = _event("PF_TWO_FAMILIES", 0.003, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
+    # Activity and directional flow are present, but no independent third family.
     assert engine._continuation_candidate(event) is None
