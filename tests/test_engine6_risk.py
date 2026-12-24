@@ -3,7 +3,7 @@ from app.models import MarketSnapshot, ScanEvent
 
 
 def test_missing_market_depth_is_degraded_not_hard_blocked():
-    s = MarketSnapshot("PF_TESTUSD", 1000, price=10, bid=9.9, ask=10.1,
+    s = MarketSnapshot("PF_TESTUSD", 1000, price=10, bid=9.99, ask=10.01,
         source_status={"trades": "ok", "orderbook": "stream_ok_checksum_valid", "stream_status": "connected"})
     r = RiskClassificationEngine().evaluate(s)
     assert r.values["data_quality_gate"] == "degraded"
