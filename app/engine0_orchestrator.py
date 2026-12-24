@@ -10,6 +10,7 @@ from app.engine4_derivatives import DerivativesEngine
 from app.engine5_gradual_move import GradualMoveEngine
 from app.engine6_risk import RiskClassificationEngine
 from app.btc_context import build_btc_context
+from app.telegram_notifier import TelegramNotifier
 class Orchestrator:
     def __init__(self,settings,client=None,history=None,stream=None):
         self.settings=settings;self.client=client or KrakenFuturesClient(settings.base_url)
@@ -20,6 +21,8 @@ class Orchestrator:
         self.activity=ActivityAnomalyEngine(resolution="1m",baseline_bars=60,min_samples=20)
         self.flow=OrderFlowEngine();self.derivatives=DerivativesEngine()
         self.gradual=GradualMoveEngine();self.risk=RiskClassificationEngine()
+        self.notifier=TelegramNotifier(getattr(settings,"telegram_bot_token",""),getattr(settings,"telegram_chat_id",""))
+        if not self.notifier.enabled:print("telegram_status=disabled_missing_TELEGRAM_BOT_TOKEN_or_TELEGRAM_CHAT_ID",flush=True)
         self._last_rest_enrichment=0.0
     @staticmethod
     def _return_3h(snapshot):
@@ -94,6 +97,23 @@ class Orchestrator:
         # One global market ranking across all scanned Kraken Futures contracts.
         ranked=self.risk.rank_candidates(events)
         ranking_timestamp=events[0].timestamp_ms if events else int(time.time()*1000)
+        if self.notifier.enabled:
+            cooldown_ms=max(0,int(getattr(self.settings,"telegram_alert_cooldown_seconds",21600)))*1000
+            for candidate in ranked:
+                symbol=candidate.get("symbol");direction=candidate.get("direction")
+                if not symbol or direction not in ("up","down"):
+                    continue
+                if not self.history.alert_due(symbol,direction,ranking_timestamp,cooldown_ms):
+                    continue
+                try:
+                    self.notifier.send(candidate,ranking_timestamp)
+                    self.history.record_alert_sent(symbol,direction,ranking_timestamp)
+                    print({"telegram_alert":"sent","symbol":symbol,"direction":direction},flush=True)
+                except Exception as exc:
+                    print({"telegram_alert":"error","symbol":symbol,"direction":direction,
+                           "error":f"{type(exc).__name__}:{exc}"},flush=True)
+        else:
+            pass
         local_trading_date=self.history.save_ranking(ranking_timestamp,ranked,timezone_name="Asia/Tehran")
         daily_leaders=self.history.daily_leaders(local_trading_date)
         for event in events:
@@ -115,4 +135,4 @@ class Orchestrator:
             except Exception as exc:print(f"scan_cycle_error={type(exc).__name__}:{exc}",flush=True)
             time.sleep(max(0.0,interval-(time.monotonic()-started)))
     def close(self):
-        self.stream.close();self.client.close()
+        self.stream.close();self.client.close();self.notifier.close()
