@@ -46,3 +46,27 @@ def test_vpin_equal_volume_buckets():
     one_sided = [(1.0, "buy", 100.0, 100.0) for _ in range(100)]
     assert vpin(balanced, 50) == 0.0
     assert vpin(one_sided, 50) == 1.0
+
+
+
+def test_trade_and_order_aggregates_align_to_candle_timestamps():
+    from research.ten_indicator_weighted_replay import (
+        aggregate_orders, aggregate_trades, flatten_records,
+    )
+
+    candles = [{"time": 300_000}, {"time": 600_000}]
+    trade_bins = aggregate_trades([
+        (301_000, "buy", 1.0, 100.0),
+        (601_000, "sell", 2.0, 100.0),
+    ])
+    records = flatten_records(trade_bins, candles, range(2))
+    assert len(records) == 2
+    assert trade_bins[300_000]["buy"] == 100.0
+    assert trade_bins[600_000]["sell"] == 200.0
+
+    order_bins = aggregate_orders([
+        (301_000, "place", "buy", 1.0, 100.0),
+        (601_000, "cancel", "sell", 2.0, 100.0),
+    ])
+    assert order_bins[300_000]["placed_buy"] == 100.0
+    assert order_bins[600_000]["cancel_sell"] == 200.0
