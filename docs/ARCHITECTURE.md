@@ -13,11 +13,11 @@ Do not force five picks: return fewer when evidence is weak or data quality is i
 5. Operational evidence chain (composite, not a separate research paper): activity increase → taker-flow/CVD shift → L2 and derivatives context → sustained price pressure → gradual path confirmation.
 
 ## Engines and contracts
-- Engine 0 orchestrates collection, streaming, persistence, freshness, reconnect and deduplication. It does not create indicators.
+- Engine 0 orchestrates collection, streaming, bounded in-memory rolling windows, freshness, reconnect and process-local alert deduplication. It does not create indicators.
 - Engine 1 collects the tradeable Futures instrument/ticker universe via REST, then subscribes to trade and L2 book for all eligible contracts over Kraken Unified WebSocket v2. It timestamps and normalizes data.
 - Engine 2 detects each contract's participation anomaly against its own completed 30s and 1m history: relative volume, relative trade count, median/MAD robust anomalies, 3-bar acceleration and rush-trade descriptors.
 - Engine 3 calculates taker-side imbalance, CVD, persistent equal-volume VPIN buckets with per-contract VPIN anomaly context, and L2 OFI. OFI is emitted only from checksum-valid incremental book updates.
-- Engine 4 measures OI/funding changes over 5m, 15m and 1h against timestamped persisted observations and reports liquidation flow when the feed exposes it. OI growth is not interpreted as a direction by itself.
+- Engine 4 measures OI/funding changes over 5m, 15m and 1h against timestamped in-memory observations and reports liquidation flow when the feed exposes it. OI growth is not interpreted as a direction by itself.
 - Engine 5 describes 3h/6h/12h price paths using directional persistence, path efficiency, retracement, realized volatility and largest-bar share. It does not emit a forward probability.
 - Engine 6 applies hard data-quality/liquidity gates, conditions candidate ranking on BTC multi-horizon regime and per-contract rolling beta/correlation, and classifies monitoring, early anomaly, directional impulse, sustained move candidate, abrupt move and liquidation/squeeze.
 
@@ -25,13 +25,13 @@ Do not force five picks: return fewer when evidence is weak or data quality is i
 Do not add correlated indicators as separate votes. Volume ratio, trade count, CVD and trade imbalance are grouped by their evidence family. A continuation candidate is ranked by independent evidence families: participation anomaly; directional taker flow/CVD/OFI; directional path persistence and efficiency; derivatives context; relative strength; Bitcoin market transmission (as a rank modifier, never a hard veto); and liquidity/data quality. Correlated volume/trade-count measures form one family, not multiple votes. VPIN is toxicity/context, not directional evidence. Engine 6 must expose the component evidence and reasons behind each candidate score. The final daily selection ranks long and short candidates separately, flags up to ten in each direction, and retains the full qualified ranking and direction labels. Do not make "pump versus natural move" a gate. Do not impose a one-hour-before-start condition or reject solely because the first 5% has already occurred. A hard data-quality failure blocks an alert.
 
 ## Storage and no-lookahead
-SQLite stores time-stamped snapshots, candle history and classified events. Stream bars are generated from actual Futures trades; no empty candles or missing values are fabricated. Engine 2 and Engine 5 use only completed candles. Offline forward labels are isolated in `app/backtest.py` and cannot enter live features. Forward labels include +10/-10 first-touch times within 3/6/12h, with 12h as the primary selection horizon; validation splits are chronological.
+Live scanner state is held only in bounded RAM buffers: timestamped OI/funding references, completed candles, rolling feature state and process-local alert cooldowns. No market history, classified events or alert state is written to disk. A process restart clears these buffers and restarts warm-up. Stream bars are generated from actual Futures trades; no empty candles or missing values are fabricated. Engine 2 and Engine 5 use only completed candles. Offline forward labels are isolated in `app/backtest.py` and cannot enter live features. Forward labels include +10/-10 first-touch times within 3/6/12h, with 12h as the primary selection horizon; validation splits are chronological.
 
 ## Validation
 Use chronological walk-forward folds with a purge/embargo at least equal to the maximum forward horizon to prevent overlapping label leakage. Tune thresholds only on training windows; report untouched test precision, recall, F1, balanced accuracy, false-alert rate, coverage, lead time and adverse excursion. Include different volatility/liquidity regimes and delisted/suspended contract handling. Do not publish probabilities until calibration and out-of-sample stability are demonstrated.
 
 ## Limitations
-A live socket, REST market endpoints, and local SQLite must be tested together in the deployment environment. This implementation is an integrated first architecture, not a backtested or production-certified strategy. Funding/OI are sampled on scan cadence; liquidation information is present only if exposed in public trade events. Social attention and market-cap factors require an independently validated data source and are not fabricated from Futures fields.
+A live socket and REST market endpoints must be tested together in the deployment environment; the live scanner does not use a local database. This implementation is an integrated first architecture, not a backtested or production-certified strategy. Funding/OI are sampled on scan cadence; liquidation information is present only if exposed in public trade events. Social attention and market-cap factors require an independently validated data source and are not fabricated from Futures fields.
 
 
 ## Final candidate-selection objective
@@ -45,7 +45,7 @@ The primary goal is a research-grounded **pre-move daily candidate scanner** for
 - Live trades are aggregated into 30-second bars. Engine 2 compares 30-second activity with the contract's own 1-hour and up-to-7-hour history, and also measures 1-minute participation and rush-trade descriptors.
 - Engine 0 evaluates features every 60 seconds by default. REST enrichment (order-book/candle recovery and validation for the configured enrichment subset) is throttled to the existing 300-second watchlist refresh setting; live WebSocket trades/book remain the primary high-frequency feed.
 - Candidate ranking is market-wide and recalculated on each scan. Daily reports should use the current daily leader cohort and suppress unchanged repetitive alerts.
-- Data retention must support same-time-of-day baselines and walk-forward tests; the target is at least 7 days for initial intraday baselines and preferably 30 days for regime coverage. Persist exchange timestamps and missing-data markers.
+- Offline research datasets (separate from the live scanner) should support same-time-of-day baselines and walk-forward tests; the target is at least 7 days for initial intraday baselines and preferably 30 days for regime coverage. Preserve exchange timestamps and missing-data markers in that research dataset.
 
 ## Research-derived feature extraction
 
