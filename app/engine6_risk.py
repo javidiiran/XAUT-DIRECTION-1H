@@ -338,8 +338,7 @@ class RiskClassificationEngine:
             options.append({
                 "eligible": True, "direction": label, "ranking_score": round(final_score, 2),
                 "candidate_stage": ("counter_move" if initial_move <= 0 else
-                    "pre_move_pressure" if initial_move < 0.02 else
-                    "early_move_0_2pct" if initial_move <= 0.02 else "early_move_2_5pct"),
+                    "pre_move_pressure" if initial_move < 0.02 else "early_move_2_5pct"),
                 "initial_move_pct": round(initial_move * 100.0, 3),
                 "entry_window_max_initial_move_pct": 5.0,
                 "worst_counter_move_pct": round(worst_counter_move * 100.0, 3),
