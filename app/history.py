@@ -29,6 +29,7 @@ class HistoryStore:
             db.execute("CREATE INDEX IF NOT EXISTS ix_daily_leaders_date_direction ON daily_leaders(local_date,direction,ranking_score DESC)")
             db.execute("CREATE INDEX IF NOT EXISTS ix_snapshots_symbol_time ON snapshots(symbol,timestamp_ms)")
             db.execute("CREATE INDEX IF NOT EXISTS ix_candles_symbol_time ON candles(symbol,resolution,time_ms)")
+            db.execute("""CREATE TABLE IF NOT EXISTS telegram_alerts(\n                symbol TEXT NOT NULL,direction TEXT NOT NULL,last_sent_ms INTEGER NOT NULL,\n                PRIMARY KEY(symbol,direction))""")
 
     def _connect(self): return sqlite3.connect(self.path,timeout=15)
 
@@ -76,6 +77,22 @@ class HistoryStore:
             db.execute("INSERT OR REPLACE INTO events(symbol,timestamp_ms,payload) VALUES(?,?,?)",
                 (event.symbol,event.timestamp_ms,json.dumps(payload,separators=(",",":"),allow_nan=False)))
 
+
+    def alert_due(self, symbol, direction, timestamp_ms, cooldown_ms):
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT last_sent_ms FROM telegram_alerts WHERE symbol=? AND direction=?",
+                (str(symbol), str(direction))
+            ).fetchone()
+        return row is None or int(timestamp_ms) - int(row[0]) >= int(cooldown_ms)
+
+    def record_alert_sent(self, symbol, direction, timestamp_ms):
+        with self._connect() as db:
+            db.execute(
+                """INSERT INTO telegram_alerts(symbol,direction,last_sent_ms) VALUES(?,?,?)
+                ON CONFLICT(symbol,direction) DO UPDATE SET last_sent_ms=excluded.last_sent_ms""",
+                (str(symbol), str(direction), int(timestamp_ms))
+            )
 
     def save_ranking(self, timestamp_ms, candidates, timezone_name="Asia/Tehran"):
         """Persist the complete qualifying market ranking under the local trading date."""
