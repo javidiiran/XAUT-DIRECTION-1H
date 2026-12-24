@@ -29,6 +29,7 @@ CHUNK_MS = 6 * 3_600_000
 PURGE_MS = 12 * 3_600_000
 EARLY_STAGES = {"counter_move", "0_2pct", "2_5pct"}
 INDICATORS = [k for k in base.WEIGHTS if k != "open_interest_delta"]
+ORIGINAL_LOAD_EVENTS = base.load_events
 
 
 def load_events_strict(report):
@@ -40,7 +41,7 @@ def load_events_strict(report):
             "Refusing to run a controls-only or top-five-only replay; rerun the "
             "current 30-day discovery workflow first."
         )
-    events = base.load_events(report)
+    events = ORIGINAL_LOAD_EVENTS(report)
     case_events = sum(x["sample_type"] == "case" for x in events)
     if case_events != len(up) + len(down):
         raise RuntimeError("Discovery case count mismatch; refusing incomplete replay.")
