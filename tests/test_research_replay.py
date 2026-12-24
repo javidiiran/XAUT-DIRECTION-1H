@@ -1,5 +1,5 @@
 from research.kraken_weekly_walkforward import (
-    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control
+    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control, daily_top_five_leadup
 )
 
 
@@ -121,3 +121,19 @@ def test_select_case_control_picks_top_five_per_tehran_day_and_direction():
     assert len({x["symbol"] for x in downs})==5
     assert all(x["directional_forward_move_12h"]>=0.10 for x in ups+downs)
     assert controls
+
+
+def test_daily_top_five_leadup_summarizes_predecision_stages_only():
+    case={"tehran_date":"2026-12-24","symbol":"PF_TEST","event_direction":"up",
+          "event_time_ms":12*3600000,"directional_forward_move_12h":0.14}
+    replay=[
+        {"symbol":"PF_TEST","direction":"up","timestamp_ms":11*3600000,
+         "initial_move_stage":"0_2pct","activity_score":0.8,"directional_flow_score":0.9},
+        {"symbol":"PF_TEST","direction":"up","timestamp_ms":12*3600000,
+         "initial_move_stage":"2_5pct","activity_score":1.0,"directional_flow_score":1.0},
+    ]
+    rows=daily_top_five_leadup([case],replay)
+    early=next(x for x in rows if x["stage"]=="0_2pct")
+    assert early["observations"]==1
+    assert early["activity_score_median"]==0.8
+    assert all(x["observations"]==0 for x in rows if x["stage"]!="0_2pct")
