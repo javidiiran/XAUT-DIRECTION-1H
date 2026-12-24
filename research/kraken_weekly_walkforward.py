@@ -464,7 +464,8 @@ def select_case_control(data,btc_symbol,start_ms,daily_threshold=DAILY_EVENT_THR
         selected_by_day[day]=(regime,context)
     daily={}
     for (day,symbol),info in daily_by_symbol.items():
-        if symbol==btc_symbol:continue
+        # BTC remains part of the full mover universe; it is excluded only from
+        # cross-sectional breadth and quiet-control selection.
         regime,context=selected_by_day[day]
         for direction in ("up","down"):
             if direction=="up" and info["max_up"]<daily_threshold:continue
