@@ -124,7 +124,12 @@ def hour_values_with_oi(candles, trade_bins, order_bins, end_idx, direction):
 def build_event_rows_with_oi(event, candles, trade_bins, order_bins):
     global CURRENT_OI_SERIES
     CURRENT_OI_SERIES = OI_BY_SYMBOL.get(event["symbol"], {})
-    return ORIGINAL_BUILD_EVENT_ROWS(event, candles, trade_bins, order_bins)
+    rows = ORIGINAL_BUILD_EVENT_ROWS(event, candles, trade_bins, order_bins)
+    for row in rows:
+        # Keep the legacy field as an internal compatibility alias while
+        # exposing the correctly named full-formula score in the output.
+        row["score_available_10_pct"] = row.get("score_available_9_pct")
+    return rows
 
 
 def load_events_strict(report):
