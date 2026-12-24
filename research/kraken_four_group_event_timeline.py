@@ -88,6 +88,22 @@ def unpack_analytics(payload):
     return rows, bool(result.get("more", False))
 
 
+def unpack_funding_history(payload, start_ms, end_ms):
+    rates = {}
+    for item in payload.get("rates") or []:
+        raw_time = item.get("timestamp")
+        if not raw_time:
+            continue
+        stamp = datetime.fromisoformat(raw_time.replace("Z", "+00:00"))
+        timestamp_ms = int(stamp.timestamp() * 1000)
+        if start_ms <= timestamp_ms <= end_ms:
+            rates[timestamp_ms] = {
+                "fundingRate": item.get("fundingRate"),
+                "relativeFundingRate": item.get("relativeFundingRate"),
+            }
+    return rates
+
+
 def fetch_analytics_series(client, symbol, analytics_type, start_ms, end_ms):
     url = (
         "https://futures.kraken.com/api/charts/v1/analytics/"
@@ -236,6 +252,16 @@ def main():
                     values, state = fetch_analytics_series(
                         client, symbol, analytics_type, left, right,
                     )
+                    state["source"] = "charts-analytics"
+                    if analytics_type == "funding" and not values:
+                        funding_payload = request_json(
+                            client,
+                            "https://futures.kraken.com/derivatives/api/v3/historical-funding-rates",
+                            {"symbol": symbol},
+                        )
+                        values = unpack_funding_history(funding_payload, left, right)
+                        state["source"] = "historical-funding-rates-fallback"
+                        state["points"] = len(values)
                     result[analytics_type] = values
                     status[analytics_type] = state
                 except Exception as exc:
