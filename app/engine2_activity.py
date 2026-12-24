@@ -5,7 +5,7 @@ features provide a faster decision layer; seven-hour context reduces sensitivity
 to isolated bursts. These are features, not standalone pump predictions.
 """
 from statistics import median
-from math import sqrt
+from math import log2, tanh
 from app.models import EngineResult
 
 
@@ -65,7 +65,9 @@ class ActivityAnomalyEngine:
             "acceleration_ratio": accel, "trade_count_acceleration_ratio": count_accel,
             "volume_robust_z": self._robust_z(volume, vols),
             "trade_count_robust_z": self._robust_z(trades, counts),
-            "activity_score": None if rv is None else min(100.0, max(0.0, 25.0 * (rv - 1))),
+            # Log compression avoids the old 5x-to-100 saturation, preserving
+            # ranking information for exceptional early participation bursts.
+            "activity_score": None if rv is None else 100.0 * tanh(log2(max(1.0, rv)) / 3.0),
             "current_volume": volume, "current_trades": trades,
             "baseline_median_volume": base, "baseline_median_trades": count_base,
             "baseline_samples": len(hist), "bar_time": current["time"],
@@ -102,9 +104,14 @@ class ActivityAnomalyEngine:
                     "intertrade_seconds_median": None}
         cutoff = snapshot.timestamp_ms - 60000
         recent = [x for x in notionals if cutoff <= x[0] <= snapshot.timestamp_ms]
-        sizes = [x[1] for x in notionals]
-        threshold = sorted(sizes)[min(len(sizes) - 1, int(0.95 * (len(sizes) - 1)))]
-        rush = [x for x in recent if x[1] > threshold]
+        # Compare current-minute large prints with the prior buffer only;
+        # including current trades in their own percentile masks the anomaly.
+        prior_sizes = [x[1] for x in notionals if x[0] < cutoff]
+        threshold = None
+        if len(prior_sizes) >= 20:
+            threshold = sorted(prior_sizes)[min(len(prior_sizes) - 1,
+                int(0.95 * (len(prior_sizes) - 1)))]
+        rush = [x for x in recent if threshold is not None and x[1] > threshold]
         recent_notional = sum(x[1] for x in recent)
         rush_notional = sum(x[1] for x in rush)
         timestamps = [x[0] for x in notionals]
@@ -112,9 +119,13 @@ class ActivityAnomalyEngine:
         return {
             "trade_rate_1m": len(recent),
             "rush_trade_count_1m": len(rush),
-            "rush_trade_share_1m": len(rush) / len(recent) if recent else None,
-            "rush_trade_notional_share_1m": rush_notional / recent_notional if recent_notional > 0 else None,
-            "median_trade_notional": median(sizes),
+            "rush_trade_share_1m": (len(rush) / len(recent)
+                if threshold is not None and recent else None),
+            "rush_trade_notional_share_1m": (rush_notional / recent_notional
+                if threshold is not None and recent_notional > 0 else None),
+            "rush_baseline_samples": len(prior_sizes),
+            "rush_baseline_source": "prior_trades_only" if threshold is not None else "insufficient_prior_trades",
+            "median_trade_notional": median(prior_sizes) if prior_sizes else median([x[1] for x in notionals]),
             "median_recent_trade_notional": median([x[1] for x in recent]) if recent else None,
             "intertrade_seconds_median": median(gaps) if gaps else None,
             "rush_notional_threshold_p95": threshold,
