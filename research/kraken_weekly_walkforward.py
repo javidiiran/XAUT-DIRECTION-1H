@@ -426,11 +426,11 @@ def classify_market_regime(day_returns, btc_day_return):
         "breadth_up":breadth_up,"breadth_down":breadth_down}
 
 def select_case_control(data,btc_symbol,start_ms,daily_threshold=DAILY_EVENT_THRESHOLD):
-    """Return every qualifying daily mover plus matched quiet controls.
+    """Return every daily intraday +/-threshold event plus matched quiet controls.
 
-    The +/-daily_threshold return is a retrospective cohort label only. It is
-    never used as a decision-time feature or as the prospective 12h continuation label.
-    No top-N cap is applied to the research cohort.
+    Pump/dump cohort membership is based on the Tehran-day high/low excursion
+    from that day's open, not only the closing return. A symbol can qualify in
+    both directions on the same day. No top-N cap is applied to research cases.
     """
     zone=ZoneInfo("Asia/Tehran")
     daily_by_symbol={}
@@ -444,8 +444,13 @@ def select_case_control(data,btc_symbol,start_ms,daily_threshold=DAILY_EVENT_THR
         for day,indices in grouped.items():
             day_rows=[rows[k] for k in indices]
             if len(day_rows)<275 or day_rows[-1]["time"]-day_rows[0]["time"]<23*3600000:continue
-            daily_ret=day_rows[-1]["close"]/day_rows[0]["open"]-1
+            day_open=day_rows[0]["open"]
+            if day_open<=0:continue
+            daily_ret=day_rows[-1]["close"]/day_open-1
+            max_up=max(x["high"]/day_open-1 for x in day_rows)
+            max_down=min(x["low"]/day_open-1 for x in day_rows)
             daily_by_symbol[(day,symbol)]={"indices":indices,"return":daily_ret,
+                "max_up":max_up,"max_down":max_down,"day_open":day_open,
                 "rows":rows,"day_rows":day_rows,
                 "day_start_ms":day_rows[0]["time"],
                 "day_end_ms":day_rows[-1]["time"]+BAR_MS}
@@ -461,44 +466,41 @@ def select_case_control(data,btc_symbol,start_ms,daily_threshold=DAILY_EVENT_THR
     for (day,symbol),info in daily_by_symbol.items():
         if symbol==btc_symbol:continue
         regime,context=selected_by_day[day]
-        day_return=info["return"]
-        if abs(day_return)<daily_threshold:continue
-        direction="up" if day_return>0 else "down"
-        # Keep counter-trend movers too: the retrospective cohort must contain
-        # every daily mover meeting the configured threshold. Regime is context,
-        # not a censoring filter on the case sample.
-        indices=info["indices"];rows=info["rows"]
-        # Anchor the lead-up window immediately before the first intraday
-        # crossing of the configured threshold from the Tehran-day open.
-        threshold_i=None
-        day_open=info["day_rows"][0]["open"]
-        for i in indices:
-            move=rows[i]["close"]/day_open-1
-            if (direction=="up" and move>=daily_threshold) or (direction=="down" and move<=-daily_threshold):
-                threshold_i=i;break
-        if threshold_i is None:continue
-        bar=rows[threshold_i]
-        prior_notional=[x["volume"]*x["close"] for x in rows[max(0,threshold_i-144):threshold_i]]
-        item={"symbol":symbol,"event_time_ms":bar["time"],
-            "first_threshold_crossing_ms":bar["time"],"event_direction":direction,
-            "tehran_date":day,"day_start_ms":info["day_start_ms"],
-            "day_end_ms":info["day_end_ms"],"daily_return_fraction":day_return,
-            "daily_return_pct":round(day_return*100,4),
-            "intraday_threshold_crossing_pct":round((bar["close"]/day_open-1)*100,4),
-            "median_event_notional_proxy":median(prior_notional),
-            "daily_open":day_open,"daily_close":info["day_rows"][-1]["close"],
-            "market_regime":regime,**context}
-        daily.setdefault((day,direction),[]).append(item)
+        for direction in ("up","down"):
+            if direction=="up" and info["max_up"]<daily_threshold:continue
+            if direction=="down" and info["max_down"]>-daily_threshold:continue
+            indices=info["indices"];rows=info["rows"];day_open=info["day_open"]
+            threshold_i=None
+            for i in indices:
+                excursion=(rows[i]["high"]/day_open-1) if direction=="up" else (rows[i]["low"]/day_open-1)
+                if (direction=="up" and excursion>=daily_threshold) or (direction=="down" and excursion<=-daily_threshold):
+                    threshold_i=i;break
+            if threshold_i is None:continue
+            bar=rows[threshold_i]
+            crossing_excursion=(bar["high"]/day_open-1) if direction=="up" else (bar["low"]/day_open-1)
+            directional_extreme=info["max_up"] if direction=="up" else info["max_down"]
+            prior_notional=[x["volume"]*x["close"] for x in rows[max(0,threshold_i-144):threshold_i]]
+            item={"symbol":symbol,"event_time_ms":bar["time"],
+                "first_threshold_crossing_ms":bar["time"],"event_direction":direction,
+                "tehran_date":day,"day_start_ms":info["day_start_ms"],
+                "day_end_ms":info["day_end_ms"],"daily_return_fraction":directional_extreme,
+                "daily_return_pct":round(directional_extreme*100,4),
+                "daily_close_return_pct":round(info["return"]*100,4),
+                "daily_high_excursion_pct":round(info["max_up"]*100,4),
+                "daily_low_excursion_pct":round(info["max_down"]*100,4),
+                "intraday_threshold_crossing_pct":round(crossing_excursion*100,4),
+                "median_event_notional_proxy":median(prior_notional),
+                "daily_open":day_open,"daily_close":info["day_rows"][-1]["close"],
+                "market_regime":regime,**context}
+            daily.setdefault((day,direction),[]).append(item)
     ups=[];downs=[];controls=[];used=set()
     for (day,direction),cohort in sorted(daily.items()):
-        cohort.sort(key=lambda x:x["daily_return_fraction"],reverse=(direction=="up"))
-        # Retain every qualifying asset for event study. Top-five is a separate
-        # presentation layer and must not censor the research sample.
-        chosen=cohort
-        (ups if direction=="up" else downs).extend(chosen)
+        cohort.sort(key=lambda x:abs(x["daily_return_fraction"]),reverse=True)
+        (ups if direction=="up" else downs).extend(cohort)
         quiet=[]
         for (quiet_day,symbol),info in daily_by_symbol.items():
-            if quiet_day!=day or symbol==btc_symbol or abs(info["return"])>=daily_threshold:continue
+            if quiet_day!=day or symbol==btc_symbol:continue
+            if info["max_up"]>=daily_threshold or info["max_down"]<=-daily_threshold:continue
             rows=info["rows"];indices=info["indices"];event_i=indices[len(indices)//2]
             if event_i+HORIZON_BARS>=len(rows):continue
             up=max(x["high"]/rows[event_i]["close"]-1 for x in rows[event_i+1:event_i+HORIZON_BARS+1])
@@ -508,7 +510,7 @@ def select_case_control(data,btc_symbol,start_ms,daily_threshold=DAILY_EVENT_THR
                 quiet.append({"symbol":symbol,"event_time_ms":rows[event_i]["time"],
                     "max_forward_up_12h":up,"max_forward_down_12h":down,
                     "median_event_notional_proxy":notional,"tehran_date":day})
-        for case in chosen:
+        for case in cohort:
             target=case["median_event_notional_proxy"] or 0
             pool=[x for x in quiet if (day,x["symbol"]) not in used
                   and x["symbol"].split("_",1)[0]==case["symbol"].split("_",1)[0]]
@@ -1134,7 +1136,7 @@ def main():
             "indicator_effect_database_rows":len(indicator_effects),
             "state_transition_effect_database_rows":len(transition_effects),
             "study_days":study_days,
-            "daily_mover_filter":f"All eligible current Kraken Futures crypto contracts with completed Tehran calendar day close/open return >= +{DAILY_EVENT_THRESHOLD*100:.2f}% or <= -{DAILY_EVENT_THRESHOLD*100:.2f}%, in both directions and every BTC regime. Regime is retained as context/stratification only. No top-N cap is applied to the research cohort. Event timestamp is first intraday crossing of the configured threshold from that day's open.",
+            "daily_mover_filter":f"All eligible current Kraken Futures crypto contracts with Tehran-day high/open excursion >= +{DAILY_EVENT_THRESHOLD*100:.2f}% or low/open excursion <= -{DAILY_EVENT_THRESHOLD*100:.2f}%, in both directions and every BTC regime. A symbol may qualify in both directions on one day. Regime is retained as context only; no top-N cap. Event timestamp is first intraday high/low touch of the configured threshold from that day's open.",
             "daily_event_threshold_pct":DAILY_EVENT_THRESHOLD*100,
             "daily_all_case_count":len(daily_cases),
             "prospective_signal_target":"At each as-of decision timestamp after a positive directional 3h move has begun and while the move remains within the early-entry range, predict first same-direction +/-10% target touch from the decision close within the next 12h. Daily cohort labels are not predictive features.",
