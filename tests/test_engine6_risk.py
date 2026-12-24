@@ -50,26 +50,26 @@ def test_no_independent_confirmation_means_no_candidate():
     assert candidate is None
 
 
-def test_rank_all_candidates_and_flag_top_ten_separately_by_direction():
+def test_rank_returns_at_most_ten_candidates_per_direction():
     events = []
-    for i in range(8):
-        event = _event(f"PF_{i}", 0.04 + i * 0.005, 1, activity_ratio=1.5 + i)
+    for i in range(14):
+        event = _event(f"PF_{i}", 0.01, 1, activity_ratio=3.0)
         event.evidence["continuation_candidate"] = {
             "eligible": True, "ranking_score": 50 + i, "direction": "up"
         }
         events.append(event)
     ranked = RiskClassificationEngine.rank_candidates(events)
-    assert len(ranked) == 8
-    assert ranked[0]["symbol"] == "PF_7"
-    assert [x["directional_market_rank"] for x in ranked] == list(range(1, 9))
-    assert sum(x["top_ten_daily_leader"] for x in ranked) == 8
+    assert len(ranked) == 10
+    assert ranked[0]["symbol"] == "PF_13"
+    assert [x["directional_market_rank"] for x in ranked] == list(range(1, 11))
+    assert all(x["top_ten_daily_leader"] for x in ranked)
     down = _event("PF_SHORT", -0.001, -1, flow=-0.65)
     down.evidence["continuation_candidate"] = {
         "eligible": True, "ranking_score": 80, "direction": "down"
     }
     mixed = RiskClassificationEngine.rank_candidates(events + [down])
-    assert sum(x["top_ten_daily_leader"] for x in mixed if x["direction"] == "up") == 8
-    assert sum(x["top_ten_daily_leader"] for x in mixed if x["direction"] == "down") == 1
+    assert sum(x["direction"] == "up" for x in mixed) == 10
+    assert sum(x["direction"] == "down" for x in mixed) == 1
 
 
 def test_pre_move_candidate_uses_activity_and_directional_orderflow_without_large_price_move():
@@ -141,3 +141,24 @@ def test_material_liquidation_flow_adds_directional_confirmation():
     long_score = RiskClassificationEngine._flow_family(base, 1)
     short_score = RiskClassificationEngine._flow_family(base, -1)
     assert long_score > short_score
+
+
+def test_allows_directional_initial_move_up_to_five_percent():
+    engine = RiskClassificationEngine()
+    event = _event("PF_EARLY", 0.045, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
+    candidate = engine._continuation_candidate(event)
+    assert candidate is not None
+    assert candidate["initial_move_pct"] == 4.5
+    assert candidate["candidate_stage"] == "early_move_2_5pct"
+
+
+def test_rejects_directional_initial_move_above_five_percent():
+    engine = RiskClassificationEngine()
+    event = _event("PF_LATE", 0.051, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
+    assert engine._continuation_candidate(event) is None
+
+
+def test_rejects_counter_move_worse_than_two_percent():
+    engine = RiskClassificationEngine()
+    event = _event("PF_COUNTER", -0.021, 1, activity_ratio=3.0, flow=0.65, retrace=0.0)
+    assert engine._continuation_candidate(event) is None
