@@ -302,22 +302,30 @@ class RiskClassificationEngine:
             ]
             initial_move = max(directional_returns) if directional_returns else 0.0
             worst_counter_move = min(directional_returns) if directional_returns else 0.0
-            within_entry_window = initial_move <= 0.05 and worst_counter_move >= -0.02
+            # A candidate must have started moving in its own direction, but
+            # remain before >5% expansion; counter-move allowance is 2%.
+            within_entry_window = 0.0 < initial_move <= 0.05 and worst_counter_move >= -0.02
             extreme_participation, anomaly_details = self._extreme_participation(av)
             if not within_entry_window:
                 continue
-            # Tightened evidence thresholds: exceptional participation plus
-            # strong directional flow and independent corroboration are mandatory.
+            # Keep the two essential, distinct early-warning families mandatory:
+            # unusual participation and directionally aligned taker/book flow.
+            # Derivatives may be unavailable on a live feed and are not forced
+            # into the confirmation count; when present they remain corroborative.
             if (not extreme_participation or activity_score is None or activity_score < 0.40
                     or flow_score is None or flow_score < 0.70):
                 continue
-            # At least one second, non-price confirmation must support the
-            # activity+signed-flow pair: L2 OFI, OI/derivatives, or toxicity context.
-            supporting = any(
-                isinstance(value, (int, float)) and value >= 0.60
-                for value in (oi_score, self._toxicity_context(fv))
-            ) or isinstance(fv.get("ofi"), (int, float)) and float(fv["ofi"]) * direction > 0
-            if confirmations < 3 or not supporting:
+            # Require at least activity + signed order-flow as two independent
+            # coin-specific families. A third corroborator is accepted from OI
+            # context or directionally aligned checksum-valid L2 OFI. VPIN is
+            # direction-neutral toxicity context and cannot confirm a direction.
+            supporting = (
+                isinstance(oi_score, (int, float)) and oi_score >= 0.60
+            ) or (
+                isinstance(fv.get("ofi"), (int, float))
+                and float(fv["ofi"]) * direction > 0
+            )
+            if confirmations < 2 or not supporting:
                 continue
             weights = {"price_path": 0.30, "activity": 0.23, "order_flow": 0.27,
                        "derivatives": 0.08, "toxicity_context": 0.04,
@@ -351,7 +359,9 @@ class RiskClassificationEngine:
                 "exhaustion_penalty_fraction": round(exhaustion, 3),
                 "independent_confirmation_families": confirmations,
                 "extreme_participation_gate": anomaly_details,
-                "pre_main_move_only": initial_move <= 0.05,
+                "pre_main_move_only": 0.0 < initial_move <= 0.05,
+                "move_already_started": initial_move > 0.0,
+                "directional_confirmation_policy": "activity_and_taker_flow_plus_OI_or_directional_checksum_valid_OFI",
                 "family_scores": {k: round(v, 4) if v is not None else None for k, v in families.items()},
                 "missing_families": [k for k, v in families.items() if v is None],
                 "bitcoin_context": btc_details,
