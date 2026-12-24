@@ -33,6 +33,7 @@ Participation anomaly; high-frequency trade/price-jump context; order-flow toxic
 - No predictive probabilities or production weights until chronological walk-forward validation.
 - Report precision, recall, F1, balanced accuracy, false-alert rate, coverage, lead-time distribution and adverse excursion.
 - Engine 1 currently enriches top quote-volume contracts with REST candles; the live trade/L2 stream subscribes to the complete explicitly tradeable Futures universe. Per-contract bar history warms from stream uptime and persists to SQLite.
+- On a fresh deployment, contracts outside the REST-enrichment cohort need up to 3 hours of completed 5m stream history before path-based early-move evaluation is available; the 1m activity baseline also needs at least 20 completed bars. Until then, the scanner reports warm-up/rejection reasons instead of treating missing history as a zero move.
 
 ## Run
 Python 3.11+: `pip install -r requirements.txt`; `python -m app`; tests: `pytest -q`.
