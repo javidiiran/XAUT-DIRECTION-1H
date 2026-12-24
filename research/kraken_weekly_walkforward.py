@@ -462,9 +462,9 @@ def select_case_control(data,btc_symbol,start_ms):
         day_return=info["return"]
         if abs(day_return)<0.10:continue
         direction="up" if day_return>0 else "down"
-        if regime=="bear" and direction!="down":continue
-        if regime=="bull" and direction!="up":continue
-        if regime=="unknown":continue
+        # Keep counter-trend movers too: the retrospective cohort must contain
+        # every +/-10% daily mover. Regime is a stratification/context variable,
+        # not a censoring filter on the case sample.
         indices=info["indices"];rows=info["rows"]
         # Anchor the lead-up window immediately before the first intraday
         # crossing of +/-10% from the Tehran-day open, not a future 12h label.
@@ -1138,7 +1138,7 @@ def main():
             "matched_quiet_controls":controls,
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
-            "market_regime_method":"Bear: BTC Tehran-day return <= -3% and at least 65% of crypto futures contracts down; bull: BTC >= +3% and at least 65% up; otherwise neutral. Bear days select down movers only; bull days up movers only; neutral days both directions.",
+            "market_regime_method":"Context label only: bear when BTC Tehran-day return <= -3% and at least 65% of crypto futures contracts are down; bull when BTC >= +3% and at least 65% are up; otherwise neutral. All qualifying up and down movers are retained in every regime and analyzed separately/stratified by regime.",
             "transition_pattern_method":"For each case/control, compare medians of first six hours versus last six hours of the 12h pre-event window; encode activity, directional taker/order pressure, relative volume/trade count and large-trade concentration as state transitions. For each transition, store case/control prevalence, prevalence lift and rate difference.",
             "indicator_effect_method":"Per-event medians are compared with matched quiet controls using control median absolute deviation scaled by 1.4826. At least five independent case events and five controls are shown as exploratory patterns; ten or more in each group are required for a stronger research-candidate grade. Effects are associations, not causal effects or calibrated predictive weights.",
 
