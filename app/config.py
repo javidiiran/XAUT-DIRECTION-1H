@@ -9,7 +9,6 @@ class Settings:
     min_quote_volume_usd:float=0.0
     enrichment_limit:int=40
     candle_count:int=200
-    history_db_path:str="data/market_history.sqlite3"
     telegram_bot_token:str=""
     telegram_chat_id:str=""
     telegram_alert_cooldown_seconds:int=21600
@@ -22,7 +21,6 @@ class Settings:
             min_quote_volume_usd=float(os.getenv("MIN_QUOTE_VOLUME_USD","0")),
             enrichment_limit=int(os.getenv("ENRICHMENT_LIMIT","40")),
             candle_count=int(os.getenv("CANDLE_COUNT","200")),
-            history_db_path=os.getenv("HISTORY_DB_PATH","data/market_history.sqlite3"),
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN",""),
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID",""),
             telegram_alert_cooldown_seconds=int(os.getenv("TELEGRAM_ALERT_COOLDOWN_SECONDS","21600")))
