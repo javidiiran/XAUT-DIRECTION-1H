@@ -18,7 +18,8 @@ REST="https://futures.kraken.com/derivatives/api/v3"
 CHARTS="https://futures.kraken.com/api/charts/v1"
 HISTORY="https://futures.kraken.com/api/history/v3/market"
 OUT=Path(os.getenv("RESEARCH_OUTPUT","research_output"))
-TARGET=0.10
+TARGET=0.10  # forward continuation label; separate from the daily event cohort threshold
+DAILY_EVENT_THRESHOLD=float(os.getenv("DAILY_EVENT_THRESHOLD","0.15"))
 BAR_MS=300000
 HORIZON_BARS=144
 WARMUP_MS=18*3600000
@@ -424,11 +425,12 @@ def classify_market_regime(day_returns, btc_day_return):
     return regime, {"btc_daily_return":btc_day_return,
         "breadth_up":breadth_up,"breadth_down":breadth_down}
 
-def select_case_control(data,btc_symbol,start_ms):
+def select_case_control(data,btc_symbol,start_ms,daily_threshold=DAILY_EVENT_THRESHOLD):
     """Return every qualifying daily mover plus matched quiet controls.
 
-    The +/-10% daily return is a retrospective cohort label only. It is never
-    used as a decision-time feature or as the prospective 12h continuation label.
+    The +/-daily_threshold return is a retrospective cohort label only. It is
+    never used as a decision-time feature or as the prospective 12h continuation label.
+    No top-N cap is applied to the research cohort.
     """
     zone=ZoneInfo("Asia/Tehran")
     daily_by_symbol={}
@@ -460,7 +462,7 @@ def select_case_control(data,btc_symbol,start_ms):
         if symbol==btc_symbol:continue
         regime,context=selected_by_day[day]
         day_return=info["return"]
-        if abs(day_return)<0.10:continue
+        if abs(day_return)<daily_threshold:continue
         direction="up" if day_return>0 else "down"
         # Keep counter-trend movers too: the retrospective cohort must contain
         # every +/-10% daily mover. Regime is a stratification/context variable,
@@ -472,7 +474,7 @@ def select_case_control(data,btc_symbol,start_ms):
         day_open=info["day_rows"][0]["open"]
         for i in indices:
             move=rows[i]["close"]/day_open-1
-            if (direction=="up" and move>=0.10) or (direction=="down" and move<=-0.10):
+            if (direction=="up" and move>=daily_threshold) or (direction=="down" and move<=-daily_threshold):
                 threshold_i=i;break
         if threshold_i is None:continue
         bar=rows[threshold_i]
@@ -496,7 +498,7 @@ def select_case_control(data,btc_symbol,start_ms):
         (ups if direction=="up" else downs).extend(chosen)
         quiet=[]
         for (quiet_day,symbol),info in daily_by_symbol.items():
-            if quiet_day!=day or symbol==btc_symbol or abs(info["return"])>=0.10:continue
+            if quiet_day!=day or symbol==btc_symbol or abs(info["return"])>=daily_threshold:continue
             rows=info["rows"];indices=info["indices"];event_i=indices[len(indices)//2]
             if event_i+HORIZON_BARS>=len(rows):continue
             up=max(x["high"]/rows[event_i]["close"]-1 for x in rows[event_i+1:event_i+HORIZON_BARS+1])
