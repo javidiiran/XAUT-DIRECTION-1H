@@ -6,7 +6,7 @@ candles. Public taker executions are reconstructed for selected movers, matched
 quiet controls and BTC. Historical L2/OI are explicitly marked unavailable.
 """
 from __future__ import annotations
-import csv, json, math, os, statistics, time
+import csv, json, math, os, statistics, time, sqlite3
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -755,6 +755,119 @@ def build_transition_patterns(cases,controls,replay):
     return patterns,summary
 
 
+
+def build_indicator_effect_database(discovery_rows,transition_rows):
+    """Create per-indicator effect estimates and case-vs-control state-transition lift."""
+    effects=[]
+    for row in discovery_rows:
+        ncase=int(row.get("case_events") or 0); ncontrol=int(row.get("control_events") or 0)
+        effect=row.get("robust_effect_size")
+        if min(ncase,ncontrol)<10:
+            grade="insufficient_sample"
+        elif effect is None:
+            grade="not_estimable"
+        elif abs(effect)>=1.0:
+            grade="strong_research_candidate"
+        elif abs(effect)>=0.5:
+            grade="research_candidate"
+        else:
+            grade="weak_or_negligible"
+        association=("higher_in_pump_dump_cases" if effect is not None and effect>0 else
+                     "lower_in_pump_dump_cases" if effect is not None and effect<0 else
+                     "not_estimable")
+        effects.append({**row,"effect_grade":grade,"association":association,
+            "effect_interpretation":"association only; not causal and not production-calibrated"})
+    groups={}
+    for row in transition_rows:
+        sample=row.get("sample_type"); direction=row.get("direction"); regime=row.get("market_regime")
+        for key,value in row.items():
+            if not key.endswith("_transition"):continue
+            feature=key[:-11]
+            group=(direction,regime,feature,value)
+            item=groups.setdefault(group,{"case_events":0,"control_events":0})
+            if sample=="pump_dump_case":item["case_events"]+=1
+            elif sample=="matched_quiet_control":item["control_events"]+=1
+    transitions=[]
+    for (direction,regime,feature,state_change),counts in sorted(groups.items()):
+        ncase=sum(1 for x in transition_rows if x.get("sample_type")=="pump_dump_case"
+                  and x.get("direction")==direction and x.get("market_regime")==regime)
+        ncontrol=sum(1 for x in transition_rows if x.get("sample_type")=="matched_quiet_control"
+                     and x.get("direction")==direction and x.get("market_regime")==regime)
+        cr=counts["case_events"]/ncase if ncase else None
+        nr=counts["control_events"]/ncontrol if ncontrol else None
+        lift=(cr/nr if cr is not None and nr is not None and nr>0 else None)
+        diff=(cr-nr if cr is not None and nr is not None else None)
+        transitions.append({"direction":direction,"market_regime":regime,"indicator":feature,
+            "state_transition":state_change,"case_events":counts["case_events"],
+            "control_events":counts["control_events"],"case_total":ncase,
+            "control_total":ncontrol,"case_rate":cr,"control_rate":nr,
+            "prevalence_lift":lift,"rate_difference":diff,
+            "effect_grade":"insufficient_sample" if min(ncase,ncontrol)<10 else
+                "enriched_in_cases" if lift is not None and lift>=1.5 else
+                "depleted_in_cases" if lift is not None and lift<=0.67 else
+                "no_clear_enrichment",
+            "effect_interpretation":"descriptive prevalence association; not causal"})
+    return effects,transitions
+
+def write_pattern_database(path,cases,controls,effects,transitions,transition_rows):
+    """Persist a reproducible SQLite pattern bank for later scanner consumption."""
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS daily_cases (
+            tehran_date TEXT, symbol TEXT, direction TEXT, regime TEXT,
+            daily_return_pct REAL, event_time_ms INTEGER, payload_json TEXT);
+        CREATE TABLE IF NOT EXISTS matched_controls (
+            tehran_date TEXT, symbol TEXT, matched_case_symbol TEXT,
+            direction TEXT, regime TEXT, payload_json TEXT);
+        CREATE TABLE IF NOT EXISTS indicator_effects (
+            direction TEXT, stage TEXT, indicator TEXT, case_events INTEGER,
+            control_events INTEGER, case_median REAL, control_median REAL,
+            robust_effect_size REAL, association TEXT, effect_grade TEXT,
+            payload_json TEXT);
+        CREATE TABLE IF NOT EXISTS state_transition_effects (
+            direction TEXT, regime TEXT, indicator TEXT, state_transition TEXT,
+            case_events INTEGER, control_events INTEGER, case_total INTEGER,
+            control_total INTEGER, case_rate REAL, control_rate REAL,
+            prevalence_lift REAL, rate_difference REAL, effect_grade TEXT,
+            payload_json TEXT);
+        CREATE TABLE IF NOT EXISTS event_state_transitions (
+            sample_type TEXT, tehran_date TEXT, symbol TEXT, direction TEXT,
+            regime TEXT, transition_pattern TEXT, payload_json TEXT);
+        CREATE INDEX IF NOT EXISTS idx_cases_day ON daily_cases(tehran_date,direction);
+        CREATE INDEX IF NOT EXISTS idx_effects ON indicator_effects(direction,stage,indicator);
+        CREATE INDEX IF NOT EXISTS idx_transitions ON state_transition_effects(direction,regime,indicator);
+        """)
+        db.execute("DELETE FROM daily_cases");db.execute("DELETE FROM matched_controls")
+        db.execute("DELETE FROM indicator_effects");db.execute("DELETE FROM state_transition_effects")
+        db.execute("DELETE FROM event_state_transitions")
+        db.executemany("INSERT INTO daily_cases VALUES (?,?,?,?,?,?,?)",[
+            (x.get("tehran_date"),x.get("symbol"),x.get("event_direction"),x.get("market_regime"),
+             x.get("daily_return_pct"),x.get("event_time_ms"),json.dumps(x,allow_nan=False))
+            for x in cases])
+        db.executemany("INSERT INTO matched_controls VALUES (?,?,?,?,?,?)",[
+            (x.get("tehran_date"),x.get("symbol"),x.get("matched_case_symbol"),
+             x.get("matched_case_direction"),x.get("market_regime"),json.dumps(x,allow_nan=False))
+            for x in controls])
+        db.executemany("INSERT INTO indicator_effects VALUES (?,?,?,?,?,?,?,?,?,?,?)",[
+            (x.get("direction"),x.get("stage"),x.get("feature"),x.get("case_events"),
+             x.get("control_events"),x.get("case_median"),x.get("control_median"),
+             x.get("robust_effect_size"),x.get("association"),x.get("effect_grade"),
+             json.dumps(x,allow_nan=False)) for x in effects])
+        db.executemany("INSERT INTO state_transition_effects VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[
+            (x.get("direction"),x.get("market_regime"),x.get("indicator"),x.get("state_transition"),
+             x.get("case_events"),x.get("control_events"),x.get("case_total"),x.get("control_total"),
+             x.get("case_rate"),x.get("control_rate"),x.get("prevalence_lift"),
+             x.get("rate_difference"),x.get("effect_grade"),json.dumps(x,allow_nan=False))
+            for x in transitions])
+        db.executemany("INSERT INTO event_state_transitions VALUES (?,?,?,?,?,?,?)",[
+            (x.get("sample_type"),x.get("tehran_date"),x.get("symbol"),x.get("direction"),
+             x.get("market_regime"),x.get("transition_pattern"),json.dumps(x,allow_nan=False))
+            for x in transition_rows])
+    return {"daily_cases":len(cases),"matched_controls":len(controls),
+        "indicator_effects":len(effects),"state_transition_effects":len(transitions),
+        "event_state_transitions":len(transition_rows)}
+
+
 def walk_forward(rows):
     times=sorted({x["timestamp_ms"] for x in rows})
     if len(times)<500:
@@ -863,6 +976,15 @@ def main():
         leadup_rows=daily_top_five_leadup(daily_cases,replay)
         discovery_rows=compare_pre_move_features(daily_cases,controls,replay)
         transition_rows,transition_summary=build_transition_patterns(daily_cases,controls,replay)
+        indicator_effects,transition_effects=build_indicator_effect_database(discovery_rows,transition_rows)
+        database_counts=write_pattern_database(OUT/"pump_dump_pattern_bank.sqlite",daily_cases,
+            controls,indicator_effects,transition_effects,transition_rows)
+        with (OUT/"indicator_effect_database.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(indicator_effects[0]) if indicator_effects else ["direction","stage","feature","effect_grade"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(indicator_effects)
+        with (OUT/"state_transition_effect_database.csv").open("w",newline="",encoding="utf-8") as f:
+            fields=list(transition_effects[0]) if transition_effects else ["direction","market_regime","indicator","state_transition","effect_grade"]
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(transition_effects)
         with (OUT/"indicator_state_transitions.csv").open("w",newline="",encoding="utf-8") as f:
             fields=list(transition_rows[0]) if transition_rows else ["sample_type","direction","transition_pattern"]
             writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(transition_rows)
@@ -921,6 +1043,9 @@ def main():
             "daily_top_five_feature_discovery_rows":len(discovery_rows),
             "indicator_state_transition_rows":len(transition_rows),
             "discovered_transition_pattern_count":len(transition_summary),
+            "pattern_database":database_counts,
+            "indicator_effect_database_rows":len(indicator_effects),
+            "state_transition_effect_database_rows":len(transition_effects),
             "study_days":study_days,
             "daily_mover_filter":"completed Tehran calendar day close/open return >= +10% or <= -10%; top five per allowed direction; lead-up timestamp is first intraday crossing of +/-10% from that day's open.",
 
@@ -928,7 +1053,9 @@ def main():
             "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
             "market_regime_method":"Bear: BTC Tehran-day return <= -3% and at least 65% of crypto futures contracts down; bull: BTC >= +3% and at least 65% up; otherwise neutral. Bear days select down movers only; bull days up movers only; neutral days both directions.",
-            "transition_pattern_method":"For each case/control, compare medians of first six hours versus last six hours of the 12h pre-event window; encode activity, directional taker/order pressure, relative volume/trade count and large-trade concentration as state transitions. Patterns are descriptive until out-of-sample validation.",
+            "transition_pattern_method":"For each case/control, compare medians of first six hours versus last six hours of the 12h pre-event window; encode activity, directional taker/order pressure, relative volume/trade count and large-trade concentration as state transitions. For each transition, store case/control prevalence, prevalence lift and rate difference.",
+            "indicator_effect_method":"Per-event medians are compared with matched quiet controls using control median absolute deviation scaled by 1.4826. At least 10 independent case events and 10 controls are required for a research-candidate grade; effect sizes are associations, not causal effects or calibrated predictive weights.",
+
             "daily_top_five_feature_discovery":{
                 "rows":len(discovery_rows),
                 "description":"Per-event medians for case versus matched quiet controls, split by pre-move stage. Robust effect sizes are ranked only when at least ten independent case events and ten controls exist. These remain research candidates, not validated production weights."
@@ -964,6 +1091,7 @@ def main():
             "## Down movers",json.dumps(downs,indent=2),"",
             "## Matched quiet controls",json.dumps(controls,indent=2),"",
             "## Full-universe volume-only walk-forward metrics",json.dumps(wf,indent=2),"",
+            "## Indicator effect database",json.dumps({"rows":len(indicator_effects),"sample_rule":"minimum 10 independent case events and 10 controls","method":"robust median difference scaled by control MAD"},indent=2),"",
             "## Event-centered taker-flow study (exploratory; not full-universe walk-forward)",json.dumps(event_study,indent=2),"",
             "## Execution and public order-event coverage",json.dumps(coverage,indent=2),"",
             "## Limitations",*[f"- {x}" for x in report["limitations"]]]
