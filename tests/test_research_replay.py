@@ -1,5 +1,5 @@
 from research.kraken_weekly_walkforward import (
-    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control, daily_top_five_leadup, compare_pre_move_features, classify_market_regime, build_transition_patterns
+    aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control, daily_top_five_leadup, compare_pre_move_features, classify_market_regime, build_transition_patterns, build_indicator_effect_database, write_pattern_database
 )
 
 
@@ -193,3 +193,30 @@ def test_transition_pattern_encodes_pre_move_state_change():
     assert p["activity_score_transition"]=="normal->surge"
     assert p["directional_taker_imbalance_transition"]=="neutral->aligned"
     assert summary[0]["events"]==1
+
+
+def test_indicator_effect_database_and_sqlite_pattern_bank(tmp_path):
+    discovery=[{
+        "direction":"down","stage":"0_2pct","feature":"directional_taker_imbalance",
+        "case_events":12,"control_events":12,"case_median":0.55,
+        "control_median":0.05,"robust_effect_size":1.2,"candidate_rank":1,
+        "research_status":"research_candidate"
+    }]
+    transitions=[
+        {"sample_type":"pump_dump_case","tehran_date":"2026-12-01",
+         "symbol":"PF_CASE","direction":"down","market_regime":"bear",
+         "directional_taker_imbalance_transition":"neutral->aligned",
+         "transition_pattern":"directional_taker_imbalance:neutral>aligned"},
+        {"sample_type":"matched_quiet_control","tehran_date":"2026-12-01",
+         "symbol":"PF_CTRL","direction":"down","market_regime":"bear",
+         "directional_taker_imbalance_transition":"neutral->neutral",
+         "transition_pattern":"directional_taker_imbalance:neutral>neutral"},
+    ]
+    effects,patterns=build_indicator_effect_database(discovery,transitions)
+    assert effects[0]["effect_grade"]=="strong_research_candidate"
+    aligned=next(x for x in patterns if x["state_transition"]=="neutral->aligned")
+    assert aligned["case_rate"]==1.0 and aligned["control_rate"]==0.0
+    db_path=tmp_path/"pattern_bank.sqlite"
+    counts=write_pattern_database(db_path,[],[],effects,patterns,transitions)
+    assert counts["indicator_effects"]==1
+    assert counts["state_transition_effects"]==2
