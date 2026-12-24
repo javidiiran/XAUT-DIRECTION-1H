@@ -278,7 +278,10 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
             directional_initial_move=direction*past3
             # Allow an early directional move up to +5%; tolerate up to 2% counter-move.
             # The forward target remains +10% from this decision price over the next 12h.
-            early_move_eligible=(-0.02 <= directional_initial_move <= 0.05)
+            # Require positive directional movement in both the 1h and 3h
+            # as-of paths: counter-moves are not treated as an already-started move.
+            move_started=(directional_initial_move > 0 and direction*ar1 > 0)
+            early_move_eligible=(move_started and directional_initial_move <= 0.05)
             if directional_initial_move < 0:
                 initial_move_stage="counter_move"
             elif directional_initial_move <= 0.02:
@@ -338,6 +341,7 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
                 "btc_context_score":btc_score,"past_return_3h":past3,
                 "directional_initial_move_3h":directional_initial_move,
                 "initial_move_stage":initial_move_stage,
+                "move_started":move_started,
                 "early_move_eligible":early_move_eligible,"pre_move":early_move_eligible,
                 "candidate_score_no_btc":score_no_btc,"candidate_score":score,
                 "activity_only":early_move_eligible and activity>=0.45,
@@ -368,7 +372,8 @@ def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
             if abs(past1)<0.001:continue
             direction=1 if past1>0 else -1
             directional_initial_move=direction*past3
-            early_move_eligible=(-0.02 <= directional_initial_move <= 0.05)
+            move_started=(directional_initial_move > 0)
+            early_move_eligible=(move_started and directional_initial_move <= 0.05)
             if directional_initial_move < 0:
                 initial_move_stage="counter_move"
             elif directional_initial_move <= 0.02:
@@ -394,6 +399,7 @@ def build_universe_volume_rows(data,btc_symbol,start_ms,end_ms):
                 "past_return_1h":past1,"past_return_3h":past3,
                 "directional_initial_move_3h":directional_initial_move,
                 "initial_move_stage":initial_move_stage,
+                "move_started":move_started,
                 "early_move_eligible":early_move_eligible,"pre_move":early_move_eligible,
                 "btc_return_1h":btc1,"candidate_score":100*activity,
                 "candidate_score_no_btc":100*activity,
