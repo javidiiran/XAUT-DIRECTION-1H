@@ -112,7 +112,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     days = int(os.getenv("RESEARCH_DAYS", "30"))
     start_ms, end_ms = completed_tehran_window(days)
-    fetch_start_ms = start_ms - 36 * 3_600_000
+    fetch_start_ms = start_ms - WARMUP_MS - PRE_MOVE_MS
     with httpx.Client(timeout=30, headers=core.HEADERS) as client:
         contracts = core.get_contracts(client)
     if not contracts:
@@ -301,6 +301,8 @@ def main():
             "forward_outcome": "12h after the 5% window end",
             "time_zone": "Asia/Tehran",
             "persisted_raw_ticks": False,
+            "persisted_discovery_ohlcv": "only 5m OHLCV for event/control symbol-days; full-universe candles are not persisted",
+            "indicator_weighting_or_pattern_analysis_performed": False,
         },
         "coverage": {
             "discovery_request_failures": len(failures),
@@ -313,8 +315,28 @@ def main():
     (OUT / "walk_forward_report.json").write_text(
         json.dumps(report, indent=2, allow_nan=False), encoding="utf-8"
     )
-    write_csv(OUT / "daily_all_cases.csv", enriched_cases)
+    write_csv(OUT / "daily_all_cases.csv", valid_cases)
     write_csv(OUT / "event_windows.csv", all_events)
+
+    # Persist only selected event/control symbol-days, not the full universe.
+    event_days = {
+        (row["symbol"], row.get("tehran_date") or row.get("matched_tehran_date"))
+        for row in all_events
+    }
+    timeline_rows = []
+    for symbol, day in sorted(event_days):
+        if not day:
+            continue
+        for bar in data.get(symbol, []):
+            local_day = datetime.fromtimestamp(bar["time"] / 1000, TEHRAN).date().isoformat()
+            if local_day == day:
+                timeline_rows.append({
+                    "symbol": symbol, "tehran_date": day,
+                    "time": bar["time"], "open": bar["open"],
+                    "high": bar["high"], "low": bar["low"],
+                    "close": bar["close"], "volume": bar["volume"],
+                })
+    write_csv(OUT / "daily_event_timeline.csv", timeline_rows)
     (OUT / "discovery_method.md").write_text(
         "# Kraken 30-day targeted discovery\n\n"
         f"- Completed Tehran days: {days}\n"
@@ -332,6 +354,7 @@ def main():
         "up_cases": len(ups), "down_cases": len(downs),
         "matched_controls": len(enriched_controls),
         "symbols": len(contracts), "event_windows": len(all_events),
+        "event_timeline_rows": len(timeline_rows),
         "output": str(OUT),
     }, indent=2), flush=True)
 
