@@ -316,30 +316,14 @@ def main():
 
     symbols_total=len(grouped)
     write_progress("downloading_two_snapshot_windows")
-    if grouped:
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            futures=[pool.submit(fetch,s,w) for s,w in grouped.items()]
-            done=0
-            for future in as_completed(futures):
-                symbol,candles,trades,orders,oi_rows,states=future.result()
-                fetched[symbol]=(candles,trades,orders,oi_rows,states)
-                done+=1
-                symbols_fetched=done
-                symbol_events=[e for e in pending if e["symbol"]==symbol]
-                events_with_windows_downloaded+=len(symbol_events)
-                for e in symbol_events:
-                    coverage[str(e["event_id"]) ]={"status":"windows_downloaded_waiting_for_snapshots",
-                      "symbol":symbol,"direction":e["event_direction"],"snapshots":0}
-                write_progress("downloading_two_snapshot_windows")
-                pct=round(done/len(grouped)*100,1) if grouped else 100
-                print(f"FETCH_PROGRESS symbols={done}/{len(grouped)} ({pct}%) events_windows_downloaded={events_with_windows_downloaded}/{len(pending)} records_completed={counts['up']+counts['down']}/{len(events)}",flush=True)
+    event_index={str(e["event_id"]):i for i,e in enumerate(pending,1)}
 
-    for index,event in enumerate(pending,1):
+    def collect_event(event, fetched_data):
         symbol=event["symbol"]; direction=event["event_direction"]
         sign=1 if direction=="up" else -1
         move_start=int(event["move_start_ms"]); first3=int(event["first_3pct_ms"])
         baseline_target,three_target,windows=targets[str(event["event_id"])]
-        candles_map,trades_all,orders_all,oi_all,states=fetched[symbol]
+        candles_map,trades_all,orders_all,oi_all,states=fetched_data
         snapshots=[]
         for target,(left,right) in zip((baseline_target,three_target),windows):
             candle_rows=sorted((c for ts,c in candles_map.items() if left<=ts<right),
@@ -347,8 +331,8 @@ def main():
             trade_rows=[t for t in trades_all if left<=int(t[0])<right]
             order_rows=[o for o in orders_all if left<=int(o[0])<right]
             values=features(candle_rows,trade_rows,order_rows,sign)
-            eligible=[x for x in values if x["timestamp_ms"]<=target]
-            snapshot=eligible[-1] if eligible else None
+            eligible_values=[x for x in values if x["timestamp_ms"]<=target]
+            snapshot=eligible_values[-1] if eligible_values else None
             if snapshot is not None:
                 oi_sorted=sorted((ts,value) for ts,value in oi_all if left-60*60*1000<=ts<=right)
                 oi_now=[value for ts,value in oi_sorted if ts<=snapshot["timestamp_ms"]]
@@ -361,9 +345,8 @@ def main():
             coverage[event_id]={"status":"missing_snapshot",
               "baseline_found":baseline is not None,"three_pct_found":at_three is not None,
               "reason":"insufficient completed 5m candles in one of the two exact lookback windows"}
-            write_progress()
-            print(f"Event {index}/{len(pending)} missing snapshot: {event_id}",flush=True)
-            continue
+            write_progress("event_incomplete")
+            return False
         rows=[]
         for label,target,snapshot in (("10h_before_main_move",baseline_target,baseline),
                                       ("when_move_reaches_3pct",three_target,at_three)):
@@ -400,11 +383,53 @@ def main():
           "fetch_pages":states,
           "indicator_names":list(NAMES),
           "open_interest_delta":"historical_hourly_percent_change" if rows[0]["open_interest_delta"] is not None and rows[1]["open_interest_delta"] is not None else "missing_from_kraken_analytics_endpoint"}
-        write_progress()
-        completed_now=counts["up"]+counts["down"]
         write_progress("writing_event_checkpoints")
+        completed_now=counts["up"]+counts["down"]
         pct=round(completed_now/len(events)*100,2) if events else 100
         print(f"RECORD_PROGRESS completed={completed_now}/{len(events)} ({pct}%) pump={counts['up']} dump={counts['down']} incomplete={len(events)-completed_now}",flush=True)
+        return True
+
+    write_progress("downloading_and_recording_by_symbol")
+    if grouped:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            future_symbols={pool.submit(fetch,s,w):s for s,w in grouped.items()}
+            done=0
+            for future in as_completed(future_symbols):
+                symbol=future_symbols[future]
+                done+=1
+                symbols_fetched=done
+                symbol_events=[e for e in pending if e["symbol"]==symbol]
+                try:
+                    fetched_symbol=future.result()
+                    _,candles,trades,orders,oi_rows,states=fetched_symbol
+                    fetched[symbol]=(candles,trades,orders,oi_rows,states)
+                    events_with_windows_downloaded+=len(symbol_events)
+                    for e in symbol_events:
+                        coverage[str(e["event_id"])]={"status":"windows_downloaded_processing",
+                          "symbol":symbol,"direction":e["event_direction"],"snapshots":0}
+                    write_progress("processing_downloaded_symbol")
+                    fetch_pct=round(done/len(grouped)*100,1) if grouped else 100
+                    print(f"FETCH_PROGRESS symbols={done}/{len(grouped)} ({fetch_pct}%) events_ready={events_with_windows_downloaded}/{len(pending)} records_completed={counts['up']+counts['down']}/{len(events)}",flush=True)
+                    for event in symbol_events:
+                        try:
+                            collect_event(event,fetched[symbol])
+                        except Exception as exc:
+                            event_id=str(event["event_id"])
+                            coverage[event_id]={"status":"event_error","symbol":symbol,
+                              "direction":event["event_direction"],"snapshots":0,
+                              "reason":f"{type(exc).__name__}: {exc}"}
+                            write_progress("event_error")
+                            print(f"EVENT_ERROR {event_id}: {type(exc).__name__}: {exc}",flush=True)
+                except Exception as exc:
+                    for event in symbol_events:
+                        event_id=str(event["event_id"])
+                        coverage[event_id]={"status":"symbol_fetch_error","symbol":symbol,
+                          "direction":event["event_direction"],"snapshots":0,
+                          "reason":f"{type(exc).__name__}: {exc}"}
+                    write_progress("symbol_fetch_error")
+                    print(f"SYMBOL_FETCH_ERROR {symbol}: {type(exc).__name__}: {exc}",flush=True)
+                fetch_pct=round(done/len(grouped)*100,1) if grouped else 100
+                print(f"FETCH_PROGRESS symbols={done}/{len(grouped)} ({fetch_pct}%) events_ready={events_with_windows_downloaded}/{len(pending)} records_completed={counts['up']+counts['down']}/{len(events)}",flush=True)
 
     pump_summary=summarize_direction(event_deltas["up"],"up")
     dump_summary=summarize_direction(event_deltas["down"],"down")
