@@ -45,12 +45,13 @@ jobs:
         id: analytics
         if: steps.discovery.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 30
         run: python -u research/kraken_four_group_event_timeline.py
       - name: Collect 5m OHLCV, trades, order events, and OI (attempt 1)
         id: microstructure_attempt1
         if: steps.discovery.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 120
+        timeout-minutes: 45
         run: python -u research/collect_microstructure_raw.py
       - name: Resume incomplete symbols from checkpoints (attempt 2)
         id: microstructure_attempt2
