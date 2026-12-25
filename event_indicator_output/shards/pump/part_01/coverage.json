@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 20,
   "events_with_valid_two_snapshot_windows": 20,
   "events_with_two_snapshots_completed": 16,
@@ -8,10 +8,26 @@
   "records_total": 40,
   "records_remaining": 8,
   "persisted_event_files": 16,
-  "last_updated_utc": "2026-12-25T19:01:17.313722+00:00",
+  "last_updated_utc": "2026-12-25T19:01:48.980820+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-24|PF_STRKUSD|up|1798120800000",
+      "symbol": "PF_STRKUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-23|PF_TLMUSD|up|1798045200000",
+      "symbol": "PF_TLMUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-14|PF_TRUMPUSD|up|1797242400000",
+      "symbol": "PF_TRUMPUSD",
+      "direction": "up"
+    }
+  ],
   "events_remaining": 4,
   "events_with_windows_downloaded": 16,
   "symbols_total": 17,
