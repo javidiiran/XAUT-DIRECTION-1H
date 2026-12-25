@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 27,
   "events_with_valid_two_snapshot_windows": 27,
   "events_with_two_snapshots_completed": 23,
@@ -8,10 +8,26 @@
   "records_total": 54,
   "records_remaining": 8,
   "persisted_event_files": 23,
-  "last_updated_utc": "2026-12-25T22:06:29.584030+00:00",
+  "last_updated_utc": "2026-12-25T22:07:00.843144+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-03|PF_SOXSUSD|down|1796313600000",
+      "symbol": "PF_SOXSUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_TAOUSD|down|1796425200000",
+      "symbol": "PF_TAOUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_UNIUSD|down|1796421600000",
+      "symbol": "PF_UNIUSD",
+      "direction": "down"
+    }
+  ],
   "events_remaining": 4,
   "events_with_windows_downloaded": 23,
   "symbols_total": 23,
