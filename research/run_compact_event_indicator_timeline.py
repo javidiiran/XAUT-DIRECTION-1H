@@ -275,7 +275,7 @@ def main():
                                 parsed.append((stamp,value))
                         except (AttributeError,TypeError,ValueError):
                             continue
-                    oi_rows.extend(parsed)
+                    oi_rows.extend((stamp+60*60*1000,value) for stamp,value in parsed)
                     if not parsed:
                         oi_state="empty_response"
                 except Exception as exc:
@@ -313,7 +313,7 @@ def main():
             eligible=[x for x in values if x["timestamp_ms"]<=target]
             snapshot=eligible[-1] if eligible else None
             if snapshot is not None:
-                oi_sorted=sorted((ts,value) for ts,value in oi_all if left<=ts<=right)
+                oi_sorted=sorted((ts,value) for ts,value in oi_all if left-60*60*1000<=ts<=right)
                 oi_now=[value for ts,value in oi_sorted if ts<=snapshot["timestamp_ms"]]
                 oi_prev=[value for ts,value in oi_sorted if ts<=snapshot["timestamp_ms"]-60*60*1000]
                 snapshot["open_interest_delta"]=pct_change(oi_prev[-1],oi_now[-1]) if oi_prev and oi_now else None
@@ -381,7 +381,7 @@ def main():
       "events_incomplete_at_discovery":len(events)-len(eligible),
       "pump_events_with_two_snapshots":counts["up"],
       "dump_events_with_two_snapshots":counts["down"],
-      "events_reused_from_checkpoint":len(events)-len(pending),
+      "events_reused_from_checkpoint":len(eligible)-len(pending),
       "snapshots_per_event":2,
       "snapshot_definitions":["exactly 10 hours before main-move start","first 3% directional move from main-move anchor"],
       "indicator_count":10,"indicator_names":list(NAMES),
