@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 16,
   "events_with_valid_two_snapshot_windows": 16,
   "events_with_two_snapshots_completed": 8,
@@ -8,9 +8,9 @@
   "records_total": 32,
   "records_remaining": 16,
   "persisted_event_files": 8,
-  "last_updated_utc": "2026-12-25T20:21:59.626581+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T20:22:13.265992+00:00",
+  "current_event_id": "2026-12-06|PF_KASUSD|up|1796558400000",
+  "current_event_symbol": "PF_KASUSD",
   "active_events": [],
   "events_remaining": 8,
   "events_with_windows_downloaded": 8,
@@ -778,10 +778,12 @@
       "attempts_used": 1
     },
     "2026-12-06|PF_KASUSD|up|1796558400000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_KASUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-16|PF_PORTALUSD|up|1797393600000": {
       "status": "queued_for_fetch",
