@@ -68,6 +68,7 @@ jobs:
               "four_group_event_output/event_windows.csv",
               "four_group_event_output/four_group_timestamped_timeline.csv",
               "four_group_event_output/four_group_raw_analytics_long.csv",
+              "four_group_event_output/btc_context_raw_analytics_long.csv",
               "four_group_event_output/four_group_coverage.json",
               "microstructure_raw_output/ohlcv_5m.csv",
               "microstructure_raw_output/btc_context_5m.csv",
