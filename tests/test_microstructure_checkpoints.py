@@ -27,10 +27,13 @@ def test_microstructure_checkpoint_is_reused_without_refetch(monkeypatch, tmp_pa
     oi_windows = [(-172800000, 300000)]
 
     first = raw._fetch_symbol_with_checkpoint("PF_TESTUSD", windows, trade_windows, oi_windows)
+    first_fetch_count = len(calls)
     second = raw._fetch_symbol_with_checkpoint("PF_TESTUSD", windows, trade_windows, oi_windows)
 
-    assert calls == ["PF_TESTUSD"]
+    assert first_fetch_count == len(raw._split_windows(windows + trade_windows + oi_windows))
+    assert len(calls) == first_fetch_count
     assert first[0] == second[0] == "PF_TESTUSD"
     assert second[4]["resumed_from_checkpoint"] is True
+    assert second[4]["checkpoint_hits"] == first_fetch_count
     assert raw.collector.OI_BY_SYMBOL["PF_TESTUSD"] == {300000: 12.5}
     assert second[5] == [[300000, "buy", 1.0, 1.0]]
