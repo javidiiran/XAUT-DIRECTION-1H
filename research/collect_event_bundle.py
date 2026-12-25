@@ -25,7 +25,7 @@ SOURCE = Path(os.getenv("SOURCE_OUTPUT", "research_output"))
 OUT = Path(os.getenv("EVENT_OUTPUT", "event_collection_output"))
 FOUR = Path(os.getenv("FOUR_GROUP_OUTPUT", "four_group_event_output"))
 RAW = Path(os.getenv("MICROSTRUCTURE_OUTPUT", "microstructure_raw_output"))
-VERSION = 1
+VERSION = 2
 
 
 def _safe_id(event_id: str) -> str:
@@ -283,6 +283,55 @@ def _event_rows(event, payload, btc_symbol):
     return timeline, raw, btc_raw, candle_rows, trade_rows, order_rows, raw_trade_rows, raw_order_rows, oi_rows, btc_candle_rows
 
 
+def collect_events_two_pass(events, btc_symbol, max_workers=4, collector_fn=None):
+    """Finish a first attempt for every event before retrying incomplete events.
+
+    Each event has its own durable-in-job checkpoint. Successful event data is
+    retained; only deferred event IDs are submitted in the final pass.
+    """
+    worker = collector_fn or collect_event
+    results, errors = {}, {}
+    deferred = []
+
+    def run_pass(batch, pass_name):
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {pool.submit(worker, event, btc_symbol): event for event in batch}
+            for future in as_completed(futures):
+                event = futures[future]
+                event_id = event["event_id"]
+                try:
+                    payload = future.result()
+                    results[event_id] = payload
+                    if not payload.get("complete", False):
+                        deferred.append(event)
+                    print(
+                        f"{pass_name} event {event_id}: "
+                        f"complete={bool(payload.get('complete'))}",
+                        flush=True,
+                    )
+                except Exception as exc:
+                    errors[event_id] = f"{type(exc).__name__}: {exc}"
+                    deferred.append(event)
+                    print(f"{pass_name} event failed {event_id}: {errors[event_id]}", flush=True)
+
+    # Pass 1 is exhausted across the full event list before any retry begins.
+    run_pass(events, "first-pass")
+
+    # Pass 2 visits only incomplete/failed events. Event and partition
+    # checkpoints cause successful metrics/partitions to be reused.
+    retry_events = list({event["event_id"]: event for event in deferred}.values())
+    deferred_ids = [event["event_id"] for event in retry_events]
+    if retry_events:
+        print("deferred events for final retry: " + json.dumps(deferred_ids), flush=True)
+        prior_errors = dict(errors)
+        errors = {}
+        run_pass(retry_events, "final-retry")
+        for event_id, message in prior_errors.items():
+            if event_id not in results:
+                errors.setdefault(event_id, message)
+    return results, errors, deferred_ids
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     report = json.loads((SOURCE / "walk_forward_report.json").read_text(encoding="utf-8"))
@@ -297,17 +346,18 @@ def main():
         if missing:
             raise RuntimeError(f"Event {event.get('event_id')} missing fields: {missing}")
 
-    results = {}
-    errors = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = {pool.submit(collect_event, event, btc_symbol): event for event in events}
-        for future in as_completed(futures):
-            event = futures[future]
-            try:
-                results[event["event_id"]] = future.result()
-            except Exception as exc:
-                errors[event["event_id"]] = f"{type(exc).__name__}: {exc}"
-                print(f"event failed {event['event_id']}: {errors[event['event_id']]}", flush=True)
+    results, errors, deferred = collect_events_two_pass(events, btc_symbol)
+    print(
+        "final retry summary: "
+        + json.dumps({
+            "first_pass_events": len(events),
+            "deferred_events": len(deferred),
+            "final_retry_complete": sum(
+                bool(results.get(event_id, {}).get("complete")) for event_id in deferred
+            ),
+        }),
+        flush=True,
+    )
 
     all_rows = [[] for _ in range(10)]
     event_coverage = {}
