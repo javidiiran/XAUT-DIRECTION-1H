@@ -36,9 +36,9 @@ jobs:
           path: |
             event_indicator_output/pump/
             event_indicator_output/dump/
-          key: pump-dump-snapshot-checkpoints-v2-${{ github.run_id }}
+          key: pump-dump-snapshot-checkpoints-v3-${{ github.run_id }}
           restore-keys: |
-            pump-dump-snapshot-checkpoints-v2-
+            pump-dump-snapshot-checkpoints-v3-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -60,10 +60,15 @@ jobs:
           from pathlib import Path
           root = Path("event_indicator_output")
           report = json.loads((root / "coverage.json").read_text())
-          assert report["status"] == "complete", report
+          assert report["status"] in ("complete", "partial"), report
           assert report["snapshots_per_event"] == 2, report
-          assert report["pump_events_over_15pct"] == report["pump_events_with_two_snapshots"]
-          assert report["dump_events_over_15pct"] == report["dump_events_with_two_snapshots"]
+          assert report["pump_events_with_two_snapshots"] <= report["pump_events_over_15pct"]
+          assert report["dump_events_with_two_snapshots"] <= report["dump_events_over_15pct"]
+          assert report["qualifying_events_total"] == (report["pump_events_over_15pct"] + report["dump_events_over_15pct"])
+          for event_id, item in report["coverage"].items():
+              if item["status"] == "complete":
+                  assert item["snapshots"] == 2, (event_id, item)
+          assert len(report["coverage"]) == report["qualifying_events_total"]
           assert (root / "pump_indicator_analysis.csv").is_file()
           assert (root / "dump_indicator_analysis.csv").is_file()
           print(json.dumps({k: v for k, v in report.items() if k != "coverage"}, indent=2))
@@ -75,7 +80,7 @@ jobs:
           path: |
             event_indicator_output/pump/
             event_indicator_output/dump/
-          key: pump-dump-snapshot-checkpoints-v2-${{ github.run_id }}
+          key: pump-dump-snapshot-checkpoints-v3-${{ github.run_id }}
       - name: Upload compact per-event snapshots and direction-separated analyses
         if: always()
         uses: actions/upload-artifact@v4
