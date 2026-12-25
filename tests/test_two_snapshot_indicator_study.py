@@ -130,3 +130,19 @@ def test_one_indicator_calculation_failure_does_not_discard_other_indicators():
     errors = json.loads(rows[0]["indicator_errors"])
     assert "rvol" in errors
     assert "atr_expansion" not in errors
+
+
+def test_event_delta_is_derived_in_memory_from_only_two_values_per_indicator():
+    from research.run_compact_event_indicator_timeline import event_delta_from_rows
+
+    before = {"event_id": "e1", "symbol": "PF_XBTUSD", "direction": "up",
+              **{name: 2.0 for name in NAMES}}
+    after = {"event_id": "e1", "symbol": "PF_XBTUSD", "direction": "up",
+             **{name: 4.0 for name in NAMES}}
+    delta = event_delta_from_rows([before, after])
+    assert len([key for key in before if key in NAMES]) == 10
+    for name in NAMES:
+        assert delta[name + "_absolute_change_vs_10h"] == 2.0
+        assert delta[name + "_percent_change_vs_10h"] == 100.0
+    assert not any(key.endswith(("_absolute_change_vs_10h", "_percent_change_vs_10h"))
+                   for key in before)
