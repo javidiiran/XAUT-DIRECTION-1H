@@ -93,12 +93,20 @@ jobs:
           events = discovery.get("event_windows") or []
           if len(events) != analytics.get("event_count") or len(events) != micro.get("event_windows"):
               raise SystemExit("Discovery, analytics and microstructure event counts do not match")
+          if micro.get("rows", {}).get("raw_executions", 0) <= 0 or micro.get("rows", {}).get("raw_order_events", 0) <= 0:
+              raise SystemExit("Individual trade or order-event history is empty")
+          def sha256_file(path):
+              digest = hashlib.sha256()
+              with path.open("rb") as handle:
+                  for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                      digest.update(chunk)
+              return digest.hexdigest()
           files = []
           for root in roots:
               for item in sorted(root.rglob("*")):
                   if item.is_file() and item.name != "raw_dataset_manifest.json":
                       files.append({"path": str(item), "bytes": item.stat().st_size,
-                                    "sha256": hashlib.sha256(item.read_bytes()).hexdigest()})
+                                    "sha256": sha256_file(item)})
           manifest = {
               "schema_version": 1, "github_run_id": os.getenv("GITHUB_RUN_ID"),
               "git_commit": os.getenv("GITHUB_SHA"), "timezone": "Asia/Tehran",
@@ -131,7 +139,7 @@ jobs:
           test "${{ steps.discovery.outcome }}" = "success"
           test "${{ steps.analytics.outcome }}" = "success"
           test "${{ steps.microstructure.outcome }}" = "success"
-          test "\${{ steps.package.outcome }}" = "success"
+          test "${{ steps.package.outcome }}" = "success"
           python - <<'PY'
           import json
           from pathlib import Path
