@@ -288,18 +288,21 @@ def main():
         ["event_id", "sample_type", "symbol", "direction", "timestamp_ms",
          "event_type", "side", "quantity", "price", "notional"],
     )
+    microstructure_complete = (
+        len(coverage) == len(symbols)
+        and bool(btc_symbol) and len(btc_coverage) == len(events)
+        and all(x.get("complete") for x in btc_coverage.values())
+        and all(not x.get("error") and not x.get("failed_chunks")
+                and not x.get("execution_truncated")
+                and not x.get("order_truncated")
+                and not x.get("open_interest_error")
+                and not x.get("open_interest_more")
+                and x.get("candle_gaps_over_5m", 0) == 0
+                for x in coverage.values())
+    )
     (OUT / "collection_coverage.json").write_text(
         json.dumps({
-            "status": "complete" if len(coverage) == len(symbols)
-                      and bool(btc_symbol) and len(btc_coverage) == len(events)
-                      and all(x.get("complete") for x in btc_coverage.values())
-                      and all(not x.get("error") and not x.get("failed_chunks")
-                              and not x.get("execution_truncated")
-                              and not x.get("order_truncated")
-                              and not x.get("open_interest_error")
-                              and not x.get("open_interest_more")
-                              and x.get("candle_gaps_over_5m", 0) == 0
-                              for x in coverage.values()) else "incomplete",
+            "status": "complete" if microstructure_complete else "incomplete",
             "symbols_requested": len(symbols),
             "symbols_returned": len(collected),
             "event_windows": len(events),
@@ -334,18 +337,12 @@ def main():
         "output": str(OUT),
     }, indent=2), flush=True)
 
-    if len(collected) != len(symbols) or any(
-        x.get("error") or x.get("failed_chunks")
-        or x.get("execution_truncated") or x.get("order_truncated")
-        or x.get("open_interest_error") or x.get("open_interest_more")
-        or x.get("candle_gaps_over_5m", 0) > 0
-        for x in coverage.values()
-    ) or not btc_symbol or len(btc_coverage) != len(events) or any(
-        not x.get("complete") for x in btc_coverage.values()
-    ):
+    if microstructure_complete:
+        shutil.rmtree(OUT / "checkpoints", ignore_errors=True)
+    else:
         raise RuntimeError(
             "Microstructure collection is incomplete; inspect collection_coverage.json. "
-            "Partial output is preserved for diagnosis, not marked as a complete dataset."
+            "Per-symbol checkpoints are preserved so a retry resumes completed symbols."
         )
 
 
