@@ -10,6 +10,8 @@ SOURCE=Path(os.getenv("SOURCE_OUTPUT","research_output"))
 NAMES=("large_trade_volume","cvd","order_book_imbalance","liquidity_pulling",
        "buy_sell_volume_ratio","trade_count_delta","rvol","open_interest_delta",
        "vpin","atr_expansion")
+STUDY_VERSION=4
+SNAPSHOT_LABELS=("10h_before_main_move","when_move_reaches_3pct")
 SCRIPT=ROOT/"research"/"run_compact_event_indicator_timeline.py"
 
 def number(value):
@@ -18,6 +20,20 @@ def number(value):
         return result if math.isfinite(result) else None
     except (TypeError,ValueError):
         return None
+
+def valid_checkpoint_rows(rows,event_id,direction):
+    if len(rows)!=2:
+        return False
+    if [row.get("snapshot") for row in rows]!=list(SNAPSHOT_LABELS):
+        return False
+    for row in rows:
+        if row.get("event_id")!=event_id or row.get("direction")!=direction:
+            return False
+        if row.get("study_version")!=str(STUDY_VERSION):
+            return False
+        if any(name not in row for name in NAMES):
+            return False
+    return True
 
 def main():
     if not (SOURCE/"walk_forward_report.json").is_file():
@@ -99,14 +115,18 @@ def main():
                         raise RuntimeError(f"Duplicate event checkpoint key across shards: {event_id}")
                     coverage[event_id]={**item,"motor3_shard":f"{label}/part_{index+1:02d}"}
             for path in (shard/label).glob("*.csv") if (shard/label).is_dir() else []:
-                destination=target_dir/path.name
-                # Shard checkpoints are authoritative for this run; overwrite
-                # an older root copy so the merged view always matches them.
-                shutil.copy2(path,destination)
                 with path.open(newline="",encoding="utf-8") as handle:
                     rows=list(csv.DictReader(handle))
-                if len(rows)==2:
-                    event_rows[direction].append(rows)
+                event_id=str(rows[0].get("event_id","")) if rows else ""
+                item=report.get("coverage",{}).get(event_id,{})
+                # Never let stale files or failed/incomplete checkpoints enter
+                # the current cohort's merged records or indicator statistics.
+                if (item.get("status")!="complete"
+                    or not valid_checkpoint_rows(rows,event_id,direction)):
+                    continue
+                destination=target_dir/path.name
+                shutil.copy2(path,destination)
+                event_rows[direction].append(rows)
 
     def analyze(direction):
         selected=event_rows[direction]
