@@ -16,6 +16,15 @@ NAMES=("large_trade_volume","cvd","order_book_imbalance","liquidity_pulling",
        "buy_sell_volume_ratio","trade_count_delta","rvol","open_interest_delta",
        "vpin","atr_expansion")
 
+def merge_windows(windows):
+    merged=[]
+    for left,right in sorted(windows):
+        if not merged or left>merged[-1][1]:
+            merged.append([left,right])
+        else:
+            merged[-1][1]=max(merged[-1][1],right)
+    return [(x[0],x[1]) for x in merged]
+
 def pct_change(a,b):
     if a is None or b is None or not math.isfinite(float(a)) or not math.isfinite(float(b)) or abs(float(a))<1e-12:return None
     return (float(b)/float(a)-1.0)*100.0
@@ -116,7 +125,7 @@ def main():
     def fetch(symbol,windows):
         candles={}; trades=[]; orders=[]; states=[]
         with httpx.Client(timeout=30,headers={"User-Agent":"Kraken-Two-Snapshot-Indicator-Study/1.0"}) as client:
-            for left,right in core.merge_windows([(a//1000,b//1000) for a,b in windows]):
+            for left,right in merge_windows([(a//1000,b//1000) for a,b in windows]):
                 candles.update({x["time"]:x for x in core.fetch_candles(client,symbol,left,right)})
             for left,right in core.merge_windows(windows):
                 t,ts=core.fetch_executions(client,symbol,left,right)
