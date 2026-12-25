@@ -31,7 +31,7 @@ jobs:
         run: pip install -r requirements.txt
       - name: Validate collection modules compile
         run: |
-          python -m py_compile research/discover_daily_movers.py research/kraken_four_group_event_timeline.py research/collect_microstructure_raw.py research/run_minimum_indicator_study.py research/ten_indicator_weighted_replay.py research/kraken_weekly_walkforward.py
+          python -m py_compile research/discover_daily_movers.py research/kraken_four_group_event_timeline.py research/collect_microstructure_raw.py research/run_minimum_indicator_study.py research/ten_indicator_weighted_replay.py research/kraken_weekly_walkforward.py research/collect_event_bundle.py
       - name: Pass 1 and 2 - discover daily movers, then targeted 5m windows
         id: discovery
         continue-on-error: true
@@ -41,25 +41,19 @@ jobs:
         if: steps.discovery.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 30
-        run: python -u research/kraken_four_group_event_timeline.py
-      - name: Collect 5m OHLCV, trades, order events, and OI (attempt 1)
+        run: python -u research/collect_event_bundle.py
+      - name: Legacy symbol-wide microstructure collector disabled (event bundle owns collection)
         id: microstructure_attempt1
-        if: steps.discovery.outcome == 'success'
-        continue-on-error: true
-        timeout-minutes: 45
-        run: python -u research/collect_microstructure_raw.py
-      - name: Retry missing timestamped analytics after first pass
+        if: false
+        run: echo 'Collected by event-isolated bundle'
+      - name: Legacy symbol-wide analytics retry disabled (event bundle owns retries)
         id: analytics_attempt2
-        if: steps.discovery.outcome == 'success' && steps.analytics.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 30
-        run: python -u research/kraken_four_group_event_timeline.py
-      - name: Resume incomplete symbols from checkpoints (attempt 2)
+        if: false
+        run: echo 'Retries are event-local'
+      - name: Legacy symbol-wide microstructure retry disabled (event bundle owns retries)
         id: microstructure_attempt2
-        if: steps.discovery.outcome == 'success' && steps.microstructure_attempt1.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 120
-        run: python -u research/collect_microstructure_raw.py
+        if: false
+        run: echo 'Retries are event-local'
       - name: Build a complete-or-partial raw dataset manifest
         id: package
         if: always() && steps.discovery.outcome == 'success'
@@ -185,8 +179,7 @@ jobs:
         if: always()
         run: |
           test "${{ steps.discovery.outcome }}" = "success"
-          test "${{ steps.analytics.outcome == 'success' || steps.analytics_attempt2.outcome == 'success' }}" = "true"
-          test "${{ steps.microstructure_attempt1.outcome == 'success' || steps.microstructure_attempt2.outcome == 'success' }}" = "true"
+          test "${{ steps.analytics.outcome }}" = "success"
           test "${{ steps.package.outcome }}" = "success"
           python - <<'PY'
           import json
