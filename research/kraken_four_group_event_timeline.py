@@ -252,7 +252,7 @@ def main():
     windows_by_symbol = defaultdict(list)
     for event in events:
         windows_by_symbol[event["symbol"]].append((
-            int(event["fetch_start_ms"]), int(event["fetch_end_ms"]),
+            int(event["fetch_start_ms"]), int(event["window_end_ms"]),
         ))
 
     series_by_symbol = {}
