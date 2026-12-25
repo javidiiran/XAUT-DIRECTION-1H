@@ -211,16 +211,18 @@ def load_completed_event(event):
         return None
 
 def event_delta_from_rows(rows):
+    # Derive comparison statistics in memory; persist only the 20 requested
+    # indicator values (10 indicators x 2 snapshots) for each event.
     delta={"event_id":rows[0]["event_id"],"symbol":rows[0]["symbol"],
            "direction":rows[0]["direction"],"daily_move_pct":rows[0].get("daily_move_pct")}
     for name in NAMES:
-        for suffix in ("absolute_change_vs_10h","percent_change_vs_10h"):
-            key=name+"_"+suffix
-            value=rows[1].get(key)
-            try:
-                delta[key]=float(value) if value not in (None,"") else None
-            except (TypeError,ValueError):
-                delta[key]=None
+        try:
+            before=float(rows[0][name]) if rows[0].get(name) not in (None,"") else None
+            after=float(rows[1][name]) if rows[1].get(name) not in (None,"") else None
+        except (TypeError,ValueError):
+            before=after=None
+        delta[name+"_absolute_change_vs_10h"]=(after-before) if before is not None and after is not None else None
+        delta[name+"_percent_change_vs_10h"]=pct_change(before,after)
     return delta
 
 def summarize_direction(events, direction):
@@ -523,12 +525,13 @@ def main():
                "daily_move_pct":event.get("daily_return_pct")}
         for name in NAMES:
             before,after=rows[0][name],rows[1][name]
-            absolute=(after-before) if before is not None and after is not None else None
-            relative=pct_change(before,after)
-            delta[name+"_absolute_change_vs_10h"]=absolute
-            delta[name+"_percent_change_vs_10h"]=relative
-            rows[1][name+"_absolute_change_vs_10h"]=absolute
-            rows[1][name+"_percent_change_vs_10h"]=relative
+            try:
+                before_num=float(before) if before not in (None,"") else None
+                after_num=float(after) if after not in (None,"") else None
+            except (TypeError,ValueError):
+                before_num=after_num=None
+            delta[name+"_absolute_change_vs_10h"]=(after_num-before_num) if before_num is not None and after_num is not None else None
+            delta[name+"_percent_change_vs_10h"]=pct_change(before_num,after_num)
         path=event_csv_path(event); path.parent.mkdir(parents=True,exist_ok=True)
         fields=list(rows[0])+[k for k in rows[1] if k not in rows[0]]
         temp=path.with_suffix(".csv.tmp")
