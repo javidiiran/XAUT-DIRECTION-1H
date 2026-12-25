@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "research/discover_daily_movers.py"
       - "research/kraken_weekly_walkforward.py"
       - ".github/workflows/kraken-research.yml"
   workflow_dispatch:
@@ -12,13 +13,13 @@ on:
 
 concurrency:
   group: kraken-30day-discovery-main
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  thirty-day-pump-dump-discovery:
+  discover:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -27,49 +28,17 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - name: Restore per-symbol research checkpoints
-        id: checkpoint-restore
-        uses: actions/cache/restore@v4
-        with:
-          path: research_output/checkpoints/
-          key: kraken-research-v3-${{ github.run_id }}-a1
-          restore-keys: |
-            kraken-research-v3-
       - name: Install research dependencies
         run: pip install -r requirements.txt
-      - name: Research attempt 1 (checkpointed)
-        id: attempt1
-        continue-on-error: true
-        timeout-minutes: 50
-        run: python -u research/kraken_weekly_walkforward.py
-      - name: Save attempt 1 checkpoints
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: research_output/checkpoints/
-          key: kraken-research-v3-${{ github.run_id }}-a1
-      - name: Restore attempt 1 checkpoints for retry
-        if: steps.attempt1.outcome != 'success'
-        uses: actions/cache/restore@v4
-        with:
-          path: research_output/checkpoints/
-          key: kraken-research-v3-${{ github.run_id }}-a1
-      - name: Research attempt 2 (resume from completed symbols)
-        id: attempt2
-        if: steps.attempt1.outcome != 'success'
-        timeout-minutes: 50
-        run: python -u research/kraken_weekly_walkforward.py
-      - name: Save attempt 2 checkpoints
-        if: always() && steps.attempt1.outcome != 'success'
-        uses: actions/cache/save@v4
-        with:
-          path: research_output/checkpoints/
-          key: kraken-research-v3-${{ github.run_id }}-a2
-      - name: Upload reproducible dataset, checkpoints, and partial diagnostics
+      - name: Validate research scripts compile
+        run: python -m py_compile research/discover_daily_movers.py research/kraken_weekly_walkforward.py
+      - name: Discover every daily 15% pump and dump and matched quiet control
+        run: python -u research/discover_daily_movers.py
+      - name: Upload compact discovery manifest and selected-day OHLCV
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kraken-futures-30day-pump-dump-discovery-${{ github.run_id }}
+          name: kraken-futures-30day-discovery
           path: research_output/
           if-no-files-found: warn
           retention-days: 30
