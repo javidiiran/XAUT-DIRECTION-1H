@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 21,
   "events_with_valid_two_snapshot_windows": 21,
   "events_with_two_snapshots_completed": 7,
@@ -8,26 +8,10 @@
   "records_total": 42,
   "records_remaining": 28,
   "persisted_event_files": 7,
-  "last_updated_utc": "2026-12-25T21:28:12.853508+00:00",
-  "current_event_id": "2026-12-05|PF_LINKUSD|down|1796425200000",
-  "current_event_symbol": "PF_LINKUSD",
-  "active_events": [
-    {
-      "event_id": "2026-12-05|PF_LINKUSD|down|1796425200000",
-      "symbol": "PF_LINKUSD",
-      "direction": "down"
-    },
-    {
-      "event_id": "2026-12-05|PF_MSTRXUSD|down|1796486400000",
-      "symbol": "PF_MSTRXUSD",
-      "direction": "down"
-    },
-    {
-      "event_id": "2026-12-05|PF_MEWUSD|down|1796425200000",
-      "symbol": "PF_MEWUSD",
-      "direction": "down"
-    }
-  ],
+  "last_updated_utc": "2026-12-25T21:28:14.114413+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
   "events_remaining": 14,
   "events_with_windows_downloaded": 7,
   "symbols_total": 21,
@@ -698,7 +682,8 @@
         "vpin": 2,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-05|PF_MEWUSD|down|1796425200000": {
       "status": "queued_for_fetch",
