@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 24,
   "events_with_valid_two_snapshot_windows": 24,
   "events_with_two_snapshots_completed": 21,
@@ -8,9 +8,9 @@
   "records_total": 48,
   "records_remaining": 6,
   "persisted_event_files": 21,
-  "last_updated_utc": "2026-12-25T19:57:55.160907+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T19:58:16.646846+00:00",
+  "current_event_id": "2026-12-01|PF_TRUMPUSD|up|1796133600000",
+  "current_event_symbol": "PF_TRUMPUSD",
   "active_events": [],
   "events_remaining": 3,
   "events_with_windows_downloaded": 21,
@@ -1788,10 +1788,12 @@
       "attempts_used": 1
     },
     "2026-12-01|PF_TRUMPUSD|up|1796133600000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_TRUMPUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-03|PF_ZECUSD|up|1796313600000": {
       "status": "queued_for_fetch",
