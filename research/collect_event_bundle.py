@@ -248,6 +248,84 @@ def collect_event(event, btc_symbol):
     return cached
 
 
+
+def validate_event_collection(events, results, errors, btc_symbol):
+    """Audit completeness, checkpoint durability, event identity and timestamp bounds."""
+    event_ids = [event["event_id"] for event in events]
+    duplicate_ids = sorted({value for value in event_ids if event_ids.count(value) > 1})
+    audit = {
+        "validation_version": 1,
+        "event_count_expected": len(events),
+        "event_count_returned": len(results),
+        "duplicate_event_ids": duplicate_ids,
+        "events": {},
+        "passed": True,
+    }
+    for event in events:
+        event_id = event["event_id"]
+        payload = results.get(event_id)
+        issues = []
+        checks = {}
+        if payload is None:
+            issues.append("missing_result")
+        else:
+            checks["collector_complete_flag"] = payload.get("complete") is True
+            if not checks["collector_complete_flag"]:
+                issues.append("collector_incomplete")
+            coverage = payload.get("coverage", {})
+            for key in ("coin_analytics_complete", "btc_analytics_complete",
+                        "microstructure_complete", "btc_ohlcv_complete"):
+                required = bool(btc_symbol) or key != "btc_analytics_complete"
+                if required:
+                    checks[key] = coverage.get(key) is True
+                    if not checks[key]:
+                        issues.append("coverage_failed:" + key)
+            signature = _event_signature(event, btc_symbol)
+            checkpoint = load_checkpoint(event_checkpoint_path(event_id), signature)
+            checks["checkpoint_signature_valid"] = checkpoint is not None
+            if checkpoint is None:
+                issues.append("checkpoint_missing_or_signature_mismatch")
+            start, end = int(event["fetch_start_ms"]), int(event["fetch_end_ms"])
+            for role in ("analytics", "btc_analytics"):
+                if role == "btc_analytics" and not btc_symbol:
+                    continue
+                series = payload.get(role, {})
+                for metric, points in series.items():
+                    try:
+                        timestamps = [int(ts) for ts in points]
+                    except (TypeError, ValueError):
+                        issues.append("invalid_timestamp:" + role + ":" + metric)
+                        continue
+                    if any(ts < start or ts > end for ts in timestamps):
+                        issues.append("timestamp_out_of_event_window:" + role + ":" + metric)
+            micro_data = payload.get("microstructure") or {}
+            for field in ("raw_trades", "raw_orders"):
+                rows = micro_data.get(field, [])
+                if any(int(row[0]) < start or int(row[0]) > end for row in rows):
+                    issues.append("timestamp_out_of_event_window:" + field)
+            btc_data = payload.get("btc_ohlcv") or {}
+            if any(int(row.get("timestamp_ms", row.get("time", 0))) < start
+                   or int(row.get("timestamp_ms", row.get("time", 0))) > end
+                   for row in btc_data.get("rows", [])):
+                issues.append("timestamp_out_of_event_window:btc_ohlcv")
+        if event_id in errors:
+            issues.append("collector_error:" + str(errors[event_id]))
+        audit["events"][event_id] = {
+            "symbol": event.get("symbol"),
+            "complete": not issues,
+            "checks": checks,
+            "issues": issues,
+        }
+        if issues:
+            audit["passed"] = False
+    if duplicate_ids:
+        audit["passed"] = False
+    audit["events_validated"] = len(audit["events"])
+    audit["events_passed"] = sum(x["complete"] for x in audit["events"].values())
+    audit["events_failed"] = audit["events_validated"] - audit["events_passed"]
+    return audit
+
+
 def _event_rows(event, payload, btc_symbol):
     event_id, symbol = event["event_id"], event["symbol"]
     start, move, end = int(event["fetch_start_ms"]), int(event["move_start_ms"]), int(event["window_end_ms"])
@@ -401,6 +479,9 @@ def main():
             raise RuntimeError(f"Event {event.get('event_id')} missing fields: {missing}")
 
     results, errors, deferred = collect_events_two_pass(events, btc_symbol)
+    execution_validation = validate_event_collection(events, results, errors, btc_symbol)
+    (OUT / "execution_validation.json").write_text(json.dumps(execution_validation, indent=2), encoding="utf-8")
+    print("EXECUTION_VALIDATION " + json.dumps({k: execution_validation[k] for k in ("passed", "events_validated", "events_passed", "events_failed", "duplicate_event_ids")}, separators=(",", ":")), flush=True)
     print(
         "final retry summary: "
         + json.dumps({
@@ -490,8 +571,8 @@ def main():
     print(json.dumps({"events": len(events), "completed": sum(x.get("complete", False) for x in event_coverage.values()),
                       "errors": errors, "analytics_complete": analytics_complete,
                       "microstructure_complete": micro_complete}, indent=2), flush=True)
-    if not analytics_complete or not micro_complete:
-        raise RuntimeError("Event-isolated raw collection incomplete; inspect per-event checkpoints and coverage")
+    if not analytics_complete or not micro_complete or not execution_validation["passed"]:
+        raise RuntimeError("Event-isolated raw collection failed execution/data validation; inspect execution_validation.json and per-event checkpoints")
 
 
 if __name__ == "__main__":
