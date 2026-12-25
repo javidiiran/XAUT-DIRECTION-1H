@@ -354,16 +354,24 @@ def collect_events_two_pass(events, btc_symbol, max_workers=4, collector_fn=None
                     pass_complete += int(bool(payload.get("complete")))
                     if not payload.get("complete", False):
                         deferred.append(event)
-                    print(
-                        f"{pass_name} event {event_id}: "
-                        f"complete={bool(payload.get('complete'))}",
-                        flush=True,
-                    )
+                    print(json.dumps({
+                        "LIVE_EVENT_RESULT": pass_name, "event_id": event_id,
+                        "symbol": event.get("symbol"), "complete": bool(payload.get("complete")),
+                        "events_finished_this_pass": pass_finished,
+                        "events_complete_this_pass": pass_complete,
+                        "events_in_pass": len(batch),
+                    }, separators=(",", ":")), flush=True)
                 except Exception as exc:
                     errors[event_id] = f"{type(exc).__name__}: {exc}"
                     pass_finished += 1
                     deferred.append(event)
-                    print(f"{pass_name} event failed {event_id}: {errors[event_id]}", flush=True)
+                    print("LIVE_EVENT_RESULT " + json.dumps({
+                        "pass": pass_name, "event_id": event_id,
+                        "symbol": event.get("symbol"), "complete": False,
+                        "events_finished_this_pass": pass_finished,
+                        "events_complete_this_pass": pass_complete,
+                        "events_in_pass": len(batch), "error": errors[event_id],
+                    }, separators=(",", ":")), flush=True)
 
     # Pass 1 is exhausted across the full event list before any retry begins.
     run_pass(events, "first-pass")
