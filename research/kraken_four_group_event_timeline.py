@@ -9,6 +9,8 @@ is used in the collection artifact.
 from __future__ import annotations
 
 import csv
+import gzip
+import hashlib
 import json
 import os
 import sys
@@ -220,6 +222,37 @@ def merge_windows(windows):
     return [(x[0], x[1]) for x in merged]
 
 
+def _symbol_checkpoint_path(symbol):
+    safe = "".join(ch if ch.isalnum() or ch in "_-." else "_" for ch in symbol)
+    directory = OUT / "checkpoints" / safe
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / "four_group_symbol.json.gz"
+
+
+def _symbol_checkpoint_signature(symbol, windows):
+    payload = {"version": 1, "symbol": symbol, "windows": merge_windows(windows),
+               "analytics_types": list(ANALYTICS_TYPES)}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _load_symbol_checkpoint(path, signature):
+    if not path.exists():
+        return None
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            value = json.load(handle)
+        return value if value.get("signature") == signature else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _save_symbol_checkpoint(path, payload):
+    temp = path.with_name(path.name + ".tmp.gz")
+    with gzip.open(temp, "wt", encoding="utf-8") as handle:
+        json.dump(payload, handle, separators=(",", ":"), allow_nan=False)
+    temp.replace(path)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     report_path = SOURCE / "walk_forward_report.json"
@@ -267,19 +300,30 @@ def main():
     symbols = sorted(windows_by_symbol)
 
     def collect_symbol(symbol):
+        merged = merge_windows(windows_by_symbol[symbol])
+        checkpoint_path = _symbol_checkpoint_path(symbol)
+        signature = _symbol_checkpoint_signature(symbol, merged)
+        cached = _load_symbol_checkpoint(checkpoint_path, signature)
         result = {kind: {} for kind in ANALYTICS_TYPES}
         status = {kind: {
             "pages": 0, "points": 0, "truncated": False,
             "error": None, "source": "charts-analytics",
         } for kind in ANALYTICS_TYPES}
-        merged = merge_windows(windows_by_symbol[symbol])
+        if cached:
+            for kind in ANALYTICS_TYPES:
+                result[kind] = {int(ts): value for ts, value in cached.get("series", {}).get(kind, {}).items()}
+                status[kind].update(cached.get("status", {}).get(kind, {}))
+        resumed = bool(cached)
         with httpx.Client(timeout=30, headers=HEADERS) as client:
-            for left, right in merged:
-                for analytics_type in ANALYTICS_TYPES:
+            for analytics_type in ANALYTICS_TYPES:
+                old = status[analytics_type]
+                if not old.get("error") and not old.get("truncated") and result[analytics_type]:
+                    continue
+                status[analytics_type]["error"] = None
+                status[analytics_type]["truncated"] = False
+                for left, right in merged:
                     try:
-                        values, state = fetch_analytics_series(
-                            client, symbol, analytics_type, left, right,
-                        )
+                        values, state = fetch_analytics_series(client, symbol, analytics_type, left, right)
                         if analytics_type == "funding" and not values:
                             raise RuntimeError("charts funding endpoint returned no points")
                         result[analytics_type].update(values)
@@ -289,11 +333,9 @@ def main():
                     except Exception as exc:
                         if analytics_type == "funding":
                             try:
-                                payload = request_json(
-                                    client,
+                                payload = request_json(client,
                                     "https://futures.kraken.com/derivatives/api/v3/historical-funding-rates",
-                                    {"symbol": symbol},
-                                )
+                                    {"symbol": symbol})
                                 fallback = unpack_funding_history(payload, left, right)
                                 if not fallback:
                                     raise RuntimeError("historical funding fallback returned no points")
@@ -304,15 +346,28 @@ def main():
                                 status[analytics_type]["error"] = None
                                 continue
                             except Exception as fallback_exc:
-                                exc = RuntimeError(
-                                    f"charts funding failed ({exc}); historical fallback failed ({fallback_exc})"
-                                )
-                        previous = status[analytics_type]["error"]
+                                exc = RuntimeError(f"charts funding failed ({exc}); historical fallback failed ({fallback_exc})")
+                        prior = status[analytics_type]["error"]
                         message = f"{type(exc).__name__}: {exc}"
-                        status[analytics_type]["error"] = (
-                            f"{previous}; {message}" if previous else message
-                        )
+                        status[analytics_type]["error"] = f"{prior}; {message}" if prior else message
                     time.sleep(0.03)
+                snapshot = {
+                    "signature": signature, "symbol": symbol,
+                    "complete": all(not status[k].get("error") and not status[k].get("truncated")
+                                    and bool(result[k]) for k in ANALYTICS_TYPES),
+                    "series": {k: {str(ts): value for ts, value in result[k].items()} for k in ANALYTICS_TYPES},
+                    "status": status,
+                }
+                _save_symbol_checkpoint(checkpoint_path, snapshot)
+        snapshot = {
+            "signature": signature, "symbol": symbol,
+            "complete": all(not status[k].get("error") and not status[k].get("truncated")
+                            and bool(result[k]) for k in ANALYTICS_TYPES),
+            "series": {k: {str(ts): value for ts, value in result[k].items()} for k in ANALYTICS_TYPES},
+            "status": status,
+        }
+        _save_symbol_checkpoint(checkpoint_path, snapshot)
+        print(f"symbol checkpoint {symbol}: complete={snapshot['complete']} resumed={resumed}", flush=True)
         return symbol, result, status
 
     with ThreadPoolExecutor(max_workers=3) as pool:
