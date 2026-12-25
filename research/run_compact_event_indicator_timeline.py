@@ -15,7 +15,7 @@ SOURCE=Path(os.getenv("SOURCE_OUTPUT","research_output"))
 OUT=Path(os.getenv("INDICATOR_OUTPUT","event_indicator_output"))
 BAR=300_000
 PRE=10*60*60*1000
-STUDY_VERSION=3
+STUDY_VERSION=4
 NAMES=("large_trade_volume","cvd","order_book_imbalance","liquidity_pulling",
        "buy_sell_volume_ratio","trade_count_delta","rvol","open_interest_delta",
        "vpin","atr_expansion")
