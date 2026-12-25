@@ -37,7 +37,7 @@ def test_event_signature_changes_when_window_changes():
     assert first != events._event_signature(changed, "PF_XBTUSD")
 
 
-def test_all_events_get_first_pass_before_any_final_retry():
+def test_all_events_get_first_pass_before_any_final_retry(capsys):
     events_list = [
         {"event_id": "event-good"},
         {"event_id": "event-needs-retry"},
@@ -68,7 +68,15 @@ def test_all_events_get_first_pass_before_any_final_retry():
     assert results["event-needs-retry"]["complete"] is True
     assert results["event-transient-error"]["complete"] is True
     assert errors == {}
-
+    import json
+    progress_lines = [line for line in capsys.readouterr().out.splitlines() if "LIVE_EVENT_RESULT" in line]
+    parsed = [json.loads(line) for line in progress_lines]
+    first_pass = [x for x in parsed if x.get("LIVE_EVENT_RESULT") == "first-pass"]
+    retry_pass = [x for x in parsed if x.get("LIVE_EVENT_RESULT") == "final-retry"]
+    assert [x["events_finished_this_pass"] for x in first_pass] == [1, 2, 3]
+    assert all(x["events_in_pass"] == 3 for x in first_pass)
+    assert [x["events_finished_this_pass"] for x in retry_pass] == [1, 2]
+    assert all(x["events_in_pass"] == 2 for x in retry_pass)
 
 def test_live_progress_snapshot_is_written_and_logged(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(events, "OUT", tmp_path)
