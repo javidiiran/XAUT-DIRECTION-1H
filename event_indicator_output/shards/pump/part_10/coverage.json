@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 12,
   "events_with_valid_two_snapshot_windows": 12,
   "events_with_two_snapshots_completed": 3,
@@ -8,10 +8,26 @@
   "records_total": 24,
   "records_remaining": 18,
   "persisted_event_files": 3,
-  "last_updated_utc": "2026-12-25T20:32:43.794359+00:00",
+  "last_updated_utc": "2026-12-25T20:33:15.060913+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-11|PF_PONSUSD|up|1796994000000",
+      "symbol": "PF_PONSUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-06|PF_POPCATUSD|up|1796558400000",
+      "symbol": "PF_POPCATUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-11-27|PF_COOKIEUSD|up|1795795200000",
+      "symbol": "PF_COOKIEUSD",
+      "direction": "up"
+    }
+  ],
   "events_remaining": 9,
   "events_with_windows_downloaded": 3,
   "symbols_total": 10,
