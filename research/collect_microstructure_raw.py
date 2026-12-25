@@ -235,6 +235,8 @@ def main():
     (OUT / "collection_coverage.json").write_text(
         json.dumps({
             "status": "complete" if len(coverage) == len(symbols)
+                      and bool(btc_symbol) and len(btc_coverage) == len(events)
+                      and all(x.get("complete") for x in btc_coverage.values())
                       and all(not x.get("error") and not x.get("failed_chunks")
                               and not x.get("execution_truncated")
                               and not x.get("order_truncated")
@@ -281,6 +283,8 @@ def main():
         or x.get("open_interest_error") or x.get("open_interest_more")
         or x.get("candle_gaps_over_5m", 0) > 0
         for x in coverage.values()
+    ) or not btc_symbol or len(btc_coverage) != len(events) or any(
+        not x.get("complete") for x in btc_coverage.values()
     ):
         raise RuntimeError(
             "Microstructure collection is incomplete; inspect collection_coverage.json. "
