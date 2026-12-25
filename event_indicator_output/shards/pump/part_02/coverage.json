@@ -1,25 +1,25 @@
 {
   "status": "running",
-  "phase": "event_fetch_completed_processing",
+  "phase": "writing_event_checkpoints",
   "qualifying_events_total": 15,
   "events_with_valid_two_snapshot_windows": 15,
-  "events_with_two_snapshots_completed": 1,
-  "records_completed": 2,
+  "events_with_two_snapshots_completed": 2,
+  "records_completed": 4,
   "records_total": 30,
-  "records_remaining": 28,
-  "persisted_event_files": 1,
-  "last_updated_utc": "2026-12-25T19:06:29.732877+00:00",
+  "records_remaining": 26,
+  "persisted_event_files": 2,
+  "last_updated_utc": "2026-12-25T19:06:31.103402+00:00",
   "current_event_id": "2026-12-18|PF_EGLDUSD|up|1797577200000",
   "current_event_symbol": "PF_EGLDUSD",
   "active_events": [],
-  "events_remaining": 14,
-  "events_with_windows_downloaded": 1,
+  "events_remaining": 13,
+  "events_with_windows_downloaded": 2,
   "symbols_total": 14,
-  "symbols_fetched": 1,
-  "progress_percent": 6.67,
+  "symbols_fetched": 2,
+  "progress_percent": 13.33,
   "pump_events_over_15pct": 15,
   "dump_events_over_15pct": 0,
-  "pump_events_with_two_snapshots": 1,
+  "pump_events_with_two_snapshots": 2,
   "dump_events_with_two_snapshots": 0,
   "snapshots_per_event": 2,
   "indicator_count": 10,
@@ -48,12 +48,64 @@
       "snapshots": 0
     },
     "2026-12-18|PF_EGLDUSD|up|1797577200000": {
-      "status": "fetch_completed_processing",
+      "status": "complete",
+      "source": "new_collection",
       "symbol": "PF_EGLDUSD",
-      "direction": "up",
-      "snapshots": 0,
-      "attempt": 0,
-      "attempts_limit": 5
+      "snapshots": 2,
+      "baseline_actual_timestamp_ms": 1797507000000,
+      "three_pct_actual_timestamp_ms": 1797543000000,
+      "timestamp_offsets_ms": [
+        0,
+        0
+      ],
+      "fetch_pages": [
+        {
+          "window_start_ms": 1797470700000,
+          "window_end_ms": 1797543000000,
+          "candle_status": "ok",
+          "candle_fetch_details": [
+            {
+              "window_start_ms": 1797470700000,
+              "window_end_ms": 1797543000000,
+              "status": "ok"
+            }
+          ],
+          "trade_pages": 10,
+          "order_pages": 100,
+          "trade_truncated": false,
+          "order_truncated": true,
+          "trade_status": "ok",
+          "order_status": "ok",
+          "trade_seconds": 4.73,
+          "order_seconds": 131.36,
+          "open_interest_status": "empty_response"
+        }
+      ],
+      "indicator_names": [
+        "large_trade_volume",
+        "cvd",
+        "order_book_imbalance",
+        "liquidity_pulling",
+        "buy_sell_volume_ratio",
+        "trade_count_delta",
+        "rvol",
+        "open_interest_delta",
+        "vpin",
+        "atr_expansion"
+      ],
+      "indicators_with_missing_values": {
+        "large_trade_volume": 2,
+        "cvd": 2,
+        "order_book_imbalance": 2,
+        "liquidity_pulling": 2,
+        "buy_sell_volume_ratio": 2,
+        "trade_count_delta": 2,
+        "rvol": 0,
+        "open_interest_delta": 2,
+        "vpin": 2,
+        "atr_expansion": 0
+      },
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
     },
     "2026-12-20|PF_EGLDUSD|up|1797746400000": {
       "status": "complete",
