@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 16,
   "events_with_valid_two_snapshot_windows": 16,
   "events_with_two_snapshots_completed": 13,
@@ -8,26 +8,10 @@
   "records_total": 32,
   "records_remaining": 6,
   "persisted_event_files": 13,
-  "last_updated_utc": "2026-12-25T20:29:27.422801+00:00",
-  "current_event_id": "2026-12-20|PF_STRKUSD|up|1797750000000",
-  "current_event_symbol": "PF_STRKUSD",
-  "active_events": [
-    {
-      "event_id": "2026-12-22|PF_ZECUSD|up|1797969600000",
-      "symbol": "PF_ZECUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-12-20|PF_STRKUSD|up|1797750000000",
-      "symbol": "PF_STRKUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-12-06|PF_XMRUSD|up|1796547600000",
-      "symbol": "PF_XMRUSD",
-      "direction": "up"
-    }
-  ],
+  "last_updated_utc": "2026-12-25T20:29:28.690281+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
   "events_remaining": 3,
   "events_with_windows_downloaded": 13,
   "symbols_total": 14,
@@ -1219,7 +1203,8 @@
         "vpin": 0,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-06|PF_XMRUSD|up|1796547600000": {
       "status": "queued_for_fetch",
