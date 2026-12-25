@@ -45,7 +45,7 @@ GROUPS = {
     "activity": ("trade-volume", "trade-count", "rolling-volatility"),
     "order_flow": ("aggressor-differential", "cvd"),
     "liquidity": ("orderbook", "spreads", "liquidity", "slippage"),
-    "derivatives": ("open-interest", "funding", "long-short-ratio", "long-short-info", "future-basis", "liquidation-volume", "top-traders"),
+    "derivatives": ("open-interest", "funding"),
 }
 ANALYTICS_TYPES = tuple(kind for values in GROUPS.values() for kind in values)
 
