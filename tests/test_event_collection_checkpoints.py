@@ -132,3 +132,44 @@ def test_execution_validator_checks_checkpoint_coverage_and_event_timestamps(mon
     assert invalid["passed"] is False
     assert any("timestamp_out_of_event_window" in issue
                for issue in invalid["events"][event["event_id"]]["issues"])
+
+
+def test_microstructure_bar_interval_is_explicit_and_shared_with_collector():
+    from research import run_minimum_indicator_study as collector
+
+    assert micro.BAR_MS == 300_000
+    assert collector.BAR_MS == 300_000
+
+
+def test_collector_gap_validation_uses_defined_five_minute_interval(monkeypatch):
+    from research import run_minimum_indicator_study as collector
+
+    class DummyClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(collector.httpx, "Client", DummyClient)
+    monkeypatch.setattr(collector.base, "merge_windows", lambda windows: list(windows))
+    monkeypatch.setattr(
+        collector.base.core, "fetch_candles",
+        lambda client, symbol, left, right: [
+            {"time": 0}, {"time": 300_000}, {"time": 600_000}
+        ],
+    )
+    monkeypatch.setattr(
+        collector, "_collect_with_split",
+        lambda fetch, left, right, symbol, label: ([], {"pages": 0, "split_retries": 0}, []),
+    )
+    monkeypatch.setattr(collector, "fetch_open_interest_series", lambda client, symbol, windows: ({}, {"more": False}))
+    monkeypatch.setattr(collector.base, "aggregate_trades", lambda rows: {})
+    monkeypatch.setattr(collector.base, "aggregate_orders", lambda rows: {})
+
+    result = collector.fetch_symbol_data_complete(
+        "PF_TEST", [(0, 600_000)], trade_windows=[], oi_windows=[],
+        include_raw_records=True,
+    )
+    assert result[4]["candle_gaps_over_5m"] == 0
