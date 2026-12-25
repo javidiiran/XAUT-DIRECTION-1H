@@ -346,9 +346,6 @@ def main():
     def publish_live_checkpoint(reason):
         # Publish compact event CSVs and current coverage manifest to main.
         try:
-            # Keep live checkpoint pushes fast-forwardable if main changed while this run was collecting.
-            subprocess.run(["git","fetch","origin","main"],check=True,capture_output=True,text=True)
-            subprocess.run(["git","rebase","origin/main"],check=True,capture_output=True,text=True)
             subprocess.run(["git","config","user.name","github-actions[bot]"],check=True,
                            stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
             subprocess.run(["git","config","user.email","41898282+github-actions[bot]@users.noreply.github.com"],
@@ -366,6 +363,10 @@ def main():
                 raise RuntimeError("git diff --cached failed")
             subprocess.run(["git","commit","-m",f"Live research checkpoint: {reason}"],
                            check=True,capture_output=True,text=True)
+            # Rebase only after committing the updated coverage file; otherwise
+            # every heartbeat would fail because coverage.json is modified.
+            subprocess.run(["git","fetch","origin","main"],check=True,capture_output=True,text=True)
+            subprocess.run(["git","rebase","origin/main"],check=True,capture_output=True,text=True)
             subprocess.run(["git","push","origin","HEAD:main"],check=True,
                            capture_output=True,text=True)
             print(f"LIVE_PUBLISH success reason={reason} files=event_csv+coverage",flush=True)
