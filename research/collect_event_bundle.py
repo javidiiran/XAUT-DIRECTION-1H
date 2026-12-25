@@ -172,6 +172,7 @@ def collect_event(event, btc_symbol):
                 existing = cached[data_key].get(kind)
                 state = cached[status_key].get(kind, {})
                 if existing and not state.get("error") and not state.get("truncated"):
+                    _emit_progress(event, role + "_analytics", "reused_checkpoint", metric=kind, records=len(existing))
                     continue
                 values, status = _collect_analytics_metric(client, symbol, kind, event)
                 cached[data_key][kind] = values
@@ -201,12 +202,16 @@ def collect_event(event, btc_symbol):
         }
         save_checkpoint(path, cached)
         _emit_progress(event, "microstructure", "complete" if not status.get("partitions_failed") else "incomplete", records=len(candles) + len(raw_trades) + len(raw_orders))
+    else:
+        _emit_progress(event, "microstructure", "reused_checkpoint", records=len(cached["microstructure"].get("candles", [])) + len(cached["microstructure"].get("raw_trades", [])) + len(cached["microstructure"].get("raw_orders", [])))
 
     if cached.get("btc_ohlcv") is None or not all(x.get("complete") for x in cached["btc_ohlcv"].get("coverage", {}).values()):
         rows, coverage = micro.fetch_btc_context(btc_symbol, [event]) if btc_symbol else ([], {})
         cached["btc_ohlcv"] = {"rows": rows, "coverage": coverage}
         save_checkpoint(path, cached)
         _emit_progress(event, "btc_ohlcv", "complete" if all(x.get("complete") for x in coverage.values()) else "incomplete", records=len(rows))
+    else:
+        _emit_progress(event, "btc_ohlcv", "reused_checkpoint", records=len(cached["btc_ohlcv"].get("rows", [])))
 
     coin_ok = all(
         cached["analytics_status"].get(k, {}).get("error") is None
