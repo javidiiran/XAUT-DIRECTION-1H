@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 20,
   "events_with_valid_two_snapshot_windows": 20,
   "events_with_two_snapshots_completed": 4,
@@ -8,9 +8,9 @@
   "records_total": 40,
   "records_remaining": 32,
   "persisted_event_files": 4,
-  "last_updated_utc": "2026-12-25T18:45:14.507727+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T18:45:36.785768+00:00",
+  "current_event_id": "2026-11-29|PF_CFGUSD|up|1795914000000",
+  "current_event_symbol": "PF_CFGUSD",
   "active_events": [],
   "events_remaining": 16,
   "events_with_windows_downloaded": 4,
@@ -256,10 +256,12 @@
       "attempts_used": 1
     },
     "2026-11-29|PF_CFGUSD|up|1795914000000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_CFGUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-06|PF_FARTCOINUSD|up|1796572800000": {
       "status": "queued_for_fetch",
