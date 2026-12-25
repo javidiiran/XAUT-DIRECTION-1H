@@ -165,3 +165,26 @@ def test_motor3_merge_rejects_stale_or_incomplete_event_checkpoints():
     assert not valid_checkpoint_rows(rows[:1], "current-event", "up")
     old_version = [dict(row, study_version="3") for row in rows]
     assert not valid_checkpoint_rows(old_version, "current-event", "up")
+
+
+
+def test_truncated_kraken_feeds_are_excluded_and_get_specific_missing_reasons():
+    import json
+    from research.run_compact_event_indicator_timeline import apply_feed_quality
+
+    snapshot = {name: 1.0 for name in NAMES}
+    snapshot["indicator_errors"] = "{}"
+    state = {
+        "trade_status": "ok", "trade_truncated": False,
+        "order_status": "ok", "order_truncated": True,
+        "open_interest_status": "empty_response",
+    }
+    result = apply_feed_quality(snapshot, state)
+    assert result["cvd"] == 1.0
+    assert result["rvol"] == 1.0
+    assert result["order_book_imbalance"] is None
+    assert result["liquidity_pulling"] is None
+    assert result["open_interest_delta"] is None
+    errors = json.loads(result["indicator_errors"])
+    assert "truncated" in errors["order_book_imbalance"]
+    assert "empty_response" in errors["open_interest_delta"]
