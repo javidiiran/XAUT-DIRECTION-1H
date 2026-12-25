@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 21,
   "events_with_valid_two_snapshot_windows": 21,
   "events_with_two_snapshots_completed": 19,
@@ -8,9 +8,9 @@
   "records_total": 42,
   "records_remaining": 4,
   "persisted_event_files": 19,
-  "last_updated_utc": "2026-12-25T21:34:12.659677+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T21:34:35.054511+00:00",
+  "current_event_id": "2026-12-05|PF_ZENUSD|down|1796425200000",
+  "current_event_symbol": "PF_ZENUSD",
   "active_events": [
     {
       "event_id": "2026-12-05|PF_ZECUSD|down|1796432400000",
@@ -1807,10 +1807,12 @@
       "attempts_used": 1
     },
     "2026-12-05|PF_ZENUSD|down|1796425200000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_ZENUSD",
       "direction": "down",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     }
   }
 }
