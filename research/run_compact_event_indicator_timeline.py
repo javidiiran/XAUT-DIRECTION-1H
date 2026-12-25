@@ -452,7 +452,6 @@ def main():
                     state["open_interest_status"]=f"{type(exc).__name__}: {exc}"
                 states.append(state)
                 time.sleep(.03)
-                time.sleep(.03)
         # Empty candle history is a missing source for candle-derived indicators,
         # not a reason to discard the coin or the other independently fetched feeds.
         return symbol,candles,trades,orders,oi_rows,states
