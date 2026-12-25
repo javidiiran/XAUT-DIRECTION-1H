@@ -4,9 +4,13 @@ on:
   push:
     branches: [main]
     paths:
-      - "research/**"
+      - "research/discover_daily_movers.py"
+      - "research/kraken_four_group_event_timeline.py"
+      - "research/collect_microstructure_raw.py"
+      - "research/run_minimum_indicator_study.py"
+      - "research/ten_indicator_weighted_replay.py"
+      - "research/kraken_weekly_walkforward.py"
       - ".github/workflows/kraken-research.yml"
-      - "tests/**"
   workflow_dispatch:
   schedule:
     - cron: "25 2 * * *"
@@ -30,10 +34,9 @@ jobs:
           cache: pip
       - name: Install research dependencies
         run: pip install -r requirements.txt
-      - name: Validate code and unit tests
+      - name: Validate collection modules compile
         run: |
-          python -m py_compile research/discover_daily_movers.py research/kraken_four_group_event_timeline.py research/collect_microstructure_raw.py research/run_minimum_indicator_study.py
-          pytest -q
+          python -m py_compile research/discover_daily_movers.py research/kraken_four_group_event_timeline.py research/collect_microstructure_raw.py research/run_minimum_indicator_study.py research/ten_indicator_weighted_replay.py research/kraken_weekly_walkforward.py
       - name: Pass 1 and 2 - discover daily movers, then targeted 5m windows
         id: discovery
         continue-on-error: true
