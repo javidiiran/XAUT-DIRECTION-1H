@@ -1,4 +1,4 @@
-name: Kraken weighted 10-indicator pump-dump replay
+name: Kraken targeted raw data collection
 
 on:
   workflow_run:
@@ -11,12 +11,12 @@ permissions:
   actions: read
 
 concurrency:
-  group: weighted-ten-indicator-replay-main
-  cancel-in-progress: true
+  group: kraken-targeted-raw-collection-main
+  cancel-in-progress: false
 
 jobs:
-  weighted-ten-indicator-replay:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+  collect:
+    if: \${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -27,26 +27,38 @@ jobs:
           cache: pip
       - name: Install research dependencies
         run: pip install -r requirements.txt
-      - name: Download the completed 30-day discovery artifact
+      - name: Download the exact discovery manifest for this run
         uses: actions/download-artifact@v4
         with:
-          name: kraken-futures-30day-pump-dump-discovery
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: kraken-futures-30day-discovery
+          run-id: \${{ github.event.workflow_run.id }}
+          github-token: \${{ secrets.GITHUB_TOKEN }}
           path: research_output
-      - name: Run unit tests
-        run: pytest -q
-      - name: Collect timestamped four-group analytics from 0.5% to first 5% for every daily mover
-        run: python research/kraken_four_group_event_timeline.py
-      - name: Reconstruct weighted indicators and run event-level minimum-indicator validation
-        run: python research/run_minimum_indicator_study.py
-      - name: Upload weighted 10-indicator results
+      - name: Validate code and unit tests
+        run: |
+          python -m py_compile research/kraken_four_group_event_timeline.py research/collect_microstructure_raw.py research/run_minimum_indicator_study.py
+          pytest -q
+      - name: Collect timestamped Kraken analytics in exact event windows
+        id: analytics
+        continue-on-error: true
+        run: python -u research/kraken_four_group_event_timeline.py
+      - name: Collect 5m OHLCV, trade distributions, order events, and OI
+        id: microstructure
+        continue-on-error: true
+        run: python -u research/collect_microstructure_raw.py
+      - name: Upload all raw datasets and per-source coverage reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kraken-futures-weighted-10-indicator-replay
+          name: kraken-futures-raw-research-dataset
           path: |
+            research_output/
             four_group_event_output/
-            ten_indicator_weighted_output/
+            microstructure_raw_output/
           if-no-files-found: warn
           retention-days: 30
+      - name: Fail visibly if either raw-data collection is incomplete
+        if: always()
+        run: |
+          test "\${{ steps.analytics.outcome }}" = "success"
+          test "\${{ steps.microstructure.outcome }}" = "success"
