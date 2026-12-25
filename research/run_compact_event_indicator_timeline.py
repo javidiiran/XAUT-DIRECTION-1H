@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Compact event-centred 10-indicator timeline. Raw Kraken records stay in memory only."""
 from __future__ import annotations
-import csv, json, math, os, statistics, time
+import csv, json, math, os, statistics, time, sys
 from collections import defaultdict
 from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0,str(ROOT))
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import httpx
 from research import kraken_weekly_walkforward as core
