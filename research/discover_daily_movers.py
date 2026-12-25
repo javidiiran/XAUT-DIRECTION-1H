@@ -7,6 +7,7 @@ The only persistent outputs are the event/control manifest and selected windows.
 from __future__ import annotations
 
 import csv
+import gzip
 import json
 import os
 import sys
@@ -39,6 +40,18 @@ def completed_tehran_window(days: int):
     midnight = datetime(now.year, now.month, now.day, tzinfo=TEHRAN)
     end_ms = int(midnight.timestamp() * 1000)
     return end_ms - days * 24 * HOUR_MS, end_ms
+
+
+def write_gzip_csv(path: Path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not rows:
+        path.write_bytes(b"")
+        return
+    fields = list(dict.fromkeys(key for row in rows for key in row))
+    with gzip.open(path, "wt", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def write_csv(path: Path, rows):
@@ -304,6 +317,13 @@ def main():
             if done % 25 == 0 or done == len(contracts):
                 print(f"Hourly discovery {done}/{len(contracts)}; failures={len(failures)}", flush=True)
 
+    hourly_archive_rows = [
+        {"symbol": symbol, **bar}
+        for symbol, rows in hourly.items()
+        for bar in rows
+    ]
+    write_gzip_csv(OUT / "universe_1h_ohlcv.csv.gz", hourly_archive_rows)
+
     coverage = [{
         "symbol": symbol, "hourly_candles": len(hourly.get(symbol, [])),
         "first_candle_ms": hourly[symbol][0]["time"] if hourly.get(symbol) else None,
@@ -457,7 +477,8 @@ def main():
             "outcome_window": "12h 5m OHLCV after first 5% touch",
             "high_frequency_window": "trades and order events only from predictor-window start through first 5% touch",
             "time_zone": "Asia/Tehran",
-            "full_universe_raw_candles_saved": False,
+            "full_universe_1h_ohlcv_saved_compressed": True,
+            "full_universe_5m_candles_saved": False,
             "indicator_weighting_or_pattern_analysis_performed": False,
             "raw_ticks_persisted": False,
         },
