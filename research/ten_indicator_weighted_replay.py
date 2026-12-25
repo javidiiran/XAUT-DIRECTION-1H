@@ -102,8 +102,9 @@ def load_events(report):
             "tehran_date": control.get("matched_tehran_date"),
             "market_regime": control.get("market_regime"),
             "daily_return_pct": None,
-            "daily_open": None,
-            "day_start_ms": None,
+            "daily_open": control.get("daily_open"),
+            "day_start_ms": control.get("day_start_ms"),
+            "day_end_ms": control.get("day_end_ms"),
         })
     return events
 
@@ -315,16 +316,14 @@ def build_event_rows(event, candles, trade_bins, order_bins):
     rows = []
     event_time = event["event_time_ms"]
     direction = 1 if event["direction"] == "up" else -1
-    left = event_time - PRE_EVENT_MS
-    right = event_time + POST_EVENT_MS
+    left = int(event.get("window_start_ms", event_time - PRE_EVENT_MS))
+    right = int(event.get("window_end_ms", event_time))
     for i, bar in enumerate(candles):
         ts = bar["time"]
-        if ts < left or ts > right or i < 600 or i + 144 >= len(candles):
-            continue
-        if (i - 600) < 0:
+        if ts < left or ts > right or i < 576 or i + 144 >= len(candles):
             continue
         if any(candles[j]["time"] - candles[j - 1]["time"] != BAR_MS
-               for j in range(i - 599, i + 1)):
+               for j in range(i - 575, i + 1)):
             continue
         current = hour_values(candles, trade_bins, order_bins, i, direction)
         if current is None:
@@ -358,6 +357,12 @@ def build_event_rows(event, candles, trade_bins, order_bins):
             "tehran_date": event.get("tehran_date"), "market_regime": event.get("market_regime"),
             "daily_return_pct": event.get("daily_return_pct"),
             "day_start_ms": event.get("day_start_ms"),
+            "move_start_ms": event.get("move_start_ms"),
+            "first_2pct_ms": event.get("first_2pct_ms"),
+            "first_5pct_ms": event.get("first_5pct_ms"),
+            "window_start_ms": event.get("window_start_ms"),
+            "window_end_ms": event.get("window_end_ms"),
+            "matched_case_event_id": event.get("matched_case_event_id"),
             "daily_open": daily_open,
             "daily_directional_move_pct": daily_directional_move_pct,
             "daily_directional_excursion_pct": directional_excursion_pct,
@@ -514,15 +519,23 @@ def main():
         raise RuntimeError("The source artifact contains no daily cases or matched controls")
 
     windows_by_symbol = defaultdict(list)
+    trade_windows_by_symbol = defaultdict(list)
     for event in events:
         t = event["event_time_ms"]
-        windows_by_symbol[event["symbol"]].append((t - FETCH_BACK_MS, t + FETCH_FORWARD_MS))
+        fetch_start = int(event.get("fetch_start_ms", t - FETCH_BACK_MS))
+        fetch_end = int(event.get("fetch_end_ms", t + FETCH_FORWARD_MS))
+        trade_end = int(event.get("trade_fetch_end_ms", event.get("window_end_ms", t)))
+        windows_by_symbol[event["symbol"]].append((fetch_start, fetch_end))
+        trade_windows_by_symbol[event["symbol"]].append((fetch_start, trade_end))
     core.MAX_EXECUTION_PAGES = 100
     data = {}
     coverage = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
-        jobs = {pool.submit(fetch_symbol_data, symbol, merge_windows(windows)): symbol
-                for symbol, windows in windows_by_symbol.items()}
+        jobs = {
+            pool.submit(fetch_symbol_data, symbol, merge_windows(windows),
+                        merge_windows(trade_windows_by_symbol[symbol])): symbol
+            for symbol, windows in windows_by_symbol.items()
+        }
         for job in as_completed(jobs):
             symbol = jobs[job]
             try:
@@ -539,7 +552,12 @@ def main():
         if event["symbol"] not in data:
             continue
         candles, trades, orders = data[event["symbol"]]
-        all_rows.extend(build_event_rows(event, candles, trades, orders))
+        fetch_start = int(event.get("fetch_start_ms", event["event_time_ms"] - FETCH_BACK_MS))
+        fetch_end = int(event.get("fetch_end_ms", event["event_time_ms"] + FETCH_FORWARD_MS))
+        event_candles = [x for x in candles if fetch_start <= x["time"] <= fetch_end]
+        event_trades = {ts: row for ts, row in trades.items() if fetch_start <= ts <= fetch_end}
+        event_orders = {ts: row for ts, row in orders.items() if fetch_start <= ts <= fetch_end}
+        all_rows.extend(build_event_rows(event, event_candles, event_trades, event_orders))
     if not all_rows:
         raise RuntimeError("No complete event-centred weighted indicator rows were reconstructed")
 
