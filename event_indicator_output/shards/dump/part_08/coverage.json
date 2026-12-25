@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 27,
   "events_with_valid_two_snapshot_windows": 27,
   "events_with_two_snapshots_completed": 7,
@@ -8,9 +8,9 @@
   "records_total": 54,
   "records_remaining": 40,
   "persisted_event_files": 7,
-  "last_updated_utc": "2026-12-25T22:00:10.505536+00:00",
-  "current_event_id": "2026-12-05|PF_FETUSD|down|1796421600000",
-  "current_event_symbol": "PF_FETUSD",
+  "last_updated_utc": "2026-12-25T22:00:11.890834+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
   "active_events": [],
   "events_remaining": 20,
   "events_with_windows_downloaded": 7,
@@ -688,7 +688,8 @@
         "vpin": 0,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-05|PF_FLOWUSD|down|1796421600000": {
       "status": "queued_for_fetch",
