@@ -307,6 +307,7 @@ def main():
           "symbol":event.get("symbol"), "direction":event.get("event_direction"), "snapshots":0})
     current_event_id=None
     current_event_symbol=None
+    active_events=[]
 
     def persisted_record_count():
         # Count only valid two-row checkpoints belonging to this exact discovery cohort.
@@ -327,6 +328,7 @@ def main():
           "last_updated_utc":datetime.now(timezone.utc).isoformat(),
           "current_event_id":current_event_id,
           "current_event_symbol":current_event_symbol,
+          "active_events":active_events,
           "events_remaining":len(events)-completed,
           "events_with_windows_downloaded":events_with_windows_downloaded,
           "symbols_total":symbols_total,"symbols_fetched":symbols_fetched,
@@ -344,6 +346,9 @@ def main():
     def publish_live_checkpoint(reason):
         # Publish compact event CSVs and current coverage manifest to main.
         try:
+            # Keep live checkpoint pushes fast-forwardable if main changed while this run was collecting.
+            subprocess.run(["git","fetch","origin","main"],check=True,capture_output=True,text=True)
+            subprocess.run(["git","rebase","origin/main"],check=True,capture_output=True,text=True)
             subprocess.run(["git","config","user.name","github-actions[bot]"],check=True,
                            stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
             subprocess.run(["git","config","user.email","41898282+github-actions[bot]@users.noreply.github.com"],
@@ -575,13 +580,20 @@ def main():
         # Retry each failed event independently up to five times.
         # Successful event checkpoints are retained while other events retry.
         def completed_with_heartbeat(futures):
+            nonlocal active_events, current_event_id, current_event_symbol
             remaining=set(futures)
             while remaining:
                 finished,remaining=wait(remaining,timeout=30,return_when=FIRST_COMPLETED)
                 if not finished:
-                    write_progress("waiting_for_market_data")
-                    publish_live_checkpoint("collection-heartbeat")
-                    print("COLLECTION_HEARTBEAT: no event finished in the last 30 seconds; live coverage refreshed",flush=True)
+                    active_events=[{"event_id":str(futures[item]["event_id"]),
+                                    "symbol":futures[item]["symbol"],
+                                    "direction":futures[item]["event_direction"]}
+                                   for item in remaining if item.running()]
+                    current_event_id=active_events[0]["event_id"] if len(active_events)==1 else None
+                    current_event_symbol=active_events[0]["symbol"] if len(active_events)==1 else None
+                    write_progress("fetching_market_data")
+                    published=publish_live_checkpoint("collection-heartbeat")
+                    print(f"COLLECTION_HEARTBEAT active={len(active_events)} live_publish={published}",flush=True)
                     continue
                 for item in finished:
                     yield item
@@ -644,6 +656,9 @@ def main():
                     print(f"EVENT_SKIPPED event={event_id} attempts=5 reason={coverage[event_id]['reason']}",flush=True)
                 current_event_id=None
                 current_event_symbol=None
+                active_events=[]
+                write_progress("event_finished")
+                publish_live_checkpoint(f"event-finished-{event_id}")
                 fetch_pct=round(done/len(pending)*100,1) if pending else 100
                 completed_events=counts["up"]+counts["down"]
                 skipped=sum(1 for x in coverage.values() if x.get("status")=="skipped_after_5_attempts")
