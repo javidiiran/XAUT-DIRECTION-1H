@@ -232,3 +232,81 @@ def test_shared_btc_collection_merges_overlapping_windows_and_fans_out(monkeypat
     second = events.prepare_shared_btc_checkpoints(event_list, "PF_XBTUSD")
     assert len(calls) == len(events.analytics.ANALYTICS_TYPES)
     assert second["metrics_complete"] == len(events.analytics.ANALYTICS_TYPES)
+
+
+def test_shared_coin_analytics_and_microstructure_are_collected_once_per_symbol(monkeypatch, tmp_path):
+    from research import collect_event_bundle as events
+
+    monkeypatch.setattr(events, "OUT", tmp_path)
+    event_list = [
+        {"event_id": "coin-e1", "symbol": "PF_A", "fetch_start_ms": 100,
+         "window_start_ms": 150, "move_start_ms": 160, "window_end_ms": 300,
+         "fetch_end_ms": 350},
+        {"event_id": "coin-e2", "symbol": "PF_A", "fetch_start_ms": 200,
+         "window_start_ms": 250, "move_start_ms": 260, "window_end_ms": 400,
+         "fetch_end_ms": 450},
+    ]
+    analytics_calls = []
+    micro_calls = []
+
+    class DummyClient:
+        def __init__(self, *args, **kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+
+    monkeypatch.setattr(events.httpx, "Client", DummyClient)
+
+    def fake_analytics(client, symbol, kind, left, right):
+        analytics_calls.append((symbol, kind, left, right))
+        return ({100: {"v": 1}, 200: {"v": 2}, 300: {"v": 3}, 400: {"v": 4}},
+                {"pages": 1, "points": 4, "truncated": False, "error": None})
+
+    monkeypatch.setattr(events.analytics, "fetch_analytics_series", fake_analytics)
+
+    def fake_micro(symbol, candle_windows, trade_windows, oi_windows, checkpoint_root=None):
+        micro_calls.append((symbol, candle_windows, trade_windows, oi_windows, checkpoint_root))
+        return (
+            symbol,
+            [{"time": ts, "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
+             for ts in (100, 200, 300, 400, 450)],
+            {ts: {"count": 1} for ts in (150, 250, 300, 400)},
+            {ts: {"count": 1} for ts in (150, 250, 300, 400)},
+            {"partitions_failed": 0, "execution_truncated": False,
+             "order_truncated": False, "open_interest_error": None,
+             "open_interest_more": False, "candle_gaps_over_5m": 0,
+             "partitions_total": 1, "checkpoint_hits": 0,
+             "_oi_series": {ts: {"oi": 1} for ts in (100, 200, 300, 400)}},
+            [[150, "buy", 1, 10], [250, "sell", 1, 11], [400, "buy", 1, 12]],
+            [[150, "add", "buy", 1, 10], [250, "cancel", "sell", 1, 11],
+             [400, "add", "buy", 1, 12]],
+        )
+
+    monkeypatch.setattr(events.micro, "_fetch_symbol_with_checkpoint", fake_micro)
+    summary = events.prepare_shared_coin_and_micro_checkpoints(event_list, "PF_XBTUSD")
+
+    assert len(analytics_calls) == len(events.analytics.ANALYTICS_TYPES)
+    assert all(call[2:] == (100, 400) for call in analytics_calls)
+    assert len(micro_calls) == 1
+    assert summary["microstructure_symbols_collected"] == 1
+
+    first = events.load_checkpoint(
+        events.event_checkpoint_path("coin-e1"),
+        events._event_signature(event_list[0], "PF_XBTUSD"),
+    )
+    second = events.load_checkpoint(
+        events.event_checkpoint_path("coin-e2"),
+        events._event_signature(event_list[1], "PF_XBTUSD"),
+    )
+    assert set(first["analytics"]["trade-volume"]) == {"100", "200", "300"}
+    assert set(second["analytics"]["trade-volume"]) == {"200", "300", "400"}
+    assert [row["time"] for row in first["microstructure"]["candles"]] == [100, 200, 300]
+    assert [row["time"] for row in second["microstructure"]["candles"]] == [200, 300, 400]
+    assert set(first["microstructure"]["trades"]) == {"150", "250", "300"}
+    assert set(second["microstructure"]["trades"]) == {"250", "300", "400"}
+    assert [row[0] for row in first["microstructure"]["raw_trades"]] == [150]
+    assert [row[0] for row in second["microstructure"]["raw_trades"]] == [250, 400]
+
+    # Re-running reuses shared metric range checkpoints and event-level data.
+    events.prepare_shared_coin_and_micro_checkpoints(event_list, "PF_XBTUSD")
+    assert len(analytics_calls) == len(events.analytics.ANALYTICS_TYPES)
+    assert len(micro_calls) == 1
