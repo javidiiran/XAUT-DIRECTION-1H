@@ -242,9 +242,22 @@ def main():
 
     # Fetch only two independent 10h lookback windows per event.
     # No data is fetched or sampled across the move between these two points.
-    def write_progress():
+    symbols_total=0
+    symbols_fetched=0
+    events_with_windows_downloaded=0
+    for event in pending:
+        coverage.setdefault(str(event["event_id"]), {"status":"queued_for_fetch",
+          "symbol":event.get("symbol"), "direction":event.get("event_direction"), "snapshots":0})
+    def write_progress(phase="collecting_indicator_windows"):
+        completed=counts["up"]+counts["down"]
         progress={
-          "status":"running","qualifying_events_total":len(events),
+          "status":"running","phase":phase,"qualifying_events_total":len(events),
+          "events_with_valid_two_snapshot_windows":len(eligible),
+          "events_with_two_snapshots_completed":completed,
+          "events_remaining":len(events)-completed,
+          "events_with_windows_downloaded":events_with_windows_downloaded,
+          "symbols_total":symbols_total,"symbols_fetched":symbols_fetched,
+          "progress_percent":round(completed/len(events)*100,2) if events else 100,
           "pump_events_over_15pct":sum(e["event_direction"]=="up" for e in events),
           "dump_events_over_15pct":sum(e["event_direction"]=="down" for e in events),
           "pump_events_with_two_snapshots":counts["up"],
@@ -301,6 +314,8 @@ def main():
                 time.sleep(.03)
         return symbol,candles,trades,orders,oi_rows,states
 
+    symbols_total=len(grouped)
+    write_progress("downloading_two_snapshot_windows")
     if grouped:
         with ThreadPoolExecutor(max_workers=6) as pool:
             futures=[pool.submit(fetch,s,w) for s,w in grouped.items()]
@@ -309,7 +324,15 @@ def main():
                 symbol,candles,trades,orders,oi_rows,states=future.result()
                 fetched[symbol]=(candles,trades,orders,oi_rows,states)
                 done+=1
-                print(f"Fetched two-point windows for {symbol}: {done}/{len(grouped)} symbols",flush=True)
+                symbols_fetched=done
+                symbol_events=[e for e in pending if e["symbol"]==symbol]
+                events_with_windows_downloaded+=len(symbol_events)
+                for e in symbol_events:
+                    coverage[str(e["event_id"]) ]={"status":"windows_downloaded_waiting_for_snapshots",
+                      "symbol":symbol,"direction":e["event_direction"],"snapshots":0}
+                write_progress("downloading_two_snapshot_windows")
+                pct=round(done/len(grouped)*100,1) if grouped else 100
+                print(f"FETCH_PROGRESS symbols={done}/{len(grouped)} ({pct}%) events_windows_downloaded={events_with_windows_downloaded}/{len(pending)} records_completed={counts['up']+counts['down']}/{len(events)}",flush=True)
 
     for index,event in enumerate(pending,1):
         symbol=event["symbol"]; direction=event["event_direction"]
@@ -378,8 +401,10 @@ def main():
           "indicator_names":list(NAMES),
           "open_interest_delta":"historical_hourly_percent_change" if rows[0]["open_interest_delta"] is not None and rows[1]["open_interest_delta"] is not None else "missing_from_kraken_analytics_endpoint"}
         write_progress()
-        if index%10==0 or index==len(pending):
-            print(f"Processed events {index}/{len(pending)}; complete={counts['up']+counts['down']}",flush=True)
+        completed_now=counts["up"]+counts["down"]
+        write_progress("writing_event_checkpoints")
+        pct=round(completed_now/len(events)*100,2) if events else 100
+        print(f"RECORD_PROGRESS completed={completed_now}/{len(events)} ({pct}%) pump={counts['up']} dump={counts['down']} incomplete={len(events)-completed_now}",flush=True)
 
     pump_summary=summarize_direction(event_deltas["up"],"up")
     dump_summary=summarize_direction(event_deltas["down"],"down")
