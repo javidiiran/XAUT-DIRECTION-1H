@@ -1,36 +1,39 @@
 #!/usr/bin/env python3
-"""Stage 1: discover every completed-Tehran-day +/-15% Kraken Futures mover.
+"""Fast two-pass discovery: 1h full-universe scan, then targeted 5m windows.
 
-Only 5m OHLCV is downloaded for the full current PF/PI universe. No trades,
-orders, analytics snapshots, or full-universe candle archive are persisted.
-The output is a compact event/control manifest with exact 0.5%-to-5% windows.
+No indicator scoring, ranking, model fitting, or pattern analysis is performed.
+The only persistent outputs are the event/control manifest and selected windows.
 """
 from __future__ import annotations
 
 import csv
 import json
 import os
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from urllib.parse import quote
 
 import httpx
 from research import kraken_weekly_walkforward as core
 
 OUT = Path(os.getenv("RESEARCH_OUTPUT", "research_output"))
 TEHRAN = ZoneInfo("Asia/Tehran")
+HOUR_MS = 3_600_000
 BAR_MS = core.BAR_MS
-WARMUP_MS = 48 * 3_600_000
-PRE_MOVE_MS = 60 * 60_000
-POST_MOVE_MS = 12 * 3_600_000
+WARMUP_MS = 48 * HOUR_MS
+PRE_MOVE_MS = HOUR_MS
+POST_MOVE_MS = 12 * HOUR_MS
+DISCOVERY_INTERVAL = "1h"
 
 
 def completed_tehran_window(days: int):
     now = datetime.now(TEHRAN)
     midnight = datetime(now.year, now.month, now.day, tzinfo=TEHRAN)
     end_ms = int(midnight.timestamp() * 1000)
-    return end_ms - days * 24 * 3_600_000, end_ms
+    return end_ms - days * 24 * HOUR_MS, end_ms
 
 
 def write_csv(path: Path, rows):
@@ -45,19 +48,205 @@ def write_csv(path: Path, rows):
         writer.writerows(rows)
 
 
-def _day_rows(rows, day_start, day_end):
-    return [x for x in rows if day_start <= int(x["time"]) < day_end]
+def tehran_day_bounds(day: str):
+    local = datetime.fromisoformat(day).replace(tzinfo=TEHRAN)
+    start = int(local.timestamp() * 1000)
+    next_day = local + timedelta(days=1)
+    return start, int(next_day.timestamp() * 1000)
+
+
+def fetch_interval_candles(client, symbol, start_s, end_s, interval):
+    url = f"{core.CHARTS}/trade/{quote(symbol, safe='_')}/{interval}"
+    payload = core.request_json(client, url, {
+        "from": int(start_s), "to": int(end_s), "count": 5000,
+    })
+    rows = []
+    for item in payload.get("candles", []):
+        try:
+            ts = int(item["time"])
+            ts = ts * 1000 if ts < 10**12 else ts
+            row = {
+                "time": ts, "open": float(item["open"]),
+                "high": float(item["high"]), "low": float(item["low"]),
+                "close": float(item["close"]), "volume": float(item["volume"]),
+            }
+            if row["close"] > 0 and row["high"] >= row["low"] and row["volume"] >= 0:
+                rows.append(row)
+        except (KeyError, TypeError, ValueError):
+            continue
+    output = {x["time"]: x for x in rows}
+    cursor = max(output, default=0) // 1000 + (3600 if interval == "1h" else 300)
+    for _ in range(5):
+        if not payload.get("more_candles") or cursor >= end_s:
+            break
+        payload = core.request_json(client, url, {
+            "from": cursor, "to": int(end_s), "count": 5000,
+        })
+        added = []
+        for item in payload.get("candles", []):
+            try:
+                ts = int(item["time"])
+                ts = ts * 1000 if ts < 10**12 else ts
+                added.append({
+                    "time": ts, "open": float(item["open"]),
+                    "high": float(item["high"]), "low": float(item["low"]),
+                    "close": float(item["close"]), "volume": float(item["volume"]),
+                })
+            except (KeyError, TypeError, ValueError):
+                continue
+        output.update({x["time"]: x for x in added})
+        if added:
+            cursor = max(x["time"] for x in added) // 1000 + (3600 if interval == "1h" else 300)
+        else:
+            break
+    return sorted(output.values(), key=lambda x: x["time"])
+
+
+def discover_daily_cohorts(hourly, btc_symbol, start_ms):
+    zone = TEHRAN
+    daily = {}
+    for symbol, rows in hourly.items():
+        grouped = defaultdict(list)
+        for bar in rows:
+            if bar["time"] < start_ms:
+                continue
+            day = datetime.fromtimestamp(bar["time"] / 1000, zone).date().isoformat()
+            grouped[day].append(bar)
+        for day, bars in grouped.items():
+            bars.sort(key=lambda x: x["time"])
+            if len(bars) < 20 or bars[-1]["time"] - bars[0]["time"] < 20 * HOUR_MS:
+                continue
+            day_open = float(bars[0]["open"])
+            if day_open <= 0:
+                continue
+            max_up = max(float(x["high"]) / day_open - 1 for x in bars)
+            max_down = min(float(x["low"]) / day_open - 1 for x in bars)
+            daily_return = float(bars[-1]["close"]) / day_open - 1
+            daily[(day, symbol)] = {
+                "bars": bars, "open": day_open, "max_up": max_up,
+                "max_down": max_down, "return": daily_return,
+                "start_ms": tehran_day_bounds(day)[0],
+                "end_ms": tehran_day_bounds(day)[1],
+            }
+
+    days = sorted({day for day, _ in daily})
+    regimes = {}
+    for day in days:
+        returns = [
+            value["return"] for (d, symbol), value in daily.items()
+            if d == day and symbol != btc_symbol
+        ]
+        btc = daily.get((day, btc_symbol))
+        regimes[day] = core.classify_market_regime(
+            returns, btc["return"] if btc else None
+        )
+
+    ups, downs = [], []
+    for (day, symbol), value in daily.items():
+        regime, context = regimes[day]
+        for direction in ("up", "down"):
+            extreme = value["max_up"] if direction == "up" else value["max_down"]
+            if direction == "up" and extreme < core.DAILY_EVENT_THRESHOLD:
+                continue
+            if direction == "down" and extreme > -core.DAILY_EVENT_THRESHOLD:
+                continue
+            crossing = None
+            for bar in value["bars"]:
+                excursion = (
+                    float(bar["high"]) / value["open"] - 1
+                    if direction == "up"
+                    else float(bar["low"]) / value["open"] - 1
+                )
+                if ((direction == "up" and excursion >= core.DAILY_EVENT_THRESHOLD)
+                        or (direction == "down" and excursion <= -core.DAILY_EVENT_THRESHOLD)):
+                    crossing = bar
+                    break
+            if crossing is None:
+                continue
+            prior = [
+                float(x["volume"]) * float(x["close"])
+                for x in value["bars"] if x["time"] < crossing["time"]
+            ][-24:]
+            item = {
+                "symbol": symbol, "event_time_ms": int(crossing["time"]),
+                "first_threshold_crossing_ms": int(crossing["time"]),
+                "event_direction": direction, "tehran_date": day,
+                "day_start_ms": value["start_ms"], "day_end_ms": value["end_ms"],
+                "daily_return_pct": round(extreme * 100, 4),
+                "daily_close_return_pct": round(value["return"] * 100, 4),
+                "daily_high_excursion_pct": round(value["max_up"] * 100, 4),
+                "daily_low_excursion_pct": round(value["max_down"] * 100, 4),
+                "daily_open": value["open"], "daily_close": value["bars"][-1]["close"],
+                "median_event_notional_proxy": core.median(prior),
+                "market_regime": regime, **context,
+            }
+            (ups if direction == "up" else downs).append(item)
+
+    controls, used = [], set()
+    for cohort in (ups, downs):
+        for case in sorted(cohort, key=lambda x: abs(x["daily_return_pct"]), reverse=True):
+            day = case["tehran_date"]
+            quiet = []
+            for (quiet_day, symbol), value in daily.items():
+                if quiet_day != day or symbol == btc_symbol:
+                    continue
+                if value["max_up"] >= core.DAILY_EVENT_THRESHOLD or value["max_down"] <= -core.DAILY_EVENT_THRESHOLD:
+                    continue
+                bars = value["bars"]
+                mid = len(bars) // 2
+                if mid + 12 >= len(bars):
+                    continue
+                price = float(bars[mid]["close"])
+                future = bars[mid + 1:mid + 13]
+                up = max(float(x["high"]) / price - 1 for x in future)
+                down = min(float(x["low"]) / price - 1 for x in future)
+                if up >= core.TARGET or down <= -core.TARGET:
+                    continue
+                prior = [
+                    float(x["volume"]) * float(x["close"])
+                    for x in bars[max(0, mid - 24):mid]
+                ]
+                quiet.append({
+                    "symbol": symbol, "event_time_ms": int(bars[mid]["time"]),
+                    "tehran_date": day, "daily_open": value["open"],
+                    "day_start_ms": value["start_ms"], "day_end_ms": value["end_ms"],
+                    "median_event_notional_proxy": core.median(prior),
+                    "market_regime": case["market_regime"],
+                    "max_forward_up_12h": up, "max_forward_down_12h": down,
+                })
+            target = case["median_event_notional_proxy"] or 0
+            pool = [
+                x for x in quiet
+                if (day, x["symbol"]) not in used
+                and x["symbol"].split("_", 1)[0] == case["symbol"].split("_", 1)[0]
+            ] or [x for x in quiet if (day, x["symbol"]) not in used]
+            if not pool:
+                continue
+            match = min(pool, key=lambda x: abs(__import__("math").log(
+                max(1e-12, x["median_event_notional_proxy"] or 1e-12)
+                / max(1e-12, target or 1e-12)
+            )))
+            controls.append({
+                **match, "matched_event_time_ms": case["event_time_ms"],
+                "matched_case_symbol": case["symbol"],
+                "matched_case_direction": case["event_direction"],
+                "matched_tehran_date": day,
+            })
+            used.add((day, match["symbol"]))
+    return ups, downs, controls
 
 
 def find_early_window(case, candles):
-    """First 0.5%, 2%, and 5% directional excursions from the Tehran-day open."""
     sign = 1 if case["event_direction"] == "up" else -1
     day_open = float(case["daily_open"])
-    rows = _day_rows(candles, int(case["day_start_ms"]), int(case["day_end_ms"]))
+    day_rows = [
+        x for x in candles
+        if int(case["day_start_ms"]) <= int(x["time"]) < int(case["day_end_ms"])
+    ]
     start = first_two = first_five = None
-    for bar in rows:
+    for bar in day_rows:
         extreme = float(bar["high"] if sign > 0 else bar["low"])
-        excursion = sign * (extreme / day_open - 1.0) * 100.0
+        excursion = sign * (extreme / day_open - 1) * 100
         if start is None and excursion >= 0.5:
             start = bar
         if start is not None and first_two is None and excursion >= 2.0:
@@ -70,10 +259,8 @@ def find_early_window(case, candles):
     start_ms = int(start["time"])
     two_ms = int(first_two["time"]) if first_two else int(first_five["time"])
     five_ms = int(first_five["time"])
-    event_time = int(case["event_time_ms"])
     return {
-        "move_start_ms": start_ms,
-        "first_2pct_ms": two_ms,
+        "move_start_ms": start_ms, "first_2pct_ms": two_ms,
         "first_5pct_ms": five_ms,
         "window_start_ms": start_ms - PRE_MOVE_MS,
         "window_end_ms": five_ms,
@@ -81,30 +268,6 @@ def find_early_window(case, candles):
         "fetch_end_ms": five_ms + POST_MOVE_MS,
         "move_duration_minutes": round((five_ms - start_ms) / 60_000, 2),
         "intrabar_order_ambiguous": start_ms == five_ms,
-        "event_to_5pct_delay_minutes": round((event_time - five_ms) / 60_000, 2),
-        "movement_start_definition": "first 5m high/low reaching 0.5% from Tehran-day open",
-        "movement_end_definition": "first 5m high/low reaching 5% from Tehran-day open",
-    }
-
-
-def _control_day_context(control, data):
-    rows = _day_rows(
-        data.get(control["symbol"], []),
-        int(control["event_time_ms"]) // 86_400_000 * 86_400_000,
-        int(control["event_time_ms"]) // 86_400_000 * 86_400_000 + 86_400_000,
-    )
-    # The date boundary is Tehran-local, so resolve by the already matched date.
-    from datetime import date
-    day = date.fromisoformat(control["tehran_date"])
-    start = int(datetime(day.year, day.month, day.day, tzinfo=TEHRAN).timestamp() * 1000)
-    end = start + 24 * 3_600_000
-    rows = _day_rows(data.get(control["symbol"], []), start, end)
-    if not rows:
-        return None
-    return {
-        "daily_open": float(rows[0]["open"]),
-        "day_start_ms": start,
-        "day_end_ms": end,
     }
 
 
@@ -112,194 +275,153 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     days = int(os.getenv("RESEARCH_DAYS", "30"))
     start_ms, end_ms = completed_tehran_window(days)
-    fetch_start_ms = start_ms - WARMUP_MS - PRE_MOVE_MS
+    hourly_start = start_ms - 24 * HOUR_MS
     with httpx.Client(timeout=30, headers=core.HEADERS) as client:
         contracts = core.get_contracts(client)
     if not contracts:
         raise RuntimeError("Kraken returned no currently tradeable PF/PI contracts")
-    print(f"Discovery universe: {len(contracts)} current PF/PI contracts", flush=True)
+    print(f"Pass 1/2: scanning {len(contracts)} contracts with 1h candles", flush=True)
 
-    data = {}
-    failures = {}
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    hourly, failures = {}, {}
+    with ThreadPoolExecutor(max_workers=10) as pool:
         futures = {
-            pool.submit(_fetch_one, symbol, fetch_start_ms, end_ms): symbol
+            pool.submit(_fetch_hourly, symbol, hourly_start, end_ms): symbol
             for symbol in contracts
         }
         for future in as_completed(futures):
             symbol = futures[future]
             try:
                 key, rows = future.result()
-                data[key] = rows
+                hourly[key] = rows
             except Exception as exc:
                 failures[symbol] = f"{type(exc).__name__}: {exc}"
-            completed = len(data) + len(failures)
-            if completed % 10 == 0 or completed == len(contracts):
-                print(
-                    f"Discovery candles {completed}/{len(contracts)}; "
-                    f"failures={len(failures)}",
-                    flush=True,
-                )
+            done = len(hourly) + len(failures)
+            if done % 25 == 0 or done == len(contracts):
+                print(f"Hourly discovery {done}/{len(contracts)}; failures={len(failures)}", flush=True)
 
-    coverage = []
-    for symbol in contracts:
-        rows = data.get(symbol, [])
-        valid_days = set()
-        gaps = 0
-        for a, b in zip(rows, rows[1:]):
-            if int(b["time"]) - int(a["time"]) > BAR_MS:
-                gaps += 1
-        for row in rows:
-            local = datetime.fromtimestamp(row["time"] / 1000, TEHRAN).date().isoformat()
-            valid_days.add(local)
-        coverage.append({
-            "symbol": symbol,
-            "candles_5m": len(rows),
-            "first_candle_ms": rows[0]["time"] if rows else None,
-            "last_candle_ms": rows[-1]["time"] if rows else None,
-            "days_with_candles": len(valid_days),
-            "gaps_over_5m": gaps,
-            "request_error": failures.get(symbol),
-        })
+    coverage = [{
+        "symbol": symbol, "hourly_candles": len(hourly.get(symbol, [])),
+        "first_candle_ms": hourly[symbol][0]["time"] if hourly.get(symbol) else None,
+        "last_candle_ms": hourly[symbol][-1]["time"] if hourly.get(symbol) else None,
+        "request_error": failures.get(symbol),
+    } for symbol in contracts]
     write_csv(OUT / "universe_coverage.csv", coverage)
-    if failures or any(not data.get(symbol) for symbol in contracts):
+    if failures or any(not hourly.get(symbol) for symbol in contracts):
         raise RuntimeError(
-            f"Discovery is incomplete: request failures={len(failures)}, "
-            f"empty histories={sum(not data.get(s) for s in contracts)}. "
+            f"Hourly universe scan incomplete: {len(failures)} failures/empty histories. "
             "See universe_coverage.csv; no partial discovery is accepted."
         )
 
-    btc = next((s for s in ("PF_XBTUSD", "PI_XBTUSD") if s in data), None)
-    if btc is None:
-        raise RuntimeError("BTC Futures candles unavailable")
-    ups, downs, controls = core.select_case_control(data, btc, start_ms)
+    btc = next((x for x in ("PF_XBTUSD", "PI_XBTUSD") if x in hourly), None)
+    if not btc:
+        raise RuntimeError("BTC Futures hourly history is missing")
+    ups, downs, controls = discover_daily_cohorts(hourly, btc, start_ms)
     cases = ups + downs
-    cases_by_key = {
-        (x["tehran_date"], x["symbol"], x["event_direction"]): x
-        for x in cases
-    }
+    if not cases:
+        raise RuntimeError("No +/-15% daily pump/dump events found in the selected window")
 
-    enriched_cases = []
-    missing_windows = []
+    # Pass 2: 5m candles are fetched only for candidate and matched-control
+    # symbol-days, with enough lead-in to guarantee a 48h warm-up.
+    selected_days = set()
+    for row in cases:
+        selected_days.add((row["symbol"], row["tehran_date"]))
+    for row in controls:
+        selected_days.add((row["symbol"], row["tehran_date"]))
+    windows_by_symbol = defaultdict(list)
+    for symbol, day in selected_days:
+        day_start, day_end = tehran_day_bounds(day)
+        windows_by_symbol[symbol].append((day_start - 74 * HOUR_MS, day_end + POST_MOVE_MS))
+    print(
+        f"Pass 2/2: targeted 5m windows for {len(selected_days)} symbol-days "
+        f"across {len(windows_by_symbol)} symbols",
+        flush=True,
+    )
+
+    five_minute = {}
+    failures_5m = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = {
+            pool.submit(_fetch_merged_5m, symbol, windows): symbol
+            for symbol, windows in windows_by_symbol.items()
+        }
+        for future in as_completed(futures):
+            symbol = futures[future]
+            try:
+                key, rows = future.result()
+                five_minute[key] = rows
+            except Exception as exc:
+                failures_5m[symbol] = f"{type(exc).__name__}: {exc}"
+            done = len(five_minute) + len(failures_5m)
+            if done % 10 == 0 or done == len(windows_by_symbol):
+                print(f"Targeted 5m {done}/{len(windows_by_symbol)}; failures={len(failures_5m)}", flush=True)
+    if failures_5m or len(five_minute) != len(windows_by_symbol):
+        raise RuntimeError(
+            f"Targeted 5m collection incomplete: {len(failures_5m)} symbol failures. "
+            f"{failures_5m}"
+        )
+
+    enriched_cases, missing = [], []
+    cases_by_id = {}
     for case in cases:
-        window = find_early_window(case, data.get(case["symbol"], []))
+        window = find_early_window(case, five_minute.get(case["symbol"], []))
         event_id = (
             f'{case["tehran_date"]}|{case["symbol"]}|'
             f'{case["event_direction"]}|{case["event_time_ms"]}'
         )
         if window is None:
-            missing_windows.append(event_id)
-            enriched_cases.append({**case, "event_id": event_id, "window_status": "missing_0p5_to_5"})
+            missing.append(event_id)
             continue
-        enriched_cases.append({
+        enriched = {
             **case, **window, "event_id": event_id,
             "sample_type": "case", "window_status": "complete",
-        })
+        }
+        enriched_cases.append(enriched)
+        cases_by_id[event_id] = enriched
+    if missing:
+        raise RuntimeError(
+            f"{len(missing)} qualifying daily movers lack a complete 0.5%-to-5% path: {missing}"
+        )
 
-    enriched_controls = []
-    unmatched_controls = []
+    enriched_controls, unmatched = [], []
     for control in controls:
-        key = (
-            control["matched_tehran_date"],
-            control["matched_case_symbol"],
-            control["matched_case_direction"],
-        )
-        case = cases_by_key.get(key)
-        if case is None:
-            unmatched_controls.append(control)
-            continue
         case_id = (
-            f'{case["tehran_date"]}|{case["symbol"]}|'
-            f'{case["event_direction"]}|{case["event_time_ms"]}'
-        )
-        case_window = next(
-            (x for x in enriched_cases if x["event_id"] == case_id), None
-        )
-        context = _control_day_context({
-            **control, "tehran_date": control["matched_tehran_date"],
-            "event_time_ms": control["matched_event_time_ms"],
-        }, data)
-        if case_window is None or case_window.get("window_status") != "complete" or context is None:
-            unmatched_controls.append(control)
-            continue
-        case_event_time = int(case["event_time_ms"])
-        case_five = int(case_window["first_5pct_ms"])
-        control_end = int(control["matched_event_time_ms"]) - (case_event_time - case_five)
-        duration = case_five - int(case_window["move_start_ms"])
-        control_start = control_end - duration
-        control_two = control_start + (
-            int(case_window["first_2pct_ms"]) - int(case_window["move_start_ms"])
-        )
-        event_id = (
-            f'{control["matched_tehran_date"]}|{control["symbol"]}|'
+            f'{control["matched_tehran_date"]}|{control["matched_case_symbol"]}|'
             f'{control["matched_case_direction"]}|{control["matched_event_time_ms"]}'
         )
+        case = cases_by_id.get(case_id)
+        if case is None:
+            unmatched.append(control)
+            continue
+        offset_start = int(case["event_time_ms"]) - int(case["move_start_ms"])
+        offset_two = int(case["event_time_ms"]) - int(case["first_2pct_ms"])
+        offset_end = int(case["event_time_ms"]) - int(case["first_5pct_ms"])
+        control_start = int(control["event_time_ms"]) - offset_start
+        control_two = int(control["event_time_ms"]) - offset_two
+        control_end = int(control["event_time_ms"]) - offset_end
         enriched_controls.append({
-            **control, **context,
-            "event_id": event_id, "sample_type": "control",
-            "direction": control["matched_case_direction"],
-            "tehran_date": control["matched_tehran_date"],
-            "event_time_ms": int(control["matched_event_time_ms"]),
-            "move_start_ms": control_start,
-            "first_2pct_ms": control_two,
+            **control,
+            "event_id": (
+                f'{control["matched_tehran_date"]}|{control["symbol"]}|'
+                f'{control["matched_case_direction"]}|{control["matched_event_time_ms"]}'
+            ),
+            "sample_type": "control",
+            "event_direction": control["matched_case_direction"],
+            "event_time_ms": int(control["event_time_ms"]),
+            "move_start_ms": control_start, "first_2pct_ms": control_two,
             "first_5pct_ms": control_end,
             "window_start_ms": control_start - PRE_MOVE_MS,
             "window_end_ms": control_end,
             "fetch_start_ms": control_start - PRE_MOVE_MS - WARMUP_MS,
             "fetch_end_ms": control_end + POST_MOVE_MS,
-            "move_duration_minutes": round(duration / 60_000, 2),
+            "move_duration_minutes": round((control_end - control_start) / 60_000, 2),
             "intrabar_order_ambiguous": False,
-            "event_to_5pct_delay_minutes": round(
-                (int(control["matched_event_time_ms"]) - control_end) / 60_000, 2
-            ),
-            "matched_case_event_id": case_id,
             "window_status": "complete",
+            "matched_case_event_id": case_id,
         })
+    if unmatched:
+        raise RuntimeError(f"{len(unmatched)} matched controls could not be aligned to case windows")
 
-    valid_cases = [x for x in enriched_cases if x.get("window_status") == "complete"]
-    if missing_windows:
-        raise RuntimeError(
-            f"{len(missing_windows)} qualifying daily movers have no complete 0.5%-to-5% "
-            "window. See event_windows.csv; discovery is not marked complete."
-        )
-    if unmatched_controls:
-        raise RuntimeError(
-            f"{len(unmatched_controls)} matched controls could not be aligned to a case window."
-        )
-
-    all_events = valid_cases + enriched_controls
-
-    # Fetch only missing warm-up/forward extensions for selected case/control symbols.
-    extensions = {}
-    for event in all_events:
-        symbol = event["symbol"]
-        left = int(event["fetch_start_ms"])
-        right = int(event["fetch_end_ms"])
-        current = extensions.setdefault(symbol, [left, right])
-        current[0] = min(current[0], left)
-        current[1] = max(current[1], right)
-
-    def fetch_extension(symbol, left, right):
-        rows = []
-        with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), headers=core.HEADERS) as client:
-            if left < fetch_start_ms:
-                rows.extend(core.fetch_candles(client, symbol, left // 1000, fetch_start_ms // 1000))
-            if right > end_ms:
-                rows.extend(core.fetch_candles(client, symbol, end_ms // 1000, right // 1000))
-        return symbol, rows
-
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        jobs = {
-            pool.submit(fetch_extension, symbol, bounds[0], bounds[1]): symbol
-            for symbol, bounds in extensions.items()
-            if bounds[0] < fetch_start_ms or bounds[1] > end_ms
-        }
-        for future in as_completed(jobs):
-            symbol, extra = future.result()
-            merged = {int(row["time"]): row for row in data.get(symbol, [])}
-            merged.update({int(row["time"]): row for row in extra})
-            data[symbol] = sorted(merged.values(), key=lambda row: int(row["time"]))
-
+    all_events = enriched_cases + enriched_controls
     report = {
         "study_days": days,
         "window_utc": {
@@ -310,103 +432,91 @@ def main():
         "btc_contract": btc,
         "universe": {
             "tradeable_contracts": len(contracts),
-            "downloaded": len(data),
-            "failures": failures,
-            "symbols_with_eligible_daily_history": sum(
-                1 for x in coverage if x["days_with_candles"] >= 1
-            ),
+            "hourly_histories_downloaded": len(hourly),
+            "targeted_5m_symbols": len(five_minute),
+            "targeted_5m_symbol_days": len(selected_days),
         },
         "daily_all_up_cases": ups,
         "daily_all_down_cases": downs,
         "matched_quiet_controls": enriched_controls,
         "event_windows": all_events,
-        "event_timeline_rows": len(timeline_rows),
         "event_window_counts": {
             "up_cases": len(ups), "down_cases": len(downs),
             "matched_controls": len(enriched_controls),
             "total_samples": len(all_events),
         },
         "collection_plan": {
-            "discovery_source": "Kraken Futures 5m OHLCV for the current tradeable PF/PI universe",
-            "full_universe_raw_candles_saved": False,
-            "high_frequency_data_scope": "selected +/-15% cases and matched quiet controls only",
-            "early_move_start": "first 5m directional high/low excursion >=0.5% from Tehran-day open",
-            "early_move_end": "first 5m directional high/low excursion >=5% from Tehran-day open",
-            "baseline": "48h feature warm-up before the 1h pre-move context",
-            "forward_outcome": "12h after the 5% window end",
+            "pass_1": "1h OHLCV only across current tradeable PF/PI universe to identify +/-15% daily movers",
+            "pass_2": "5m OHLCV only for selected case/control symbol-days to anchor 0.5%, 2%, and 5% timestamps",
+            "predictor_window": "48h warm-up + 1h pre-move context + first 0.5%-to-5% path",
+            "outcome_window": "12h 5m OHLCV after first 5% touch",
+            "high_frequency_window": "trades and order events only from predictor-window start through first 5% touch",
             "time_zone": "Asia/Tehran",
-            "persisted_raw_ticks": False,
-            "persisted_discovery_ohlcv": "only 5m OHLCV for event/control symbol-days; full-universe candles are not persisted",
+            "full_universe_raw_candles_saved": False,
             "indicator_weighting_or_pattern_analysis_performed": False,
+            "raw_ticks_persisted": False,
         },
         "coverage": {
-            "discovery_request_failures": len(failures),
-            "cases_missing_early_window": len(missing_windows),
-            "unmatched_controls": len(unmatched_controls),
-            "all_case_windows_complete": not missing_windows,
-            "all_controls_aligned": not unmatched_controls,
+            "hourly_universe_failures": len(failures),
+            "targeted_5m_failures": len(failures_5m),
+            "cases_missing_early_window": len(missing),
+            "unmatched_controls": len(unmatched),
+            "all_case_windows_complete": not missing,
+            "all_controls_aligned": not unmatched,
         },
     }
     (OUT / "walk_forward_report.json").write_text(
         json.dumps(report, indent=2, allow_nan=False), encoding="utf-8"
     )
-    write_csv(OUT / "daily_all_cases.csv", valid_cases)
+    write_csv(OUT / "daily_all_cases.csv", enriched_cases)
     write_csv(OUT / "event_windows.csv", all_events)
-
-    # Persist only exact selected case/control windows, including baseline and forward outcomes.
-    timeline_rows = []
-    for event in all_events:
-        symbol = event["symbol"]
-        left, right = int(event["fetch_start_ms"]), int(event["fetch_end_ms"])
-        move_start = int(event["move_start_ms"])
-        move_end = int(event["first_5pct_ms"])
-        for bar in data.get(symbol, []):
-            ts = int(bar["time"])
-            if not left <= ts <= right:
-                continue
-            phase = (
-                "pre_move_warmup" if ts < int(event["window_start_ms"])
-                else "pre_move_context" if ts < move_start
-                else "early_move_0p5_to_5pct" if ts <= move_end
-                else "forward_outcome_12h"
-            )
-            timeline_rows.append({
-                "event_id": event["event_id"], "sample_type": event["sample_type"],
-                "symbol": symbol, "tehran_date": event["tehran_date"],
-                "direction": event["direction"], "timestamp_ms": ts,
-                "time": ts, "phase": phase,
-                "open": bar["open"], "high": bar["high"], "low": bar["low"],
-                "close": bar["close"], "volume": bar["volume"],
-            })
-    write_csv(OUT / "daily_event_timeline.csv", timeline_rows)
     (OUT / "discovery_method.md").write_text(
-        "# Kraken 30-day targeted discovery\n\n"
-        f"- Completed Tehran days: {days}\n"
-        f"- Current tradeable PF/PI contracts scanned: {len(contracts)}\n"
-        f"- Daily movers >=15%: up={len(ups)}, down={len(downs)}\n"
-        f"- Matched quiet controls: {len(enriched_controls)}\n"
-        "- Full-universe 5m candles were used in memory for discovery and were not saved.\n"
-        "- Only selected case/control windows are persisted, with exact event IDs.\n"
-        "- Each case window is the first 0.5% directional touch through the first 5% touch.\n"
-        "- One hour of pre-move context, 48h warm-up, and 12h forward OHLCV outcome are included.\n"
-        "- No indicator scoring, ranking, weighting, or pattern analysis is performed in this collection stage.\n",
+        "# Two-pass targeted discovery\n\n"
+        f"- Completed Tehran days scanned: {days}\n"
+        f"- Full universe scan: {len(contracts)} contracts using 1h OHLCV only.\n"
+        f"- Targeted 5m collection: {len(selected_days)} event/control symbol-days.\n"
+        f"- Qualifying daily movers: up={len(ups)}, down={len(downs)}.\n"
+        f"- Matched quiet controls: {len(enriched_controls)}.\n"
+        "- No full-universe 5m archive, raw tick archive, scores, or weights are produced.\n"
+        "- The artifact contains exact event windows and compact source coverage.\n",
         encoding="utf-8",
     )
     print(json.dumps({
         "up_cases": len(ups), "down_cases": len(downs),
         "matched_controls": len(enriched_controls),
-        "symbols": len(contracts), "event_windows": len(all_events),
-        "event_timeline_rows": len(timeline_rows),
-        "output": str(OUT),
+        "contracts_scanned_1h": len(contracts),
+        "symbols_fetched_5m": len(five_minute),
+        "event_windows": len(all_events), "output": str(OUT),
     }, indent=2), flush=True)
 
 
-def _fetch_one(symbol, start_ms, end_ms):
-    with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), headers=core.HEADERS) as client:
-        rows = core.fetch_candles(client, symbol, start_ms // 1000, end_ms // 1000)
+def _fetch_hourly(symbol, start_ms, end_ms):
+    with httpx.Client(timeout=30, headers=core.HEADERS) as client:
+        rows = fetch_interval_candles(client, symbol, start_ms // 1000, end_ms // 1000, "1h")
     if not rows:
-        raise RuntimeError("Kraken returned an empty 5m candle history")
+        raise RuntimeError("Kraken returned empty 1h history")
     return symbol, rows
+
+
+def _fetch_merged_5m(symbol, windows):
+    rows = {}
+    with httpx.Client(timeout=30, headers=core.HEADERS) as client:
+        for left, right in _merge_windows(windows):
+            part = core.fetch_candles(client, symbol, left // 1000, right // 1000)
+            rows.update({int(x["time"]): x for x in part})
+    if not rows:
+        raise RuntimeError("Kraken returned empty targeted 5m history")
+    return symbol, sorted(rows.values(), key=lambda x: x["time"])
+
+
+def _merge_windows(windows):
+    result = []
+    for left, right in sorted(windows):
+        if not result or left > result[-1][1]:
+            result.append([left, right])
+        else:
+            result[-1][1] = max(result[-1][1], right)
+    return [(x[0], x[1]) for x in result]
 
 
 if __name__ == "__main__":
