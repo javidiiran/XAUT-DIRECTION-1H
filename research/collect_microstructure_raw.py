@@ -332,6 +332,7 @@ def main():
             "weights_or_scores_applied": False,
             "raw_trade_records_are_grouped_by_5m_bucket": True,
             "trade_records_are_collected_only_until_first_5pct_touch": True,
+            "raw_trade_order_window": "1h pre-move context through first 5% touch; 48h baseline uses compact analytics and hourly OI",
             "ohlcv_includes_12h_forward_outcome_window": True,
             "btc_5m_context_collected_for_every_event_window": bool(btc_symbol) and len(btc_coverage) == len(events),
         }, indent=2, allow_nan=False),
