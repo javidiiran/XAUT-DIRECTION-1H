@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 24,
   "events_with_valid_two_snapshot_windows": 24,
   "events_with_two_snapshots_completed": 7,
@@ -8,9 +8,9 @@
   "records_total": 48,
   "records_remaining": 34,
   "persisted_event_files": 7,
-  "last_updated_utc": "2026-12-25T19:40:30.663523+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T19:40:36.571583+00:00",
+  "current_event_id": "2026-12-06|PF_HBARUSD|up|1796515200000",
+  "current_event_symbol": "PF_HBARUSD",
   "active_events": [],
   "events_remaining": 17,
   "events_with_windows_downloaded": 7,
@@ -532,10 +532,12 @@
       "attempts_used": 1
     },
     "2026-12-06|PF_HBARUSD|up|1796515200000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_HBARUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-17|PF_JASMYUSD|up|1797508800000": {
       "status": "complete",
