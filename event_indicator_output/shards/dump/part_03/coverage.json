@@ -8,13 +8,13 @@
   "records_total": 56,
   "records_remaining": 6,
   "persisted_event_files": 25,
-  "last_updated_utc": "2026-12-25T21:06:25.424241+00:00",
+  "last_updated_utc": "2026-12-25T21:06:56.611491+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
   "active_events": [
     {
-      "event_id": "2026-11-26|PF_XMRUSD|down|1795701600000",
-      "symbol": "PF_XMRUSD",
+      "event_id": "2026-12-05|PF_XTZUSD|down|1796472000000",
+      "symbol": "PF_XTZUSD",
       "direction": "down"
     },
     {
@@ -23,8 +23,8 @@
       "direction": "down"
     },
     {
-      "event_id": "2026-12-05|PF_XTZUSD|down|1796472000000",
-      "symbol": "PF_XTZUSD",
+      "event_id": "2026-11-26|PF_XMRUSD|down|1795701600000",
+      "symbol": "PF_XMRUSD",
       "direction": "down"
     }
   ],
