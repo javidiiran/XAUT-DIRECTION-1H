@@ -373,6 +373,7 @@ def main():
         for ts in all_times:
             phase = (
                 "baseline_48h" if ts < int(event["window_start_ms"])
+                else "pre_move_context_1h" if ts < move_start_ms
                 else "early_move_0p5_to_5pct"
             )
             group_values = {}
@@ -446,12 +447,16 @@ def main():
     missing_metrics = {}
     for event in events:
         state = coverage.get(event["symbol"], {})
+        start_ms = int(event["fetch_start_ms"])
+        end_ms = int(event["window_end_ms"])
+        symbol_values = series_by_symbol.get(event["symbol"], {})
         absent = [
             kind for kind in ANALYTICS_TYPES
             if not isinstance(state.get(kind), dict)
             or state[kind].get("error")
             or state[kind].get("truncated")
-            or state[kind].get("points", 0) == 0
+            or not any(start_ms <= ts <= end_ms
+                       for ts in symbol_values.get(kind, {}))
         ]
         if absent:
             missing_metrics[event["event_id"]] = absent
