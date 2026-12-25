@@ -10,7 +10,7 @@ from research.discover_daily_movers import (
 )
 
 
-def test_find_early_window_records_first_half_two_and_five_percent_touches():
+def test_find_early_window_records_main_move_two_and_three_percent_touches():
     day = "2026-12-01"
     start, end = tehran_day_bounds(day)
     case = {
@@ -30,9 +30,9 @@ def test_find_early_window_records_first_half_two_and_five_percent_touches():
 
     assert result["move_start_ms"] == start + 300_000
     assert result["first_2pct_ms"] == start + 600_000
-    assert result["first_5pct_ms"] == start + 900_000
-    assert result["fetch_start_ms"] == result["move_start_ms"] - 49 * HOUR_MS
-    assert result["fetch_end_ms"] == result["first_5pct_ms"] + 12 * HOUR_MS
+    assert result["first_3pct_ms"] == start + 900_000
+    assert result["fetch_start_ms"] == result["move_start_ms"] - 58 * HOUR_MS
+    assert result["fetch_end_ms"] == result["first_3pct_ms"]
 
 
 def test_hourly_discovery_separates_pumps_dumps_and_matches_quiet_controls():
