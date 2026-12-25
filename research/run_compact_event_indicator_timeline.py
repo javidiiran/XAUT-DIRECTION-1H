@@ -64,12 +64,16 @@ def features(candles,trades,orders,direction):
             signed+=pb-ps-xb+xs
             cb+=xb; cs+=xs
             order_count+=o.get("place_count",0)+o.get("cancel_count",0)
-        prior_vol=[x["volume"] for x in candles[i-119:i-11]]
+        prior_hour_windows=[candles[j-11:j+1] for j in range(i-12,i-120,-12)]
+        prior_hour_volumes=[sum(x["volume"] for x in window) for window in prior_hour_windows if len(window)==12]
         current_vol=sum(x["volume"] for x in recent)
-        base_vol=statistics.median(prior_vol) if prior_vol else None
+        base_vol=statistics.median(prior_hour_volumes) if prior_hour_volumes else None
         current_count=len(rec)
-        prior_counts=[bybar.get(k,{}).get("count",0) for k in prior_keys]
-        count_base=safe_mean(prior_counts)
+        prior_hour_counts=[]
+        for window in prior_hour_windows:
+            if len(window)==12:
+                prior_hour_counts.append(sum(bybar.get(x["time"],{}).get("count",0) for x in window))
+        count_base=safe_mean(prior_hour_counts)
         vpin=None
         qty=sum(float(t[2]) for t in rec)
         if len(rec)>=20 and qty>0:
