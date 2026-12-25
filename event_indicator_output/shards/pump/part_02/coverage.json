@@ -1,0 +1,135 @@
+{
+  "status": "running",
+  "phase": "collecting_indicator_windows",
+  "qualifying_events_total": 15,
+  "events_with_valid_two_snapshot_windows": 15,
+  "events_with_two_snapshots_completed": 0,
+  "records_completed": 0,
+  "records_total": 30,
+  "records_remaining": 30,
+  "persisted_event_files": 0,
+  "last_updated_utc": "2026-12-25T19:04:16.533587+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
+  "events_remaining": 15,
+  "events_with_windows_downloaded": 0,
+  "symbols_total": 0,
+  "symbols_fetched": 0,
+  "progress_percent": 0.0,
+  "pump_events_over_15pct": 15,
+  "dump_events_over_15pct": 0,
+  "pump_events_with_two_snapshots": 0,
+  "dump_events_with_two_snapshots": 0,
+  "snapshots_per_event": 2,
+  "indicator_count": 10,
+  "indicator_names": [
+    "large_trade_volume",
+    "cvd",
+    "order_book_imbalance",
+    "liquidity_pulling",
+    "buy_sell_volume_ratio",
+    "trade_count_delta",
+    "rvol",
+    "open_interest_delta",
+    "vpin",
+    "atr_expansion"
+  ],
+  "motor3_shard": {
+    "direction": "up",
+    "index": 1,
+    "count": 10
+  },
+  "coverage": {
+    "2026-12-05|PF_ALGOUSD|up|1796479200000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_ALGOUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-18|PF_EGLDUSD|up|1797577200000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_EGLDUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-20|PF_EGLDUSD|up|1797746400000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_EGLDUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-08|PF_ENAUSD|up|1796752800000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_ENAUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-08|PF_LPTUSD|up|1796727600000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_LPTUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-01|PF_MELANIAUSD|up|1796137200000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_MELANIAUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-20|PF_LUNA2USD|up|1797782400000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_LUNA2USD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-14|PF_MOGUSD|up|1797260400000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_MOGUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-11-25|PF_MOODENGUSD|up|1795600800000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_MOODENGUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-12|PF_PONSUSD|up|1797037200000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_PONSUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-11-30|PF_RIVERUSD|up|1796054400000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_RIVERUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-17|PF_SOXLUSD|up|1797516000000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_SOXLUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-22|PF_SOXSUSD|up|1797940800000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_SOXSUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-15|PF_STRKUSD|up|1797336000000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_STRKUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-06|PF_ZIGUSD|up|1796565600000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_ZIGUSD",
+      "direction": "up",
+      "snapshots": 0
+    }
+  }
+}
