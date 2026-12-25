@@ -49,3 +49,19 @@ def test_each_discovered_event_stops_at_3_percent_from_its_move_anchor():
     assert window["move_anchor_price"] == 100.2
     assert window["first_3pct_ms"] == 900_000
     assert "first_5pct_ms" not in window
+
+
+def test_indicator_snapshot_timestamp_is_at_completed_five_minute_bar_close():
+    from research.run_compact_event_indicator_timeline import BAR, features
+
+    candles = []
+    for i in range(121):
+        close = 100.0 + i * 0.01
+        candles.append({
+            "time": i * BAR, "open": close - 0.01,
+            "high": close + 0.02, "low": close - 0.02,
+            "close": close, "volume": 10.0,
+        })
+    rows = features(candles, [], [], 1)
+    assert len(rows) == 1
+    assert rows[0]["timestamp_ms"] == candles[-1]["time"] + BAR
