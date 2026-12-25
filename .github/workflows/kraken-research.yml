@@ -12,7 +12,7 @@ on:
 
 concurrency:
   group: kraken-raw-collection-v4-main
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -23,6 +23,13 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+      - name: Restore event-level checkpoints from prior runs
+        uses: actions/cache/restore@v4
+        with:
+          path: event_collection_output/checkpoints/
+          key: kraken-event-checkpoints-v2-main-${{ github.run_id }}
+          restore-keys: |
+            kraken-event-checkpoints-v2-main-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -42,6 +49,12 @@ jobs:
         continue-on-error: true
         timeout-minutes: 30
         run: python -u research/collect_event_bundle.py
+      - name: Save event-level checkpoints for the next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: event_collection_output/checkpoints/
+          key: kraken-event-checkpoints-v2-main-${{ github.run_id }}
       - name: Legacy symbol-wide microstructure collector disabled (event bundle owns collection)
         id: microstructure_attempt1
         if: false
@@ -67,7 +80,7 @@ jobs:
           python - <<'PY'
           import hashlib, json, os
           from pathlib import Path
-          roots = [Path("research_output"), Path("four_group_event_output"), Path("microstructure_raw_output")]
+          roots = [Path("research_output"), Path("four_group_event_output"), Path("microstructure_raw_output"), Path("event_collection_output")]
           required = [
               "research_output/walk_forward_report.json",
               "research_output/daily_all_cases.csv",
@@ -143,11 +156,12 @@ jobs:
               "microstructure_coverage_status": micro.get("status"),
               "events_with_missing_core_metrics": analytics.get("events_with_missing_core_metrics", {}),
               "btc_context_missing_core_metrics": analytics.get("btc_context_missing_core_metrics", {}),
-              "microstructure_symbol_errors": {
-                  k: v for k, v in (micro.get("symbol_coverage") or {}).items()
-                  if v.get("error") or v.get("failed_chunks") or v.get("execution_truncated")
-                  or v.get("order_truncated") or v.get("open_interest_error")
-              },
+              "event_collection_errors": micro.get("errors", {}),
+              "event_collection_coverage": micro.get("event_coverage", {}),
+              "analytics_event_coverage": analytics.get("event_coverage", {}),
+              "checkpoint_file_count": sum(
+                  1 for p in Path("event_collection_output/checkpoints").rglob("*") if p.is_file()
+              ) if Path("event_collection_output/checkpoints").exists() else 0,
               "predictor_window": "48h warm-up + 1h pre-move context + 0.5%-to-5% move",
               "forward_outcome_window": "12h 5m OHLCV after first 5% touch",
               "analysis_performed": False, "weights_or_scores_applied": False,
@@ -173,6 +187,7 @@ jobs:
             research_output/
             four_group_event_output/
             microstructure_raw_output/
+            event_collection_output/checkpoints/
           if-no-files-found: warn
           retention-days: 30
       - name: Fail visibly if discovery or any required collection is incomplete
