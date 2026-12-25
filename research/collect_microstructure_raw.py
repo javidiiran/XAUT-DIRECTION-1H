@@ -159,7 +159,8 @@ def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_wind
         'order_truncated': any(p['status'].get('order_truncated') for p in partition_status),
         'open_interest_error': '; '.join(p['status'].get('open_interest_error', '') for p in partition_status if p['status'].get('open_interest_error')) or None,
         'open_interest_more': any(p['status'].get('open_interest_more') for p in partition_status),
-        'failed_chunks': [x for p in failed for x in p['status'].get('failed_chunks', [])]}
+        'failed_chunks': [x for p in failed for x in p['status'].get('failed_chunks', [])],
+        '_oi_series': oi_by_time}
     return (symbol, sorted(candles_by_time.values(), key=lambda x: int(x['time'])),
         trades_by_time, orders_by_time, status, list(raw_trades.values()), list(raw_orders.values()))
 
