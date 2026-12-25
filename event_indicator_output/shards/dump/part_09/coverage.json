@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 20,
   "events_with_valid_two_snapshot_windows": 20,
   "events_with_two_snapshots_completed": 12,
@@ -8,9 +8,9 @@
   "records_total": 40,
   "records_remaining": 16,
   "persisted_event_files": 12,
-  "last_updated_utc": "2026-12-25T22:34:52.860189+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T22:35:08.438789+00:00",
+  "current_event_id": "2026-12-05|PF_PENDLEUSD|down|1796421600000",
+  "current_event_symbol": "PF_PENDLEUSD",
   "active_events": [
     {
       "event_id": "2026-12-03|PF_PONSUSD|down|1796277600000",
@@ -1106,10 +1106,12 @@
       "attempts_used": 1
     },
     "2026-12-05|PF_PENDLEUSD|down|1796421600000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_PENDLEUSD",
       "direction": "down",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-03|PF_PONSUSD|down|1796277600000": {
       "status": "queued_for_fetch",
