@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 21,
   "events_with_valid_two_snapshot_windows": 21,
   "events_with_two_snapshots_completed": 19,
@@ -8,9 +8,9 @@
   "records_total": 42,
   "records_remaining": 4,
   "persisted_event_files": 19,
-  "last_updated_utc": "2026-12-25T20:42:42.233551+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T20:42:44.762683+00:00",
+  "current_event_id": "2026-12-05|PF_YFIUSD|down|1796421600000",
+  "current_event_symbol": "PF_YFIUSD",
   "active_events": [],
   "events_remaining": 2,
   "events_with_windows_downloaded": 19,
@@ -1697,10 +1697,12 @@
       "attempts_used": 1
     },
     "2026-12-05|PF_YFIUSD|down|1796421600000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_YFIUSD",
       "direction": "down",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-05|PF_ZROUSD|down|1796421600000": {
       "status": "queued_for_fetch",
