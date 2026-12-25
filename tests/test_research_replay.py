@@ -312,3 +312,25 @@ def test_feature_ranking_skips_unestimable_effect_without_crashing():
     assert activity["research_status"]=="exploratory_small_sample"
     assert activity["robust_effect_size"] is None
     assert activity["candidate_rank"] is None
+
+
+def test_pre_event_collection_window_excludes_threshold_and_future_candles():
+    from research.kraken_weekly_walkforward import _pre_event_window
+    event=40*3600000
+    window=_pre_event_window({"event_time_ms":event},fetch_start=event-20*3600000)
+    assert window["start_ms"]==event-12*3600000
+    assert window["end_ms"]==event
+    assert window["end_ms"]-window["start_ms"]==12*3600000
+
+
+def test_research_checkpoint_round_trip_and_window_signature(tmp_path):
+    from research.kraken_weekly_walkforward import (
+        _checkpoint_save, _checkpoint_load, _checkpoint_file, _windows_signature
+    )
+    path=_checkpoint_file(tmp_path,"PF_TEST")
+    payload={"symbol":"PF_TEST","candles":[{"time":1,"close":2.0}]}
+    _checkpoint_save(path,payload)
+    assert _checkpoint_load(path)==payload
+    windows=[{"start_ms":100,"end_ms":200},{"start_ms":300,"end_ms":400}]
+    assert _windows_signature(windows)==_windows_signature(list(reversed(windows)))
+    assert _windows_signature(windows)!=_windows_signature([{"start_ms":100,"end_ms":201}])
