@@ -383,8 +383,8 @@ def main():
                     state["open_interest_status"]=f"{type(exc).__name__}: {exc}"
                 states.append(state)
                 time.sleep(.03)
-        if not candles:
-            raise RuntimeError("Kraken returned no 5m OHLCV candles for either required snapshot window")
+        # Empty candle history is a missing source for candle-derived indicators,
+        # not a reason to discard the coin or the other independently fetched feeds.
         return symbol,candles,trades,orders,oi_rows,states
 
     symbols_total=len(grouped)
@@ -406,6 +406,14 @@ def main():
             values=features(candle_rows,trade_rows,order_rows,sign)
             eligible_values=[x for x in values if x["timestamp_ms"]<=target]
             snapshot=eligible_values[-1] if eligible_values else None
+            if snapshot is None:
+                # Preserve the event's two measurement rows even when this
+                # window has no completed OHLCV candle. Nulls belong to the
+                # unavailable indicators, not to the whole coin record.
+                missing_reason="no completed 5m OHLCV candle available in this snapshot window"
+                snapshot={"timestamp_ms":(int(target)//BAR)*BAR,
+                          **{name:None for name in NAMES},
+                          "indicator_errors":json.dumps({name:missing_reason for name in NAMES},ensure_ascii=False)}
             if snapshot is not None:
                 oi_sorted=sorted((ts,value) for ts,value in oi_all if left-60*60*1000<=ts<=right)
                 oi_now=[value for ts,value in oi_sorted if ts<=snapshot["timestamp_ms"]]
@@ -414,12 +422,6 @@ def main():
             snapshots.append(snapshot)
         baseline,at_three=snapshots
         event_id=str(event["event_id"])
-        if baseline is None or at_three is None:
-            coverage[event_id]={"status":"missing_snapshot",
-              "baseline_found":baseline is not None,"three_pct_found":at_three is not None,
-              "reason":"insufficient completed 5m candles in one of the two exact lookback windows"}
-            write_progress("event_incomplete")
-            return False
         rows=[]
         for label,target,snapshot in (("10h_before_main_move",baseline_target,baseline),
                                       ("when_move_reaches_3pct",three_target,at_three)):
@@ -431,6 +433,11 @@ def main():
                  "timestamp_offset_ms":snapshot["timestamp_ms"]-target}
             for name in NAMES:
                 row[name]=snapshot.get(name)
+            row["indicator_errors"]=snapshot.get("indicator_errors","{}")
+            row["indicator_missing_reasons"]=json.dumps(
+                {name:("indicator calculation/source unavailable" if snapshot.get(name) is None else "")
+                 for name in NAMES if snapshot.get(name) is None},
+                ensure_ascii=False,sort_keys=True)
             rows.append(row)
         delta={"event_id":event_id,"symbol":symbol,"direction":direction,
                "daily_move_pct":event.get("daily_return_pct")}
@@ -455,6 +462,7 @@ def main():
           "timestamp_offsets_ms":[rows[0]["timestamp_offset_ms"],rows[1]["timestamp_offset_ms"]],
           "fetch_pages":states,
           "indicator_names":list(NAMES),
+          "indicators_with_missing_values":{name:sum(1 for row in rows if row.get(name) in (None,"")) for name in NAMES},
           "open_interest_delta":"historical_hourly_percent_change" if rows[0]["open_interest_delta"] is not None and rows[1]["open_interest_delta"] is not None else "missing_from_kraken_analytics_endpoint"}
         write_progress("writing_event_checkpoints")
         completed_now=counts["up"]+counts["down"]
