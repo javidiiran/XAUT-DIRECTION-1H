@@ -261,10 +261,13 @@ def fetch_symbol_data_complete(symbol, windows, trade_windows=None):
 
     ordered_candles = sorted(candles.values(), key=lambda x: x["time"])
     status["candle_points"] = len(ordered_candles)
-    status["candle_gaps_over_5m"] = sum(
-        1 for a, b in zip(ordered_candles, ordered_candles[1:])
-        if b["time"] - a["time"] > BAR_MS
-    )
+    status["candle_gaps_over_5m"] = 0
+    for left, right in base.merge_windows(windows):
+        interval_rows = [x for x in ordered_candles if left <= x["time"] <= right]
+        status["candle_gaps_over_5m"] += sum(
+            1 for a, b in zip(interval_rows, interval_rows[1:])
+            if b["time"] - a["time"] > BAR_MS
+        )
     if status["failed_chunks"]:
         status["excluded_reason"] = "historical executions/order events remained truncated after 15-minute splitting"
         return symbol, [], {}, {}, status
