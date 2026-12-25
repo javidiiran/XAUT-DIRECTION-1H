@@ -332,8 +332,9 @@ def main():
                            stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
             subprocess.run(["git","config","user.email","41898282+github-actions[bot]@users.noreply.github.com"],
                            check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
-            paths=[str(OUT/"pump"),str(OUT/"dump"),str(OUT/"coverage.json"),
-                   str(OUT/"pump_indicator_analysis.csv"),str(OUT/"dump_indicator_analysis.csv")]
+            candidates=[OUT/"pump",OUT/"dump",OUT/"coverage.json",
+                        OUT/"pump_indicator_analysis.csv",OUT/"dump_indicator_analysis.csv"]
+            paths=[str(path) for path in candidates if path.exists()]
             subprocess.run(["git","add","-f","--",*paths],check=True,
                            stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
             changed=subprocess.run(["git","diff","--cached","--quiet"])
