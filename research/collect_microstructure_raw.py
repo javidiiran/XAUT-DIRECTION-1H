@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import csv
 import gzip
+import hashlib
 import json
+import shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import os
@@ -45,6 +47,67 @@ def write_csv_gzip(path, rows, fields):
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
+
+
+def _checkpoint_path(symbol):
+    safe = "".join(ch if ch.isalnum() or ch in "_-." else "_" for ch in symbol)
+    directory = OUT / "checkpoints"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / (safe + ".json.gz")
+
+
+def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows):
+    signature_payload = {
+        "symbol": symbol,
+        "candle_windows": candle_windows,
+        "trade_windows": trade_windows,
+    }
+    signature = hashlib.sha256(
+        json.dumps(signature_payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    path = _checkpoint_path(symbol)
+    if path.exists():
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as handle:
+                cached = json.load(handle)
+            if cached.get("signature") == signature:
+                collector.OI_BY_SYMBOL[symbol] = {
+                    int(ts): value for ts, value in cached.get("oi", {}).items()
+                }
+                status = cached["status"]
+                status["resumed_from_checkpoint"] = True
+                return (
+                    symbol, cached["candles"],
+                    {int(ts): value for ts, value in cached["trades"].items()},
+                    {int(ts): value for ts, value in cached["orders"].items()},
+                    status, cached["raw_trades"], cached["raw_orders"],
+                )
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
+    result = collector.fetch_symbol_data_complete(
+        symbol, candle_windows, trade_windows, include_raw_records=True,
+    )
+    key, candles, trades, orders, status, raw_trades, raw_orders = result
+    status["resumed_from_checkpoint"] = False
+    complete = (
+        not status.get("error") and not status.get("failed_chunks")
+        and not status.get("execution_truncated") and not status.get("order_truncated")
+        and not status.get("open_interest_error") and not status.get("open_interest_more")
+        and status.get("candle_gaps_over_5m", 0) == 0
+    )
+    if complete:
+        payload = {
+            "signature": signature, "candles": candles,
+            "trades": trades, "orders": orders, "status": status,
+            "raw_trades": raw_trades, "raw_orders": raw_orders,
+            "oi": collector.OI_BY_SYMBOL.get(symbol, {}),
+        }
+        temporary = path.with_suffix(".tmp")
+        with gzip.open(temporary, "wt", encoding="utf-8") as handle:
+            json.dump(payload, handle, separators=(",", ":"), allow_nan=False)
+        temporary.replace(path)
+    return result
 
 
 def fetch_btc_context(btc_symbol, events):
@@ -111,11 +174,10 @@ def main():
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = {
             pool.submit(
-                collector.fetch_symbol_data_complete,
+                _fetch_symbol_with_checkpoint,
                 symbol,
                 core.merge_windows(candle_windows[symbol]),
                 core.merge_windows(trade_windows[symbol]),
-                include_raw_records=True,
             ): symbol
             for symbol in symbols
         }
