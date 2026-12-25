@@ -35,3 +35,36 @@ def test_event_signature_changes_when_window_changes():
     first = events._event_signature(base, "PF_XBTUSD")
     changed = {**base, "fetch_end_ms": 6}
     assert first != events._event_signature(changed, "PF_XBTUSD")
+
+
+def test_all_events_get_first_pass_before_any_final_retry():
+    events_list = [
+        {"event_id": "event-good"},
+        {"event_id": "event-needs-retry"},
+        {"event_id": "event-transient-error"},
+    ]
+    calls = []
+    attempts = {}
+
+    def fake_collect(event, btc_symbol):
+        event_id = event["event_id"]
+        calls.append(event_id)
+        attempts[event_id] = attempts.get(event_id, 0) + 1
+        if event_id == "event-transient-error" and attempts[event_id] == 1:
+            raise RuntimeError("temporary API failure")
+        complete = event_id == "event-good" or attempts[event_id] > 1
+        return {"event_id": event_id, "complete": complete, "coverage": {}}
+
+    results, errors, deferred = events.collect_events_two_pass(
+        events_list, "PF_XBTUSD", max_workers=1, collector_fn=fake_collect
+    )
+
+    assert calls == [
+        "event-good", "event-needs-retry", "event-transient-error",
+        "event-needs-retry", "event-transient-error",
+    ]
+    assert deferred == ["event-needs-retry", "event-transient-error"]
+    assert results["event-good"]["complete"] is True
+    assert results["event-needs-retry"]["complete"] is True
+    assert results["event-transient-error"]["complete"] is True
+    assert errors == {}
