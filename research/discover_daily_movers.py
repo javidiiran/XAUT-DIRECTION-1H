@@ -276,22 +276,26 @@ def find_early_window(case, candles):
     anchor_price = float(start["open"])
     if anchor_price <= 0:
         return None
-    first_three = None
+    first_two = first_three = None
     for bar in day_rows:
         if int(bar["time"]) < int(start["time"]):
             continue
         extreme = float(bar["high"] if sign > 0 else bar["low"])
         excursion = sign * (extreme / anchor_price - 1) * 100
+        if first_two is None and excursion >= 2.0:
+            first_two = bar
         if excursion >= 3.0:
             first_three = bar
             break
     if first_three is None:
         return None
     start_ms = int(start["time"])
+    two_ms = int(first_two["time"]) if first_two else int(first_three["time"])
     three_ms = int(first_three["time"])
     return {
         "move_start_ms": start_ms,
         "move_anchor_price": anchor_price,
+        "first_2pct_ms": two_ms,
         "first_3pct_ms": three_ms,
         "window_start_ms": start_ms - PRE_MOVE_MS,
         "window_end_ms": three_ms,
