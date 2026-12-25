@@ -254,10 +254,13 @@ def main():
           "status":"running","phase":phase,"qualifying_events_total":len(events),
           "events_with_valid_two_snapshot_windows":len(eligible),
           "events_with_two_snapshots_completed":completed,
+          "records_completed":completed*2,
+          "records_total":len(events)*2,
+          "records_remaining":(len(events)-completed)*2,
           "events_remaining":len(events)-completed,
           "events_with_windows_downloaded":events_with_windows_downloaded,
           "symbols_total":symbols_total,"symbols_fetched":symbols_fetched,
-          "progress_percent":round(completed/len(events)*100,2) if events else 100,
+          "progress_percent":round((completed*2)/(len(events)*2)*100,2) if events else 100,
           "pump_events_over_15pct":sum(e["event_direction"]=="up" for e in events),
           "dump_events_over_15pct":sum(e["event_direction"]=="down" for e in events),
           "pump_events_with_two_snapshots":counts["up"],
@@ -401,15 +404,14 @@ def main():
           "open_interest_delta":"historical_hourly_percent_change" if rows[0]["open_interest_delta"] is not None and rows[1]["open_interest_delta"] is not None else "missing_from_kraken_analytics_endpoint"}
         write_progress("writing_event_checkpoints")
         completed_now=counts["up"]+counts["down"]
-        pct=round(completed_now/len(events)*100,2) if events else 100
-        print(f"RECORD_PROGRESS completed={completed_now}/{len(events)} ({pct}%) pump={counts['up']} dump={counts['down']} incomplete={len(events)-completed_now}",flush=True)
+        pct=round((completed_now*2)/(len(events)*2)*100,2) if events else 100
+        print(f"RECORD_PROGRESS records={completed_now*2}/{len(events)*2} ({pct}%) events={completed_now}/{len(events)} pump_events={counts['up']} dump_events={counts['down']} skipped={sum(1 for x in coverage.values() if x.get('status')=='skipped_after_5_attempts')}",flush=True)
         return True
 
     write_progress("downloading_and_recording_per_event")
     if pending:
-        # Each event is an independent task: fetch only its two 10h windows,
-        # then checkpoint it immediately instead of waiting for every event
-        # belonging to the same symbol to finish downloading.
+        # Retry each failed event independently up to five times.
+        # Successful event checkpoints are retained while other events retry.
         with ThreadPoolExecutor(max_workers=6) as pool:
             future_events={pool.submit(fetch,e["symbol"],targets[str(e["event_id"])][2]):e
                            for e in pending}
@@ -418,27 +420,49 @@ def main():
                 event=future_events[future]
                 symbol=event["symbol"]
                 event_id=str(event["event_id"])
+                windows=targets[event_id][2]
                 done+=1
-                symbols_fetched=len({x["symbol"] for x in pending[:done]})
-                try:
-                    fetched_symbol=future.result()
-                    _,candles,trades,orders,oi_rows,states=fetched_symbol
-                    fetched_data=(candles,trades,orders,oi_rows,states)
-                    events_with_windows_downloaded+=1
-                    coverage[event_id]={"status":"windows_downloaded_processing",
-                      "symbol":symbol,"direction":event["event_direction"],"snapshots":0}
-                    write_progress("processing_single_event")
-                    collect_event(event,fetched_data)
-                except Exception as exc:
-                    current=coverage.get(event_id,{})
-                    if current.get("status")!="missing_snapshot":
-                        coverage[event_id]={"status":"event_fetch_or_processing_error","symbol":symbol,
+                symbols_fetched=min(symbols_total, symbols_fetched+1)
+                succeeded=False
+                last_error=None
+                for attempt in range(1,6):
+                    try:
+                        if attempt==1:
+                            fetched_symbol=future.result()
+                        else:
+                            print(f"EVENT_RETRY event={event_id} attempt={attempt}/5",flush=True)
+                            fetched_symbol=fetch(symbol,windows)
+                        _,candles,trades,orders,oi_rows,states=fetched_symbol
+                        fetched_data=(candles,trades,orders,oi_rows,states)
+                        events_with_windows_downloaded+=1
+                        coverage[event_id]={"status":"windows_downloaded_processing",
+                          "symbol":symbol,"direction":event["event_direction"],
+                          "snapshots":0,"attempt":attempt}
+                        write_progress("processing_single_event")
+                        if collect_event(event,fetched_data):
+                            succeeded=True
+                            coverage[event_id]["attempts_used"]=attempt
+                            break
+                        last_error="one or both required snapshots unavailable"
+                    except Exception as exc:
+                        last_error=f"{type(exc).__name__}: {exc}"
+                        coverage[event_id]={"status":"retrying_event","symbol":symbol,
                           "direction":event["event_direction"],"snapshots":0,
-                          "reason":f"{type(exc).__name__}: {exc}"}
-                        write_progress("event_error")
-                    print(f"EVENT_ERROR {event_id}: {type(exc).__name__}: {exc}",flush=True)
+                          "attempt":attempt,"last_error":last_error}
+                        write_progress("event_retry")
+                        print(f"EVENT_ERROR event={event_id} attempt={attempt}/5 reason={last_error}",flush=True)
+                    if attempt<5:
+                        time.sleep(min(2*attempt,8))
+                if not succeeded:
+                    coverage[event_id]={"status":"skipped_after_5_attempts",
+                      "symbol":symbol,"direction":event["event_direction"],"snapshots":0,
+                      "attempts":5,"reason":last_error or "snapshot extraction incomplete after five attempts"}
+                    write_progress("event_skipped_after_5_attempts")
+                    print(f"EVENT_SKIPPED event={event_id} attempts=5 reason={coverage[event_id]['reason']}",flush=True)
                 fetch_pct=round(done/len(pending)*100,1) if pending else 100
-                print(f"EVENT_PROGRESS events={done}/{len(pending)} ({fetch_pct}%) records_completed={counts['up']+counts['down']}/{len(events)} pump={counts['up']} dump={counts['down']}",flush=True)
+                completed_events=counts["up"]+counts["down"]
+                skipped=sum(1 for x in coverage.values() if x.get("status")=="skipped_after_5_attempts")
+                print(f"EVENT_PROGRESS processed={done}/{len(pending)} ({fetch_pct}%) records={completed_events*2}/{len(events)*2} completed_events={completed_events}/{len(events)} pump={counts['up']} dump={counts['down']} skipped={skipped}",flush=True)
 
     pump_summary=summarize_direction(event_deltas["up"],"up")
     dump_summary=summarize_direction(event_deltas["down"],"down")
@@ -458,6 +482,9 @@ def main():
       "dump_events_with_two_snapshots":counts["down"],
       "events_reused_from_checkpoint":len(eligible)-len(pending),
       "snapshots_per_event":2,
+      "records_total":len(events)*2,
+      "records_completed":(counts["up"]+counts["down"])*2,
+      "events_skipped_after_5_attempts":sum(1 for item in coverage.values() if item.get("status")=="skipped_after_5_attempts"),
       "snapshot_definitions":["exactly 10 hours before main-move start","first 3% directional move from main-move anchor"],
       "indicator_count":10,"indicator_names":list(NAMES),
       "raw_trades_or_orders_persisted":False,
