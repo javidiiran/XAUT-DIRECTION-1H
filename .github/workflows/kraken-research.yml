@@ -16,7 +16,7 @@ on:
     - cron: "25 2 * * *"
 
 concurrency:
-  group: kraken-raw-collection-v2-main
+  group: kraken-raw-collection-v3-main
   cancel-in-progress: false
 
 permissions:
