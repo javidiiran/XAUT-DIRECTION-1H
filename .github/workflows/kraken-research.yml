@@ -65,6 +65,16 @@ jobs:
       - name: Fail visibly if discovery or any required collection is incomplete
         if: always()
         run: |
-          test "\${{ steps.discovery.outcome }}" = "success"
-          test "\${{ steps.analytics.outcome }}" = "success"
-          test "\${{ steps.microstructure.outcome }}" = "success"
+          test "${{ steps.discovery.outcome }}" = "success"
+          test "${{ steps.analytics.outcome }}" = "success"
+          test "${{ steps.microstructure.outcome }}" = "success"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("research_output/walk_forward_report.json").read_text())
+          coverage = report.get("coverage", {})
+          required = ("all_case_windows_complete", "all_controls_aligned", "case_control_pairs_balanced")
+          missing = [key for key in required if not coverage.get(key, False)]
+          if missing:
+              raise SystemExit(f"Discovery coverage incomplete: {missing}; inspect walk_forward_report.json")
+          PY
