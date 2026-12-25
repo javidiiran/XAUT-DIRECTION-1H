@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 21,
   "events_with_valid_two_snapshot_windows": 21,
   "events_with_two_snapshots_completed": 15,
@@ -8,10 +8,26 @@
   "records_total": 42,
   "records_remaining": 12,
   "persisted_event_files": 15,
-  "last_updated_utc": "2026-12-25T21:31:30.844546+00:00",
+  "last_updated_utc": "2026-12-25T21:32:02.062827+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-11-27|PF_WLFIUSD|down|1795806000000",
+      "symbol": "PF_WLFIUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_WLDUSD|down|1796421600000",
+      "symbol": "PF_WLDUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_XRPUSD|down|1796425200000",
+      "symbol": "PF_XRPUSD",
+      "direction": "down"
+    }
+  ],
   "events_remaining": 6,
   "events_with_windows_downloaded": 15,
   "symbols_total": 21,
