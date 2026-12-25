@@ -30,7 +30,7 @@ TEHRAN = ZoneInfo("Asia/Tehran")
 HOUR_MS = 3_600_000
 BAR_MS = core.BAR_MS
 WARMUP_MS = 48 * HOUR_MS
-PRE_MOVE_MS = HOUR_MS
+PRE_MOVE_MS = 10 * HOUR_MS
 POST_MOVE_MS = 12 * HOUR_MS
 DISCOVERY_INTERVAL = "1h"
 
@@ -261,7 +261,7 @@ def find_early_window(case, candles):
         x for x in candles
         if int(case["day_start_ms"]) <= int(x["time"]) < int(case["day_end_ms"])
     ]
-    start = first_two = first_five = None
+    start = first_two = first_three = first_five = None
     for bar in day_rows:
         extreme = float(bar["high"] if sign > 0 else bar["low"])
         excursion = sign * (extreme / day_open - 1) * 100
@@ -269,23 +269,25 @@ def find_early_window(case, candles):
             start = bar
         if start is not None and first_two is None and excursion >= 2.0:
             first_two = bar
-        if start is not None and excursion >= 5.0:
+        if start is not None and first_three is None and excursion >= 3.0:
+            first_three = bar
+        if start is not None and excursion >= 3.0:
             first_five = bar
             break
-    if start is None or first_five is None:
+    if start is None or first_three is None:
         return None
     start_ms = int(start["time"])
     two_ms = int(first_two["time"]) if first_two else int(first_five["time"])
-    five_ms = int(first_five["time"])
+    three_ms = int(first_three["time"])
     return {
         "move_start_ms": start_ms, "first_2pct_ms": two_ms,
-        "first_5pct_ms": five_ms,
+        "first_3pct_ms": three_ms,
         "window_start_ms": start_ms - PRE_MOVE_MS,
-        "window_end_ms": five_ms,
+        "window_end_ms": three_ms,
         "fetch_start_ms": start_ms - PRE_MOVE_MS - WARMUP_MS,
-        "fetch_end_ms": five_ms + POST_MOVE_MS,
-        "move_duration_minutes": round((five_ms - start_ms) / 60_000, 2),
-        "intrabar_order_ambiguous": start_ms == five_ms,
+        "fetch_end_ms": three_ms + POST_MOVE_MS,
+        "move_duration_minutes": round((three_ms - start_ms) / 60_000, 2),
+        "intrabar_order_ambiguous": start_ms == three_ms,
     }
 
 
@@ -418,7 +420,7 @@ def main():
             continue
         offset_start = int(case["event_time_ms"]) - int(case["move_start_ms"])
         offset_two = int(case["event_time_ms"]) - int(case["first_2pct_ms"])
-        offset_end = int(case["event_time_ms"]) - int(case["first_5pct_ms"])
+        offset_end = int(case["event_time_ms"]) - int(case["first_3pct_ms"])
         control_start = int(control["event_time_ms"]) - offset_start
         control_two = int(control["event_time_ms"]) - offset_two
         control_end = int(control["event_time_ms"]) - offset_end
@@ -432,7 +434,7 @@ def main():
             "event_direction": control["matched_case_direction"],
             "event_time_ms": int(control["event_time_ms"]),
             "move_start_ms": control_start, "first_2pct_ms": control_two,
-            "first_5pct_ms": control_end,
+            "first_3pct_ms": control_end,
             "window_start_ms": control_start - PRE_MOVE_MS,
             "window_end_ms": control_end,
             "fetch_start_ms": control_start - PRE_MOVE_MS - WARMUP_MS,
@@ -475,8 +477,8 @@ def main():
             "pass_1": "1h OHLCV only across current tradeable PF/PI universe to identify +/-15% daily movers",
             "pass_2": "5m OHLCV only for selected case/control symbol-days to anchor 0.5%, 2%, and 5% timestamps",
             "predictor_window": "48h warm-up + 1h pre-move context + first 0.5%-to-5% path",
-            "outcome_window": "12h 5m OHLCV after first 5% touch",
-            "high_frequency_window": "trades and order events only from predictor-window start through first 5% touch",
+            "outcome_window": "12h 5m OHLCV after first 3% touch",
+            "high_frequency_window": "trades and order events only from predictor-window start through first 3% touch",
             "time_zone": "Asia/Tehran",
             "full_universe_1h_ohlcv_saved_compressed": True,
             "full_universe_5m_candles_saved": False,
