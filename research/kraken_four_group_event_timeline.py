@@ -469,7 +469,7 @@ def main():
                 btc_missing_metrics[event["event_id"]] = absent
 
     coverage_report = {
-        "collection_status": "complete" if not missing_metrics and not btc_missing_metrics else "incomplete",
+        "collection_status": "complete" if not missing_metrics and not optional_missing_metrics and not btc_missing_metrics else "incomplete",
         "optional_analytics_gaps": bool(optional_missing_metrics),
         "study_days": report.get("study_days"),
         "daily_event_threshold_pct": report.get("daily_event_threshold_pct"),
@@ -525,7 +525,7 @@ def main():
         "output": str(OUT),
     }, indent=2), flush=True)
 
-    if missing_metrics or btc_missing_metrics:
+    if missing_metrics or optional_missing_metrics or btc_missing_metrics:
         raise RuntimeError(
             "Four-group raw analytics coverage is incomplete. Partial files were "
             "preserved; inspect four_group_coverage.json before analysis."
