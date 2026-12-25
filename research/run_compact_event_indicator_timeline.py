@@ -251,27 +251,49 @@ def main():
 
     fetched={}
     def fetch(symbol,windows):
-        candles={}; trades=[]; orders=[]; states=[]
-        with httpx.Client(timeout=30,headers={"User-Agent":"Kraken-Two-Snapshot-Indicator-Study/2.0"}) as client:
+        candles={}; trades=[]; orders=[]; oi_rows=[]; states=[]
+        with httpx.Client(timeout=30,headers={"User-Agent":"Kraken-Two-Snapshot-Indicator-Study/3.0"}) as client:
             for left,right in merge_windows([(a//1000,b//1000) for a,b in windows]):
                 candles.update({x["time"]:x for x in core.fetch_candles(client,symbol,left,right)})
             for left,right in merge_windows(windows):
                 t,ts=core.fetch_executions(client,symbol,left,right)
                 o,os=core.fetch_order_events(client,symbol,left,right)
                 trades.extend(t); orders.extend(o)
+                oi_state="ok"
+                try:
+                    url=f"{core.CHARTS}/analytics/{symbol}/open-interest"
+                    payload=core.request_json(client,url,{
+                        "interval":3600,"since":max(0,left//1000-3600),"to":right//1000})
+                    points=payload.get("candles",payload.get("data",[]))
+                    parsed=[]
+                    for point in points:
+                        try:
+                            stamp=int(point.get("time",point.get("timestamp")))
+                            stamp=stamp*1000 if stamp<10**12 else stamp
+                            value=float(point.get("close",point.get("value")))
+                            if math.isfinite(value) and value>0:
+                                parsed.append((stamp,value))
+                        except (AttributeError,TypeError,ValueError):
+                            continue
+                    oi_rows.extend(parsed)
+                    if not parsed:
+                        oi_state="empty_response"
+                except Exception as exc:
+                    oi_state=f"{type(exc).__name__}: {exc}"
                 states.append({"window_start_ms":left,"window_end_ms":right,
                   "trade_pages":ts["pages"],"order_pages":os["pages"],
-                  "trade_truncated":ts["truncated"],"order_truncated":os["truncated"]})
+                  "trade_truncated":ts["truncated"],"order_truncated":os["truncated"],
+                  "open_interest_status":oi_state})
                 time.sleep(.03)
-        return symbol,candles,trades,orders,states
+        return symbol,candles,trades,orders,oi_rows,states
 
     if grouped:
         with ThreadPoolExecutor(max_workers=6) as pool:
             futures=[pool.submit(fetch,s,w) for s,w in grouped.items()]
             done=0
             for future in as_completed(futures):
-                symbol,candles,trades,orders,states=future.result()
-                fetched[symbol]=(candles,trades,orders,states)
+                symbol,candles,trades,orders,oi_rows,states=future.result()
+                fetched[symbol]=(candles,trades,orders,oi_rows,states)
                 done+=1
                 print(f"Fetched two-point windows for {symbol}: {done}/{len(grouped)} symbols",flush=True)
 
@@ -280,7 +302,7 @@ def main():
         sign=1 if direction=="up" else -1
         move_start=int(event["move_start_ms"]); first3=int(event["first_3pct_ms"])
         baseline_target,three_target,windows=targets[str(event["event_id"])]
-        candles_map,trades_all,orders_all,states=fetched[symbol]
+        candles_map,trades_all,orders_all,oi_all,states=fetched[symbol]
         snapshots=[]
         for target,(left,right) in zip((baseline_target,three_target),windows):
             candle_rows=sorted((c for ts,c in candles_map.items() if left<=ts<right),
@@ -289,7 +311,13 @@ def main():
             order_rows=[o for o in orders_all if left<=int(o[0])<right]
             values=features(candle_rows,trade_rows,order_rows,sign)
             eligible=[x for x in values if x["timestamp_ms"]<=target]
-            snapshots.append(eligible[-1] if eligible else None)
+            snapshot=eligible[-1] if eligible else None
+            if snapshot is not None:
+                oi_sorted=sorted((ts,value) for ts,value in oi_all if left<=ts<=right)
+                oi_now=[value for ts,value in oi_sorted if ts<=snapshot["timestamp_ms"]]
+                oi_prev=[value for ts,value in oi_sorted if ts<=snapshot["timestamp_ms"]-60*60*1000]
+                snapshot["open_interest_delta"]=pct_change(oi_prev[-1],oi_now[-1]) if oi_prev and oi_now else None
+            snapshots.append(snapshot)
         baseline,at_three=snapshots
         event_id=str(event["event_id"])
         if baseline is None or at_three is None:
@@ -333,7 +361,7 @@ def main():
           "timestamp_offsets_ms":[rows[0]["timestamp_offset_ms"],rows[1]["timestamp_offset_ms"]],
           "fetch_pages":states,
           "indicator_names":list(NAMES),
-          "open_interest_delta":"unavailable_from_historical_public_endpoint; null"}
+          "open_interest_delta":"historical_hourly_percent_change" if rows[0]["open_interest_delta"] is not None and rows[1]["open_interest_delta"] is not None else "missing_from_kraken_analytics_endpoint"}
         if index%10==0 or index==len(pending):
             print(f"Processed events {index}/{len(pending)}; complete={counts['up']+counts['down']}",flush=True)
 
@@ -359,7 +387,7 @@ def main():
       "indicator_count":10,"indicator_names":list(NAMES),
       "raw_trades_or_orders_persisted":False,
       "pump_analysis_rows":len(pump_summary),"dump_analysis_rows":len(dump_summary),
-      "open_interest_available":False,"coverage":coverage}
+      "open_interest_available_events":sum(1 for item in coverage.values() if item.get("status")=="complete" and item.get("open_interest_delta")=="historical_hourly_percent_change"),"coverage":coverage}
     (OUT/"coverage.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
     print(json.dumps({k:v for k,v in summary.items() if k!="coverage"},indent=2),flush=True)
     if summary["status"]!="complete":
