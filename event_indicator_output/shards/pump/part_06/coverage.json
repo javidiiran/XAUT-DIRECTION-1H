@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 13,
   "events_with_valid_two_snapshot_windows": 13,
   "events_with_two_snapshots_completed": 7,
@@ -8,26 +8,10 @@
   "records_total": 26,
   "records_remaining": 12,
   "persisted_event_files": 7,
-  "last_updated_utc": "2026-12-25T20:13:48.417976+00:00",
-  "current_event_id": "2026-12-16|PF_IMXUSD|up|1797379200000",
-  "current_event_symbol": "PF_IMXUSD",
-  "active_events": [
-    {
-      "event_id": "2026-12-06|PF_MUBARAKUSD|up|1796551200000",
-      "symbol": "PF_MUBARAKUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-12-16|PF_IMXUSD|up|1797379200000",
-      "symbol": "PF_IMXUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-12-06|PF_JASMYUSD|up|1796587200000",
-      "symbol": "PF_JASMYUSD",
-      "direction": "up"
-    }
-  ],
+  "last_updated_utc": "2026-12-25T20:13:49.762825+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
   "events_remaining": 6,
   "events_with_windows_downloaded": 7,
   "symbols_total": 13,
@@ -636,7 +620,8 @@
         "vpin": 2,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-06|PF_JASMYUSD|up|1796587200000": {
       "status": "queued_for_fetch",
