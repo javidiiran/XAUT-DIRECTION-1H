@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compact event-centred 10-indicator timeline. Raw Kraken records stay in memory only."""
 from __future__ import annotations
-import csv, json, math, os, statistics, time, sys, subprocess
+import csv, json, math, os, statistics, time, sys, subprocess, hashlib
 from datetime import datetime, timezone
 from collections import defaultdict
 from pathlib import Path
@@ -271,6 +271,19 @@ def main():
             "window_status":"missing_5m_history"}))
     events=[e for e in all_cases if abs(float(e.get("daily_return_pct",0) or 0))>15
             and e.get("event_direction") in ("up","down")]
+    # Motor 3 can run as ten independently checkpointed shards per direction.
+    shard_direction=os.getenv("INDICATOR_DIRECTION")
+    shard_index=os.getenv("INDICATOR_SHARD_INDEX")
+    shard_count=int(os.getenv("INDICATOR_SHARD_COUNT","10"))
+    if shard_direction:
+        if shard_direction not in ("up","down") or shard_index is None:
+            raise RuntimeError("Invalid motor-3 shard configuration")
+        shard_index=int(shard_index)
+        if shard_count!=10 or not 0<=shard_index<shard_count:
+            raise RuntimeError("Motor 3 requires shard index 0..9 and shard count 10")
+        events=[e for e in events if e.get("event_direction")==shard_direction
+                and int(hashlib.sha256(str(e.get("event_id") or
+                    f'{e.get("tehran_date")}|{e.get("symbol")}|{e.get("event_direction")}|{e.get("event_time_ms")}').encode()).hexdigest(),16)%shard_count==shard_index]
     if not events:
         raise RuntimeError("No qualifying >15% pump/dump events in discovery manifest")
     OUT.mkdir(parents=True,exist_ok=True)
@@ -338,7 +351,10 @@ def main():
           "pump_events_with_two_snapshots":counts["up"],
           "dump_events_with_two_snapshots":counts["down"],
           "snapshots_per_event":2,"indicator_count":10,
-          "indicator_names":list(NAMES),"coverage":coverage}
+          "indicator_names":list(NAMES),
+          "motor3_shard":{"direction":shard_direction,"index":int(shard_index) if shard_index is not None else None,
+                          "count":shard_count if shard_direction else None},
+          "coverage":coverage}
         (OUT/"coverage.json").write_text(json.dumps(progress,indent=2),encoding="utf-8")
 
     write_progress()
@@ -705,6 +721,8 @@ def main():
       "events_skipped_after_5_attempts":sum(1 for item in coverage.values() if item.get("status")=="skipped_after_5_attempts"),
       "snapshot_definitions":["exactly 10 hours before main-move start","first 3% directional move from main-move anchor"],
       "indicator_count":10,"indicator_names":list(NAMES),
+      "motor3_shard":{"direction":shard_direction,"index":int(shard_index) if shard_index is not None else None,
+                      "count":shard_count if shard_direction else None},
       "raw_trades_or_orders_persisted":False,
       "pump_analysis_rows":len(pump_summary),"dump_analysis_rows":len(dump_summary),
       "open_interest_available_events":sum(1 for item in coverage.values() if item.get("status")=="complete" and item.get("open_interest_delta")=="historical_hourly_percent_change"),"coverage":coverage}
