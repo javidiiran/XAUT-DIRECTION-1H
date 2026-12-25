@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 13,
   "events_with_valid_two_snapshot_windows": 13,
   "events_with_two_snapshots_completed": 4,
@@ -8,9 +8,9 @@
   "records_total": 26,
   "records_remaining": 18,
   "persisted_event_files": 4,
-  "last_updated_utc": "2026-12-25T20:12:29.382329+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T20:12:30.586420+00:00",
+  "current_event_id": "2026-11-25|PF_GOATUSD|up|1795582800000",
+  "current_event_symbol": "PF_GOATUSD",
   "active_events": [
     {
       "event_id": "2026-12-16|PF_IMXUSD|up|1797379200000",
@@ -401,10 +401,12 @@
       "snapshots": 0
     },
     "2026-11-25|PF_GOATUSD|up|1795582800000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_GOATUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-16|PF_IMXUSD|up|1797379200000": {
       "status": "queued_for_fetch",
