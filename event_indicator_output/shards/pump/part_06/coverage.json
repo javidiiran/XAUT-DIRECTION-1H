@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 13,
   "events_with_valid_two_snapshot_windows": 13,
   "events_with_two_snapshots_completed": 10,
@@ -8,10 +8,26 @@
   "records_total": 26,
   "records_remaining": 6,
   "persisted_event_files": 10,
-  "last_updated_utc": "2026-12-25T20:15:23.635139+00:00",
+  "last_updated_utc": "2026-12-25T20:15:54.863309+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-16|PF_SOXLUSD|up|1797429600000",
+      "symbol": "PF_SOXLUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-01|PF_SYRUPUSD|up|1796148000000",
+      "symbol": "PF_SYRUPUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-20|PF_RIVERUSD|up|1797746400000",
+      "symbol": "PF_RIVERUSD",
+      "direction": "up"
+    }
+  ],
   "events_remaining": 3,
   "events_with_windows_downloaded": 10,
   "symbols_total": 13,
