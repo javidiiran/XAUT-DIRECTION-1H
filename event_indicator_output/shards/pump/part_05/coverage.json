@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 24,
   "events_with_valid_two_snapshot_windows": 24,
   "events_with_two_snapshots_completed": 5,
@@ -8,9 +8,9 @@
   "records_total": 48,
   "records_remaining": 38,
   "persisted_event_files": 5,
-  "last_updated_utc": "2026-12-25T19:39:30.140407+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T19:39:40.176458+00:00",
+  "current_event_id": "2026-12-06|PF_GALAUSD|up|1796569200000",
+  "current_event_symbol": "PF_GALAUSD",
   "active_events": [],
   "events_remaining": 19,
   "events_with_windows_downloaded": 5,
@@ -440,10 +440,12 @@
       "attempts_used": 1
     },
     "2026-12-06|PF_GALAUSD|up|1796569200000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_GALAUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-06|PF_HBARUSD|up|1796515200000": {
       "status": "queued_for_fetch",
