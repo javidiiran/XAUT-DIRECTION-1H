@@ -12,6 +12,7 @@ SOURCE=Path(os.getenv("SOURCE_OUTPUT","research_output"))
 OUT=Path(os.getenv("INDICATOR_OUTPUT","event_indicator_output"))
 BAR=300_000
 PRE=10*60*60*1000
+STUDY_VERSION=2
 NAMES=("large_trade_volume","cvd","order_book_imbalance","liquidity_pulling",
        "buy_sell_volume_ratio","trade_count_delta","rvol","open_interest_delta",
        "vpin","atr_expansion")
@@ -140,6 +141,8 @@ def load_completed_event(event):
         if [row.get("snapshot") for row in rows]!=list(expected):
             return None
         for row in rows:
+            if row.get("study_version") != str(STUDY_VERSION):
+                return None
             if (row.get("event_id")!=str(event["event_id"])
                 or int(row.get("move_start_ms",0))!=int(event["move_start_ms"])
                 or int(row.get("first_3pct_ms",0))!=int(event["first_3pct_ms"])):
@@ -249,7 +252,7 @@ def main():
         rows=[]
         for label,target,snapshot in (("10h_before_main_move",baseline_target,baseline),
                                       ("when_move_reaches_3pct",first3,at_three)):
-            row={"event_id":event_id,"symbol":symbol,"direction":direction,
+            row={"study_version":STUDY_VERSION,"event_id":event_id,"symbol":symbol,"direction":direction,
                  "daily_move_pct":event.get("daily_return_pct"),
                  "move_start_ms":move_start,"first_3pct_ms":first3,
                  "snapshot":label,"target_timestamp_ms":target,
