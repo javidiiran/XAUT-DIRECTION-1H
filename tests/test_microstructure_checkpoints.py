@@ -6,7 +6,7 @@ def test_microstructure_checkpoint_is_reused_without_refetch(monkeypatch, tmp_pa
     raw.collector.OI_BY_SYMBOL.clear()
     calls = []
 
-    def fake_fetch(symbol, candle_windows, trade_windows, include_raw_records=False):
+    def fake_fetch(symbol, candle_windows, trade_windows, oi_windows=None, include_raw_records=False):
         calls.append(symbol)
         raw.collector.OI_BY_SYMBOL[symbol] = {300000: 12.5}
         return (
@@ -24,9 +24,10 @@ def test_microstructure_checkpoint_is_reused_without_refetch(monkeypatch, tmp_pa
     monkeypatch.setattr(raw.collector, "fetch_symbol_data_complete", fake_fetch)
     windows = [(0, 600000)]
     trade_windows = [(0, 300000)]
+    oi_windows = [(-172800000, 300000)]
 
-    first = raw._fetch_symbol_with_checkpoint("PF_TESTUSD", windows, trade_windows)
-    second = raw._fetch_symbol_with_checkpoint("PF_TESTUSD", windows, trade_windows)
+    first = raw._fetch_symbol_with_checkpoint("PF_TESTUSD", windows, trade_windows, oi_windows)
+    second = raw._fetch_symbol_with_checkpoint("PF_TESTUSD", windows, trade_windows, oi_windows)
 
     assert calls == ["PF_TESTUSD"]
     assert first[0] == second[0] == "PF_TESTUSD"
