@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 13,
   "events_with_valid_two_snapshot_windows": 13,
   "events_with_two_snapshots_completed": 2,
@@ -8,9 +8,9 @@
   "records_total": 26,
   "records_remaining": 22,
   "persisted_event_files": 2,
-  "last_updated_utc": "2026-12-25T20:10:09.105046+00:00",
-  "current_event_id": "2026-12-16|PF_CFXUSD|up|1797426000000",
-  "current_event_symbol": "PF_CFXUSD",
+  "last_updated_utc": "2026-12-25T20:10:10.364889+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
   "active_events": [],
   "events_remaining": 11,
   "events_with_windows_downloaded": 2,
@@ -191,7 +191,8 @@
         "vpin": 2,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-17|PF_COOKIEUSD|up|1797472800000": {
       "status": "queued_for_fetch",
