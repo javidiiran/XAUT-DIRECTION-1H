@@ -27,6 +27,7 @@ from research import run_minimum_indicator_study as collector
 
 SOURCE = Path(os.getenv("SOURCE_OUTPUT", "research_output"))
 OUT = Path(os.getenv("MICROSTRUCTURE_OUTPUT", "microstructure_raw_output"))
+BAR_MS = 300_000
 
 
 def write_csv(path, rows):
@@ -183,7 +184,7 @@ def fetch_btc_context(btc_symbol, events):
         rows = [candles[ts] for ts in sorted(candles) if left <= ts <= right]
         gaps = sum(
             1 for a, b in zip(rows, rows[1:])
-            if int(b["time"]) - int(a["time"]) > core.BAR_MS
+            if int(b["time"]) - int(a["time"]) > BAR_MS
         )
         coverage[event["event_id"]] = {
             "candles": len(rows), "gaps_over_5m": gaps,
@@ -278,7 +279,7 @@ def main():
         move_count = sum(move_start <= int(bar["time"]) <= trade_right for bar in event_candles)
         forward_count = sum(trade_right < int(bar["time"]) <= right for bar in event_candles)
         candle_gaps = sum(1 for x, y in zip(event_candles, event_candles[1:])
-                          if int(y["time"]) - int(x["time"]) > core.BAR_MS)
+                          if int(y["time"]) - int(x["time"]) > BAR_MS)
         first_candle_ms = min((int(x["time"]) for x in event_candles), default=None)
         last_candle_ms = max((int(x["time"]) for x in event_candles), default=None)
         start_edge_gap_ms = first_candle_ms - left if first_candle_ms is not None else None
@@ -296,8 +297,8 @@ def main():
             "raw_order_events": raw_order_count,
             "complete": all((baseline_count, context_count, move_count, forward_count, oi_count))
                         and candle_gaps == 0
-                        and start_edge_gap_ms is not None and start_edge_gap_ms <= core.BAR_MS
-                        and end_edge_gap_ms is not None and end_edge_gap_ms <= core.BAR_MS,
+                        and start_edge_gap_ms is not None and start_edge_gap_ms <= BAR_MS
+                        and end_edge_gap_ms is not None and end_edge_gap_ms <= BAR_MS,
         }
         common = {
             "event_id": event["event_id"], "sample_type": event["sample_type"],
