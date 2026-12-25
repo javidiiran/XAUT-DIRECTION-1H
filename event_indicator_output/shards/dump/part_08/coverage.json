@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 27,
   "events_with_valid_two_snapshot_windows": 27,
   "events_with_two_snapshots_completed": 0,
@@ -8,9 +8,9 @@
   "records_total": 54,
   "records_remaining": 54,
   "persisted_event_files": 0,
-  "last_updated_utc": "2026-12-25T21:57:59.359338+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T21:58:09.354278+00:00",
+  "current_event_id": "2026-12-05|PF_APEUSD|down|1796421600000",
+  "current_event_symbol": "PF_APEUSD",
   "active_events": [
     {
       "event_id": "2026-12-05|PF_APEUSD|down|1796421600000",
@@ -70,10 +70,12 @@
       "snapshots": 0
     },
     "2026-12-05|PF_APEUSD|down|1796421600000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_APEUSD",
       "direction": "down",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-03|PF_ASTERUSD|down|1796281200000": {
       "status": "queued_for_fetch",
