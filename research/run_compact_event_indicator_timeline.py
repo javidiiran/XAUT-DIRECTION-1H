@@ -144,6 +144,8 @@ def load_completed_event(event):
         if [row.get("snapshot") for row in rows]!=list(expected):
             return None
         for row in rows:
+            if any(name not in row for name in NAMES):
+                return None
             if row.get("study_version") != str(STUDY_VERSION):
                 return None
             if (row.get("event_id")!=str(event["event_id"])
@@ -240,6 +242,18 @@ def main():
 
     # Fetch only two independent 10h lookback windows per event.
     # No data is fetched or sampled across the move between these two points.
+    def write_progress():
+        progress={
+          "status":"running","qualifying_events_total":len(events),
+          "pump_events_over_15pct":sum(e["event_direction"]=="up" for e in events),
+          "dump_events_over_15pct":sum(e["event_direction"]=="down" for e in events),
+          "pump_events_with_two_snapshots":counts["up"],
+          "dump_events_with_two_snapshots":counts["down"],
+          "snapshots_per_event":2,"indicator_count":10,
+          "indicator_names":list(NAMES),"coverage":coverage}
+        (OUT/"coverage.json").write_text(json.dumps(progress,indent=2),encoding="utf-8")
+
+    write_progress()
     grouped=defaultdict(list)
     targets={}
     for event in pending:
@@ -324,6 +338,7 @@ def main():
             coverage[event_id]={"status":"missing_snapshot",
               "baseline_found":baseline is not None,"three_pct_found":at_three is not None,
               "reason":"insufficient completed 5m candles in one of the two exact lookback windows"}
+            write_progress()
             print(f"Event {index}/{len(pending)} missing snapshot: {event_id}",flush=True)
             continue
         rows=[]
@@ -362,6 +377,7 @@ def main():
           "fetch_pages":states,
           "indicator_names":list(NAMES),
           "open_interest_delta":"historical_hourly_percent_change" if rows[0]["open_interest_delta"] is not None and rows[1]["open_interest_delta"] is not None else "missing_from_kraken_analytics_endpoint"}
+        write_progress()
         if index%10==0 or index==len(pending):
             print(f"Processed events {index}/{len(pending)}; complete={counts['up']+counts['down']}",flush=True)
 
