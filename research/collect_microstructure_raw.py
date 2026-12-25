@@ -208,6 +208,7 @@ def main():
     trade_rows = []
     order_rows = []
     oi_rows = []
+    event_candle_coverage = {}
     raw_trade_rows = []
     raw_order_rows = []
     for event in events:
@@ -216,7 +217,29 @@ def main():
             continue
         candles, trades, orders, raw_trades, raw_orders = collected[symbol]
         left, right = int(event["fetch_start_ms"]), int(event["fetch_end_ms"])
+        move_start = int(event["move_start_ms"])
+        context_start = int(event["window_start_ms"])
         trade_right = int(event["window_end_ms"])
+        event_candles = [bar for bar in candles if left <= int(bar["time"]) <= right]
+        baseline_count = sum(int(bar["time"]) < context_start for bar in event_candles)
+        context_count = sum(context_start <= int(bar["time"]) < move_start for bar in event_candles)
+        move_count = sum(move_start <= int(bar["time"]) <= trade_right for bar in event_candles)
+        forward_count = sum(trade_right < int(bar["time"]) <= right for bar in event_candles)
+        candle_gaps = sum(1 for x, y in zip(event_candles, event_candles[1:])
+                          if int(y["time"]) - int(x["time"]) > core.BAR_MS)
+        oi = collector.OI_BY_SYMBOL.get(symbol, {})
+        oi_count = sum(left <= int(ts) <= trade_right for ts in oi)
+        raw_trade_count = sum(left <= int(row[0]) <= trade_right for row in raw_trades)
+        raw_order_count = sum(left <= int(row[0]) <= trade_right for row in raw_orders)
+        event_candle_coverage[event["event_id"]] = {
+            "symbol": symbol, "baseline_48h_candles": baseline_count,
+            "pre_move_1h_candles": context_count, "early_move_candles": move_count,
+            "forward_12h_candles": forward_count, "candle_gaps_over_5m": candle_gaps,
+            "open_interest_points": oi_count, "raw_trade_records": raw_trade_count,
+            "raw_order_events": raw_order_count,
+            "complete": all((baseline_count, context_count, move_count, forward_count, oi_count))
+                        and candle_gaps == 0,
+        }
         common = {
             "event_id": event["event_id"], "sample_type": event["sample_type"],
             "symbol": symbol,
@@ -267,7 +290,6 @@ def main():
                     "side": side, "quantity": quantity, "price": price,
                     "notional": quantity * price,
                 })
-        oi = collector.OI_BY_SYMBOL.get(symbol, {})
         for ts, value in oi.items():
             if left <= int(ts) <= trade_right:
                 oi_rows.append({
@@ -300,6 +322,8 @@ def main():
         len(coverage) == len(symbols)
         and bool(btc_symbol) and len(btc_coverage) == len(events)
         and all(x.get("complete") for x in btc_coverage.values())
+        and len(event_candle_coverage) == len(events)
+        and all(x.get("complete") for x in event_candle_coverage.values())
         and all(not x.get("error") and not x.get("failed_chunks")
                 and not x.get("execution_truncated")
                 and not x.get("order_truncated")
@@ -328,6 +352,7 @@ def main():
             },
             "coverage_by_symbol": coverage,
             "btc_context_coverage": btc_coverage,
+            "event_candle_coverage": event_candle_coverage,
             "analysis_performed": False,
             "weights_or_scores_applied": False,
             "raw_trade_records_are_grouped_by_5m_bucket": True,
