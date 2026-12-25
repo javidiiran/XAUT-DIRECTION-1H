@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 28,
   "events_with_valid_two_snapshot_windows": 28,
   "events_with_two_snapshots_completed": 15,
@@ -8,10 +8,26 @@
   "records_total": 56,
   "records_remaining": 26,
   "persisted_event_files": 15,
-  "last_updated_utc": "2026-12-25T20:54:18.706916+00:00",
+  "last_updated_utc": "2026-12-25T20:54:50.195499+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-15|PF_RIVERUSD|down|1797346800000",
+      "symbol": "PF_RIVERUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_PORTALUSD|down|1796418000000",
+      "symbol": "PF_PORTALUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_ROSEUSD|down|1796425200000",
+      "symbol": "PF_ROSEUSD",
+      "direction": "down"
+    }
+  ],
   "events_remaining": 13,
   "events_with_windows_downloaded": 15,
   "symbols_total": 27,
