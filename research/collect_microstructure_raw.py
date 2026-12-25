@@ -8,6 +8,7 @@ order-event aggregates, and hourly OI so those can be re-analysed repeatedly.
 from __future__ import annotations
 
 import csv
+import gzip
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -32,6 +33,14 @@ def write_csv(path, rows):
         return
     fields = list(dict.fromkeys(k for row in rows for k in row))
     with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def write_csv_gzip(path, rows, fields):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
@@ -66,14 +75,15 @@ def main():
                 symbol,
                 core.merge_windows(candle_windows[symbol]),
                 core.merge_windows(trade_windows[symbol]),
+                include_raw_records=True,
             ): symbol
             for symbol in symbols
         }
         for future in as_completed(futures):
             symbol = futures[future]
             try:
-                key, candles, trades, orders, status = future.result()
-                collected[key] = (candles, trades, orders)
+                key, candles, trades, orders, status, raw_trades, raw_orders = future.result()
+                collected[key] = (candles, trades, orders, raw_trades, raw_orders)
                 coverage[key] = status
                 print(
                     f"raw microstructure {key}: "
@@ -88,11 +98,13 @@ def main():
     trade_rows = []
     order_rows = []
     oi_rows = []
+    raw_trade_rows = []
+    raw_order_rows = []
     for event in events:
         symbol = event["symbol"]
         if symbol not in collected:
             continue
-        candles, trades, orders = collected[symbol]
+        candles, trades, orders, raw_trades, raw_orders = collected[symbol]
         left, right = int(event["fetch_start_ms"]), int(event["fetch_end_ms"])
         trade_right = int(event["window_end_ms"])
         common = {
@@ -137,6 +149,20 @@ def main():
                 order_rows.append({
                     **common, "timestamp_ms": int(ts), **bucket,
                 })
+        for ts, side, quantity, price in raw_trades:
+            if left <= int(ts) <= trade_right:
+                raw_trade_rows.append({
+                    **common, "timestamp_ms": int(ts), "side": side,
+                    "quantity": quantity, "price": price,
+                    "notional": quantity * price,
+                })
+        for ts, kind, side, quantity, price in raw_orders:
+            if left <= int(ts) <= trade_right:
+                raw_order_rows.append({
+                    **common, "timestamp_ms": int(ts), "event_type": kind,
+                    "side": side, "quantity": quantity, "price": price,
+                    "notional": quantity * price,
+                })
         oi = collector.OI_BY_SYMBOL.get(symbol, {})
         for ts, value in oi.items():
             if left <= int(ts) <= trade_right:
@@ -153,6 +179,16 @@ def main():
     write_csv(OUT / "trades_5m_distributions.csv", trade_rows)
     write_csv(OUT / "order_events_5m.csv", order_rows)
     write_csv(OUT / "open_interest_hourly.csv", oi_rows)
+    write_csv_gzip(
+        OUT / "raw_executions.csv.gz", raw_trade_rows,
+        ["event_id", "sample_type", "symbol", "direction", "timestamp_ms",
+         "side", "quantity", "price", "notional"],
+    )
+    write_csv_gzip(
+        OUT / "raw_order_events.csv.gz", raw_order_rows,
+        ["event_id", "sample_type", "symbol", "direction", "timestamp_ms",
+         "event_type", "side", "quantity", "price", "notional"],
+    )
     (OUT / "collection_coverage.json").write_text(
         json.dumps({
             "status": "complete" if len(coverage) == len(symbols)
@@ -171,6 +207,12 @@ def main():
                 "trades_5m_distributions": len(trade_rows),
                 "order_events_5m": len(order_rows),
                 "open_interest_hourly": len(oi_rows),
+                "raw_executions": len(raw_trade_rows),
+                "raw_order_events": len(raw_order_rows),
+            },
+            "raw_record_files": {
+                "executions": "raw_executions.csv.gz",
+                "order_events": "raw_order_events.csv.gz",
             },
             "coverage_by_symbol": coverage,
             "analysis_performed": False,
@@ -185,6 +227,7 @@ def main():
         "symbols": len(symbols), "events": len(events),
         "ohlcv_rows": len(candle_rows), "trade_buckets": len(trade_rows),
         "order_buckets": len(order_rows), "oi_rows": len(oi_rows),
+        "raw_executions": len(raw_trade_rows), "raw_order_events": len(raw_order_rows),
         "output": str(OUT),
     }, indent=2), flush=True)
 
