@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 20,
   "events_with_valid_two_snapshot_windows": 20,
   "events_with_two_snapshots_completed": 15,
@@ -8,9 +8,9 @@
   "records_total": 40,
   "records_remaining": 10,
   "persisted_event_files": 15,
-  "last_updated_utc": "2026-12-25T19:00:44.403110+00:00",
-  "current_event_id": "2026-12-07|PF_SOXSUSD|up|1796644800000",
-  "current_event_symbol": "PF_SOXSUSD",
+  "last_updated_utc": "2026-12-25T19:00:45.724957+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
   "active_events": [],
   "events_remaining": 5,
   "events_with_windows_downloaded": 15,
@@ -1325,7 +1325,8 @@
         "vpin": 0,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-06|PF_SPXUSD|up|1796572800000": {
       "status": "queued_for_fetch",
