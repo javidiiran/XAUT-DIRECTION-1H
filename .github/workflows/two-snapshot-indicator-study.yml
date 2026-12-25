@@ -37,6 +37,8 @@ jobs:
           path: |
             event_indicator_output/pump/
             event_indicator_output/dump/
+            event_indicator_output/spot/pump/
+            event_indicator_output/spot/dump/
           key: pump-dump-snapshot-checkpoints-v3-${{ github.run_id }}
           restore-keys: |
             pump-dump-snapshot-checkpoints-v3-
@@ -74,7 +76,19 @@ jobs:
           assert len(report["coverage"]) == report["qualifying_events_total"]
           assert (root / "pump_indicator_analysis.csv").is_file()
           assert (root / "dump_indicator_analysis.csv").is_file()
+          spot = json.loads((root / "spot" / "coverage.json").read_text())
+          assert spot["snapshots_per_event"] == 2, spot
+          for direction in ("pump", "dump"):
+              for path in (root / "spot" / direction).glob("*.csv"):
+                  import csv
+                  with path.open(newline="") as handle:
+                      rows = list(csv.DictReader(handle))
+                  assert len(rows) == 2, (path, len(rows))
+                  assert [row["snapshot"] for row in rows] == [
+                      "10h_before_main_move", "when_move_reaches_3pct"
+                  ]
           print(json.dumps({k: v for k, v in report.items() if k != "coverage"}, indent=2))
+          print(json.dumps({k: v for k, v in spot.items() if k != "coverage"}, indent=2))
           PY
       - name: Save per-event checkpoints for incomplete-event retry
         if: always()
