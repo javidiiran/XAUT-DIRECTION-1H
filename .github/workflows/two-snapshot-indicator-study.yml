@@ -29,8 +29,6 @@ jobs:
           path: |
             event_indicator_output/pump/
             event_indicator_output/dump/
-            event_indicator_output/spot/pump/
-            event_indicator_output/spot/dump/
           key: pump-dump-snapshot-checkpoints-v3-${{ github.run_id }}
           restore-keys: |
             pump-dump-snapshot-checkpoints-v3-
@@ -48,8 +46,6 @@ jobs:
         run: python -u research/discover_daily_movers.py
       - name: Collect exactly two indicator snapshots per pump or dump event
         run: python -u research/run_compact_event_indicator_timeline.py
-      - name: Collect separate spot snapshots for the same pump and dump events
-        run: python -u research/run_spot_two_snapshot_comparison.py
       - name: Validate per-event snapshot count and separate direction analysis
         run: |
           python - <<'PY'
@@ -68,10 +64,8 @@ jobs:
           assert len(report["coverage"]) == report["qualifying_events_total"]
           assert (root / "pump_indicator_analysis.csv").is_file()
           assert (root / "dump_indicator_analysis.csv").is_file()
-          spot = json.loads((root / "spot" / "coverage.json").read_text())
-          assert spot["snapshots_per_event"] == 2, spot
           for direction in ("pump", "dump"):
-              for path in (root / "spot" / direction).glob("*.csv"):
+              for path in (root / direction).glob("*.csv"):
                   import csv
                   with path.open(newline="") as handle:
                       rows = list(csv.DictReader(handle))
@@ -79,8 +73,12 @@ jobs:
                   assert [row["snapshot"] for row in rows] == [
                       "10h_before_main_move", "when_move_reaches_3pct"
                   ]
+                  indicator_columns = [name for name in report["indicator_names"] if name in rows[0]]
+                  assert len(indicator_columns) == 10, (path, indicator_columns)
+                  assert all(name in row for row in rows for name in report["indicator_names"])
+                  assert not any(name.endswith(("_absolute_change_vs_10h", "_percent_change_vs_10h"))
+                                 for name in rows[0]), path
           print(json.dumps({k: v for k, v in report.items() if k != "coverage"}, indent=2))
-          print(json.dumps({k: v for k, v in spot.items() if k != "coverage"}, indent=2))
           PY
       - name: Save per-event checkpoints for incomplete-event retry
         if: always()
