@@ -38,92 +38,146 @@ def safe_mean(xs):
     return statistics.mean(xs) if xs else None
 
 def features(candles,trades,orders,direction):
-    bybar=core.aggregate_executions(trades)
-    obars=core.aggregate_order_events(orders)
+    # Each source and each indicator is isolated. A failure in one calculation
+    # is recorded against that indicator and does not discard the event or peers.
+    try:
+        bybar=core.aggregate_executions(trades)
+    except Exception:
+        bybar={}
+    try:
+        obars=core.aggregate_order_events(orders)
+    except Exception:
+        obars={}
     trade_by_bar=defaultdict(list)
-    for t in trades:
-        trade_by_bar[t[0]//BAR*BAR].append(t)
+    for trade in trades:
+        try:
+            trade_by_bar[int(trade[0])//BAR*BAR].append(trade)
+        except (TypeError,ValueError,IndexError):
+            continue
+
+    def calculate(name, fn, errors):
+        try:
+            return fn()
+        except Exception as exc:
+            errors[name]=f"{type(exc).__name__}: {exc}"
+            return None
+
     rows=[]
-    for i,c in enumerate(candles):
+    for i,candle in enumerate(candles):
         if i<120:
             continue
         recent=candles[i-11:i+1]
         keys=[x["time"] for x in recent]
-        rec=[t for k in keys for t in trade_by_bar.get(k,[])]
+        rec=[t for key in keys for t in trade_by_bar.get(key,[])]
         prior_keys=[x["time"] for x in candles[i-119:i-11]]
-        prior=[t for k in prior_keys for t in trade_by_bar.get(k,[])]
-        notionals=[float(t[2])*float(t[3]) for t in prior]
-        threshold=statistics.quantiles(notionals,n=20)[18] if len(notionals)>=20 else None
-        buy=sum(float(t[2])*float(t[3]) for t in rec if t[1]=="buy")
-        sell=sum(float(t[2])*float(t[3]) for t in rec if t[1]=="sell")
-        aligned=buy if direction>0 else sell
-        opposed=sell if direction>0 else buy
-        gross=signed=cb=cs=0.0
-        order_count=0
-        for k in keys:
-            o=obars.get(k,{})
-            pb=o.get("placed_buy",0.0); ps=o.get("placed_sell",0.0)
-            xb=o.get("cancel_buy",0.0); xs=o.get("cancel_sell",0.0)
-            gross+=pb+ps+xb+xs
-            signed+=pb-ps-xb+xs
-            cb+=xb; cs+=xs
-            order_count+=o.get("place_count",0)+o.get("cancel_count",0)
-        prior_hour_windows=[candles[j-11:j+1] for j in range(i-12,i-120,-12)]
-        prior_hour_volumes=[sum(x["volume"] for x in window) for window in prior_hour_windows if len(window)==12]
-        current_vol=sum(x["volume"] for x in recent)
-        base_vol=statistics.median(prior_hour_volumes) if prior_hour_volumes else None
-        current_count=len(rec)
-        prior_hour_counts=[]
-        for window in prior_hour_windows:
-            if len(window)==12:
-                prior_hour_counts.append(sum(bybar.get(x["time"],{}).get("count",0) for x in window))
-        count_base=safe_mean(prior_hour_counts)
-        vpin=None
-        qty=sum(float(t[2]) for t in rec)
-        if len(rec)>=20 and qty>0:
-            bucket=qty/50; used=b=sell_bucket=0.0; vals=[]
-            for t in rec:
-                rem=float(t[2])
-                while rem>1e-12:
-                    take=min(rem,bucket-used)
-                    if t[1]=="buy": b+=take
-                    else: sell_bucket+=take
-                    used+=take; rem-=take
+        prior=[t for key in prior_keys for t in trade_by_bar.get(key,[])]
+        errors={}
+        def large_trade_volume():
+            notionals=[float(t[2])*float(t[3]) for t in prior]
+            if len(notionals)<20 or not rec:
+                return None
+            threshold=statistics.quantiles(notionals,n=20)[18]
+            return sum(float(t[2])*float(t[3]) for t in rec
+                       if float(t[2])*float(t[3])>=threshold)
+        def cvd():
+            if not rec:
+                return None
+            buy=sum(float(t[2])*float(t[3]) for t in rec if t[1]=="buy")
+            sell=sum(float(t[2])*float(t[3]) for t in rec if t[1]=="sell")
+            return direction*(buy-sell)
+        def order_metrics():
+            gross=signed=cancel_buy=cancel_sell=0.0
+            count=0
+            for key in keys:
+                order=obars.get(key,{})
+                pb=order.get("placed_buy",0.0); ps=order.get("placed_sell",0.0)
+                xb=order.get("cancel_buy",0.0); xs=order.get("cancel_sell",0.0)
+                gross+=pb+ps+xb+xs
+                signed+=pb-ps-xb+xs
+                cancel_buy+=xb; cancel_sell+=xs
+                count+=order.get("place_count",0)+order.get("cancel_count",0)
+            return gross,signed,cancel_buy,cancel_sell,count
+        def order_book_imbalance():
+            gross,signed,_,_,count=order_metrics()
+            return direction*signed/gross if count and gross>0 else None
+        def liquidity_pulling():
+            _,_,cancel_buy,cancel_sell,count=order_metrics()
+            return direction*(cancel_sell-cancel_buy)/(cancel_sell+cancel_buy) if count and cancel_sell+cancel_buy>0 else None
+        def buy_sell_volume_ratio():
+            if not rec:
+                return None
+            buy=sum(float(t[2])*float(t[3]) for t in rec if t[1]=="buy")
+            sell=sum(float(t[2])*float(t[3]) for t in rec if t[1]=="sell")
+            aligned=buy if direction>0 else sell
+            opposed=sell if direction>0 else buy
+            return aligned/opposed if opposed>0 else None
+        def trade_count_delta():
+            if not rec:
+                return None
+            current=len(rec)
+            prior_windows=[candles[j-11:j+1] for j in range(i-12,i-120,-12)]
+            prior_counts=[sum(bybar.get(x["time"],{}).get("count",0) for x in window)
+                          for window in prior_windows if len(window)==12]
+            baseline=safe_mean(prior_counts)
+            return current-baseline if baseline is not None else None
+        def rvol():
+            prior_windows=[candles[j-11:j+1] for j in range(i-12,i-120,-12)]
+            volumes=[sum(x["volume"] for x in window) for window in prior_windows if len(window)==12]
+            baseline=statistics.median(volumes) if volumes else None
+            current=sum(x["volume"] for x in recent)
+            return current/baseline if baseline and baseline>0 else None
+        def vpin():
+            if len(rec)<20:
+                return None
+            qty=sum(float(t[2]) for t in rec)
+            if qty<=0:
+                return None
+            bucket=qty/50; used=buy=sell=0.0; vals=[]
+            for trade in rec:
+                remaining=float(trade[2])
+                while remaining>1e-12:
+                    take=min(remaining,bucket-used)
+                    if trade[1]=="buy": buy+=take
+                    else: sell+=take
+                    used+=take; remaining-=take
                     if used>=bucket-1e-10:
-                        vals.append(abs(b-sell_bucket)/bucket)
-                        used=b=sell_bucket=0.0
-            if len(vals)>=20:
-                vpin=safe_mean(vals)
-        trs=[]
-        for j in range(i-13,i+1):
-            prev=candles[j-1]["close"]; bar=candles[j]
-            trs.append(max(bar["high"]-bar["low"],abs(bar["high"]-prev),abs(bar["low"]-prev)))
-        atr=safe_mean(trs)
-        base_atrs=[]
-        for j in range(max(14,i-119),i-13,6):
-            window_tr=[]
-            for k in range(j-13,j+1):
-                prev=candles[k-1]["close"]; bar=candles[k]
-                window_tr.append(max(bar["high"]-bar["low"],
-                                     abs(bar["high"]-prev),abs(bar["low"]-prev)))
-            value=safe_mean(window_tr)
-            if value is not None:
-                base_atrs.append(value)
-        base_atr=statistics.median(base_atrs) if base_atrs else None
+                        vals.append(abs(buy-sell)/bucket)
+                        used=buy=sell=0.0
+            return safe_mean(vals) if len(vals)>=20 else None
+        def atr_expansion():
+            true_ranges=[]
+            for j in range(i-13,i+1):
+                previous=candles[j-1]["close"]; bar=candles[j]
+                true_ranges.append(max(bar["high"]-bar["low"],
+                    abs(bar["high"]-previous),abs(bar["low"]-previous)))
+            current_atr=safe_mean(true_ranges)
+            baselines=[]
+            for j in range(max(14,i-119),i-13,6):
+                window=[]
+                for k in range(j-13,j+1):
+                    previous=candles[k-1]["close"]; bar=candles[k]
+                    window.append(max(bar["high"]-bar["low"],
+                        abs(bar["high"]-previous),abs(bar["low"]-previous)))
+                value=safe_mean(window)
+                if value is not None:
+                    baselines.append(value)
+            baseline=statistics.median(baselines) if baselines else None
+            return current_atr/baseline if current_atr is not None and baseline and baseline>0 else None
+
         values={
-          "large_trade_volume":sum(float(t[2])*float(t[3]) for t in rec
-             if threshold is not None and float(t[2])*float(t[3])>=threshold) if rec and threshold is not None else None,
-          "cvd":direction*(buy-sell) if rec else None,
-          "order_book_imbalance":direction*signed/gross if order_count and gross>0 else None,
-          "liquidity_pulling":direction*(cs-cb)/(cs+cb) if order_count and cs+cb>0 else None,
-          "buy_sell_volume_ratio":aligned/opposed if rec and opposed>0 else None,
-          "trade_count_delta":current_count-count_base if rec and count_base is not None else None,
-          "rvol":current_vol/base_vol if base_vol and base_vol>0 else None,
-          "open_interest_delta":None,
-          "vpin":vpin,
-          "atr_expansion":atr/base_atr if atr is not None and base_atr and base_atr>0 else None,
+            "large_trade_volume":calculate("large_trade_volume",large_trade_volume,errors),
+            "cvd":calculate("cvd",cvd,errors),
+            "order_book_imbalance":calculate("order_book_imbalance",order_book_imbalance,errors),
+            "liquidity_pulling":calculate("liquidity_pulling",liquidity_pulling,errors),
+            "buy_sell_volume_ratio":calculate("buy_sell_volume_ratio",buy_sell_volume_ratio,errors),
+            "trade_count_delta":calculate("trade_count_delta",trade_count_delta,errors),
+            "rvol":calculate("rvol",rvol,errors),
+            "open_interest_delta":None,
+            "vpin":calculate("vpin",vpin,errors),
+            "atr_expansion":calculate("atr_expansion",atr_expansion,errors),
         }
-        rows.append({"timestamp_ms":c["time"]+BAR,**values})
+        rows.append({"timestamp_ms":candle["time"]+BAR,**values,
+                     "indicator_errors":json.dumps(errors,ensure_ascii=False,sort_keys=True)})
     return rows
 
 def event_csv_path(event):
