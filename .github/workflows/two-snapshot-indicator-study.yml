@@ -2,6 +2,12 @@ name: Two-snapshot pump and dump indicator study
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/two-snapshot-indicator-study.yml"
+      - "research/run_compact_event_indicator_timeline.py"
+      - "research/run_motor3_shards.py"
   schedule:
     - cron: "45 2 * * *"
 
