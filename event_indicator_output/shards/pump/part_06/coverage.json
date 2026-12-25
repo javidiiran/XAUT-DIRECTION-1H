@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 13,
   "events_with_valid_two_snapshot_windows": 13,
   "events_with_two_snapshots_completed": 11,
@@ -8,26 +8,10 @@
   "records_total": 26,
   "records_remaining": 4,
   "persisted_event_files": 11,
-  "last_updated_utc": "2026-12-25T20:16:01.397069+00:00",
-  "current_event_id": "2026-12-20|PF_RIVERUSD|up|1797746400000",
-  "current_event_symbol": "PF_RIVERUSD",
-  "active_events": [
-    {
-      "event_id": "2026-12-16|PF_SOXLUSD|up|1797429600000",
-      "symbol": "PF_SOXLUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-12-01|PF_SYRUPUSD|up|1796148000000",
-      "symbol": "PF_SYRUPUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-12-20|PF_RIVERUSD|up|1797746400000",
-      "symbol": "PF_RIVERUSD",
-      "direction": "up"
-    }
-  ],
+  "last_updated_utc": "2026-12-25T20:16:02.646306+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
   "events_remaining": 2,
   "events_with_windows_downloaded": 11,
   "symbols_total": 13,
@@ -973,7 +957,8 @@
         "vpin": 0,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-16|PF_SOXLUSD|up|1797429600000": {
       "status": "queued_for_fetch",
