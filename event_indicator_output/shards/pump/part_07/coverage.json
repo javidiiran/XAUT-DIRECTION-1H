@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 5,
   "events_with_valid_two_snapshot_windows": 4,
   "events_with_two_snapshots_completed": 3,
@@ -8,7 +8,7 @@
   "records_total": 10,
   "records_remaining": 4,
   "persisted_event_files": 3,
-  "last_updated_utc": "2026-12-25T20:18:42.931796+00:00",
+  "last_updated_utc": "2026-12-25T20:18:49.968856+00:00",
   "current_event_id": "2026-12-12|PF_MONUSD|up|1797102000000",
   "current_event_symbol": "PF_MONUSD",
   "active_events": [
@@ -269,10 +269,12 @@
       "attempts_used": 1
     },
     "2026-12-12|PF_MONUSD|up|1797102000000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_MONUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     }
   }
 }
