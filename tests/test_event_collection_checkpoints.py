@@ -70,7 +70,7 @@ def test_all_events_get_first_pass_before_any_final_retry(capsys):
     assert errors == {}
     import json
     progress_lines = [line for line in capsys.readouterr().out.splitlines() if "LIVE_EVENT_RESULT" in line]
-    parsed = [json.loads(line) for line in progress_lines]
+    parsed = [json.loads(line.split(" ", 1)[1]) for line in progress_lines]
     first_pass = [x for x in parsed if x.get("LIVE_EVENT_RESULT") == "first-pass"]
     retry_pass = [x for x in parsed if x.get("LIVE_EVENT_RESULT") == "final-retry"]
     assert [x["events_finished_this_pass"] for x in first_pass] == [1, 2, 3]
