@@ -29,6 +29,15 @@ jobs:
       INDICATOR_OUTPUT: event_indicator_output
     steps:
       - uses: actions/checkout@v4
+      - name: Restore completed per-event two-snapshot checkpoints
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            event_indicator_output/pump/
+            event_indicator_output/dump/
+          key: pump-dump-snapshot-checkpoints-v2-${{ github.run_id }}
+          restore-keys: |
+            pump-dump-snapshot-checkpoints-v2-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -56,7 +65,16 @@ jobs:
           assert (root / "dump_indicator_analysis.csv").is_file()
           print(json.dumps({k: v for k, v in report.items() if k != "coverage"}, indent=2))
           PY
+      - name: Save per-event checkpoints for incomplete-event retry
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            event_indicator_output/pump/
+            event_indicator_output/dump/
+          key: pump-dump-snapshot-checkpoints-v2-${{ github.run_id }}
       - name: Upload compact per-event snapshots and direction-separated analyses
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pump-dump-two-snapshot-indicator-study
