@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 28,
   "events_with_valid_two_snapshot_windows": 28,
   "events_with_two_snapshots_completed": 16,
@@ -8,9 +8,9 @@
   "records_total": 56,
   "records_remaining": 24,
   "persisted_event_files": 16,
-  "last_updated_utc": "2026-12-25T20:55:40.385054+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T20:55:42.497759+00:00",
+  "current_event_id": "2026-12-15|PF_RIVERUSD|down|1797346800000",
+  "current_event_symbol": "PF_RIVERUSD",
   "active_events": [],
   "events_remaining": 12,
   "events_with_windows_downloaded": 16,
@@ -1483,10 +1483,12 @@
       "attempts_used": 1
     },
     "2026-12-15|PF_RIVERUSD|down|1797346800000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_RIVERUSD",
       "direction": "down",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-05|PF_ROSEUSD|down|1796425200000": {
       "status": "queued_for_fetch",
