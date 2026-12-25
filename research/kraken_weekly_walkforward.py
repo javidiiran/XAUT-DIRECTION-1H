@@ -1149,8 +1149,9 @@ def main():
                 "order_events":len(order_dedup),
                 "order_events_truncated":any(x["truncated"] for x in order_statuses)}
             trade_rows=list(dedup.values()); order_rows=list(order_dedup.values())
-            _checkpoint_save(_checkpoint_file(event_cache,symbol),{
-                "signature":signature,"trades":trade_rows,"orders":order_rows,"coverage":coverage_row})
+            if not coverage_row["truncated"] and not coverage_row["order_events_truncated"]:
+                _checkpoint_save(_checkpoint_file(event_cache,symbol),{
+                    "signature":signature,"trades":trade_rows,"orders":order_rows,"coverage":coverage_row})
             return symbol,trade_rows,order_rows,coverage_row,False
         event_cache_hits=0
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -1335,5 +1336,10 @@ def main():
             "controls":controls,
             "full_universe_volume_walk_forward":wf,"event_taker_flow_study":event_study,
             "execution_coverage":coverage},indent=2))
+        if not report["data_quality"]["complete"]:
+            raise RuntimeError(
+                "Research outputs were written, but source coverage is incomplete. "
+                "Inspect execution_coverage and universe.failures before treating findings as complete."
+            )
 
 if __name__=="__main__":main()
