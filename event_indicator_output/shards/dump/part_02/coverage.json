@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "collecting_indicator_windows",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 12,
   "events_with_valid_two_snapshot_windows": 12,
   "events_with_two_snapshots_completed": 0,
@@ -8,13 +8,29 @@
   "records_total": 24,
   "records_remaining": 24,
   "persisted_event_files": 0,
-  "last_updated_utc": "2026-12-25T20:43:38.389230+00:00",
+  "last_updated_utc": "2026-12-25T20:44:10.083176+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-05|PF_ATOMUSD|down|1796425200000",
+      "symbol": "PF_ATOMUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_CFXUSD|down|1796421600000",
+      "symbol": "PF_CFXUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-02|PF_APEUSD|down|1796234400000",
+      "symbol": "PF_APEUSD",
+      "direction": "down"
+    }
+  ],
   "events_remaining": 12,
   "events_with_windows_downloaded": 0,
-  "symbols_total": 0,
+  "symbols_total": 11,
   "symbols_fetched": 0,
   "progress_percent": 0.0,
   "pump_events_over_15pct": 0,
