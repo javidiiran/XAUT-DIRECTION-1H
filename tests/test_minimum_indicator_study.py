@@ -57,6 +57,20 @@ def test_complete_discovery_artifact_keeps_up_and_down_cases_separate():
             {"symbol": "PF_BUSD", "event_time_ms": 2_000, "tehran_date": "2026-12-02"}
         ],
         "matched_quiet_controls": [],
+        "event_windows": [
+            {
+                "event_id": "2026-12-01|PF_AUSD|up|1000",
+                "move_start_ms": 1000, "first_2pct_ms": 2000, "first_5pct_ms": 3000,
+                "window_start_ms": -3_599_000, "window_end_ms": 3000,
+                "fetch_start_ms": -176_399_000, "fetch_end_ms": 43_203_000,
+            },
+            {
+                "event_id": "2026-12-02|PF_BUSD|down|2000",
+                "move_start_ms": 2000, "first_2pct_ms": 3000, "first_5pct_ms": 4000,
+                "window_start_ms": -3_598_000, "window_end_ms": 4000,
+                "fetch_start_ms": -176_398_000, "fetch_end_ms": 43_204_000,
+            },
+        ],
     }
     events = load_events_strict(report)
     assert [(x["symbol"], x["direction"], x["sample_type"]) for x in events] == [
