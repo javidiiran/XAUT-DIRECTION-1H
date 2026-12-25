@@ -173,3 +173,62 @@ def test_collector_gap_validation_uses_defined_five_minute_interval(monkeypatch)
         include_raw_records=True,
     )
     assert result[4]["candle_gaps_over_5m"] == 0
+
+
+def test_shared_btc_collection_merges_overlapping_windows_and_fans_out(monkeypatch, tmp_path):
+    import json
+    from research import collect_event_bundle as events
+
+    monkeypatch.setattr(events, "OUT", tmp_path)
+    event_list = [
+        {"event_id": "e1", "symbol": "PF_A", "fetch_start_ms": 100,
+         "window_start_ms": 150, "move_start_ms": 160, "window_end_ms": 300,
+         "fetch_end_ms": 350},
+        {"event_id": "e2", "symbol": "PF_B", "fetch_start_ms": 200,
+         "window_start_ms": 250, "move_start_ms": 260, "window_end_ms": 400,
+         "fetch_end_ms": 450},
+    ]
+    calls = []
+
+    class DummyClient:
+        def __init__(self, *args, **kwargs): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+
+    monkeypatch.setattr(events.httpx, "Client", DummyClient)
+
+    def fake_fetch(client, symbol, kind, left, right):
+        calls.append((symbol, kind, left, right))
+        return ({left: {"metric": kind}}, {
+            "pages": 1, "points": 1, "truncated": False, "error": None,
+        })
+
+    monkeypatch.setattr(events.analytics, "fetch_analytics_series", fake_fetch)
+    monkeypatch.setattr(
+        events.micro, "fetch_btc_context",
+        lambda symbol, items: (
+            [{"event_id": item["event_id"], "timestamp_ms": item["fetch_start_ms"]}
+             for item in items],
+            {item["event_id"]: {"complete": True, "candles": 1, "gaps_over_5m": 0}
+             for item in items},
+        ),
+    )
+
+    first = events.prepare_shared_btc_checkpoints(event_list, "PF_XBTUSD")
+    assert first["shared_windows"] == 1
+    assert len(calls) == len(events.analytics.ANALYTICS_TYPES)
+    assert all(call[2:] == (100, 400) for call in calls)
+
+    for item in event_list:
+        cached = events.load_checkpoint(
+            events.event_checkpoint_path(item["event_id"]),
+            events._event_signature(item, "PF_XBTUSD"),
+        )
+        assert cached is not None
+        assert set(cached["btc_analytics"]) == set(events.analytics.ANALYTICS_TYPES)
+        assert cached["btc_ohlcv"]["coverage"][item["event_id"]]["complete"] is True
+        assert [row["event_id"] for row in cached["btc_ohlcv"]["rows"]] == [item["event_id"]]
+
+    second = events.prepare_shared_btc_checkpoints(event_list, "PF_XBTUSD")
+    assert len(calls) == len(events.analytics.ANALYTICS_TYPES)
+    assert second["metrics_complete"] == len(events.analytics.ANALYTICS_TYPES)
