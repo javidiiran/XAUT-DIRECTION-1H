@@ -251,10 +251,14 @@ def main():
         })
 
     windows_by_symbol = defaultdict(list)
+    btc_symbol = report.get("btc_contract")
     for event in events:
-        windows_by_symbol[event["symbol"]].append((
+        window = (
             int(event["fetch_start_ms"]), int(event["window_end_ms"]),
-        ))
+        )
+        windows_by_symbol[event["symbol"]].append(window)
+        if btc_symbol:
+            windows_by_symbol[btc_symbol].append(window)
 
     series_by_symbol = {}
     coverage = {}
@@ -328,6 +332,7 @@ def main():
 
     event_rows = []
     raw_rows = []
+    btc_context_rows = []
     for event in events:
         symbol = event["symbol"]
         data = series_by_symbol.get(symbol, {})
@@ -375,6 +380,35 @@ def main():
                 )
             event_rows.append(row)
 
+        if btc_symbol:
+            btc_data = series_by_symbol.get(btc_symbol, {})
+            for analytics_type in ANALYTICS_TYPES:
+                for ts, value in btc_data.get(analytics_type, {}).items():
+                    if start_ms <= ts <= end_ms and value is not None:
+                        group = next(
+                            name for name, types in GROUPS.items()
+                            if analytics_type in types
+                        )
+                        btc_context_rows.append({
+                            "event_id": event["event_id"],
+                            "event_symbol": event["symbol"],
+                            "sample_type": event.get("sample_type", "case"),
+                            "direction": event["direction"],
+                            "btc_symbol": btc_symbol,
+                            "timestamp_ms": ts,
+                            "timestamp_tehran": tehran_iso(ts),
+                            "phase": (
+                                "baseline_48h" if ts < int(event["window_start_ms"])
+                                else "pre_move_context_1h" if ts < move_start_ms
+                                else "early_move_0p5_to_5pct"
+                            ),
+                            "group": group,
+                            "analytics_type": analytics_type,
+                            "raw_value_json": json.dumps(
+                                value, separators=(",", ":"), allow_nan=False
+                            ),
+                        })
+
     event_summary = []
     for event in events:
         event_summary.append({
@@ -389,6 +423,7 @@ def main():
     write_csv(OUT / "event_windows.csv", event_summary)
     write_csv(OUT / "four_group_timestamped_timeline.csv", event_rows)
     write_csv(OUT / "four_group_raw_analytics_long.csv", raw_rows)
+    write_csv(OUT / "btc_context_raw_analytics_long.csv", btc_context_rows)
 
     missing_metrics = {}
     for event in events:
@@ -407,8 +442,24 @@ def main():
         if absent:
             missing_metrics[event["event_id"]] = absent
 
+    btc_missing_metrics = {}
+    if btc_symbol:
+        btc_state = coverage.get(btc_symbol, {})
+        btc_values = series_by_symbol.get(btc_symbol, {})
+        for event in events:
+            left, right = int(event["fetch_start_ms"]), int(event["window_end_ms"])
+            absent = [
+                kind for kind in ANALYTICS_TYPES
+                if not isinstance(btc_state.get(kind), dict)
+                or btc_state[kind].get("error")
+                or btc_state[kind].get("truncated")
+                or not any(left <= ts <= right for ts in btc_values.get(kind, {}))
+            ]
+            if absent:
+                btc_missing_metrics[event["event_id"]] = absent
+
     coverage_report = {
-        "collection_status": "complete" if not missing_metrics else "incomplete",
+        "collection_status": "complete" if not missing_metrics and not btc_missing_metrics else "incomplete",
         "study_days": report.get("study_days"),
         "daily_event_threshold_pct": report.get("daily_event_threshold_pct"),
         "event_count": len(events),
@@ -424,6 +475,8 @@ def main():
         "groups": {key: list(value) for key, value in GROUPS.items()},
         "analytics_coverage": coverage,
         "events_with_missing_metrics": missing_metrics,
+        "btc_context_missing_metrics": btc_missing_metrics,
+        "btc_context_symbol": btc_symbol,
         "analysis_performed": False,
         "indicator_weights_or_scores_applied": False,
         "limitations": [
@@ -455,11 +508,12 @@ def main():
     print(json.dumps({
         "events": len(events), "symbols": len(symbols),
         "timeline_rows": len(event_rows), "raw_analytics_rows": len(raw_rows),
+        "btc_context_raw_rows": len(btc_context_rows),
         "events_with_missing_metrics": len(missing_metrics),
         "output": str(OUT),
     }, indent=2), flush=True)
 
-    if missing_metrics:
+    if missing_metrics or btc_missing_metrics:
         raise RuntimeError(
             "Four-group raw analytics coverage is incomplete. Partial files were "
             "preserved; inspect four_group_coverage.json before analysis."
