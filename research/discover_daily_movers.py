@@ -261,31 +261,42 @@ def find_early_window(case, candles):
         x for x in candles
         if int(case["day_start_ms"]) <= int(x["time"]) < int(case["day_end_ms"])
     ]
-    start = first_two = first_three = first_five = None
+    start = None
     for bar in day_rows:
         extreme = float(bar["high"] if sign > 0 else bar["low"])
         excursion = sign * (extreme / day_open - 1) * 100
-        if start is None and excursion >= 0.5:
+        if excursion >= 0.5:
             start = bar
-        if start is not None and first_two is None and excursion >= 2.0:
-            first_two = bar
-        if start is not None and first_three is None and excursion >= 3.0:
-            first_three = bar
-        if start is not None and excursion >= 3.0:
-            first_five = bar
             break
-    if start is None or first_three is None:
+    if start is None:
+        return None
+
+    # Anchor the 3% endpoint to the opening price of the first 5m bar
+    # that begins the main move, not to the Tehran-day open.
+    anchor_price = float(start["open"])
+    if anchor_price <= 0:
+        return None
+    first_three = None
+    for bar in day_rows:
+        if int(bar["time"]) < int(start["time"]):
+            continue
+        extreme = float(bar["high"] if sign > 0 else bar["low"])
+        excursion = sign * (extreme / anchor_price - 1) * 100
+        if excursion >= 3.0:
+            first_three = bar
+            break
+    if first_three is None:
         return None
     start_ms = int(start["time"])
-    two_ms = int(first_two["time"]) if first_two else int(first_five["time"])
     three_ms = int(first_three["time"])
     return {
-        "move_start_ms": start_ms, "first_2pct_ms": two_ms,
+        "move_start_ms": start_ms,
+        "move_anchor_price": anchor_price,
         "first_3pct_ms": three_ms,
         "window_start_ms": start_ms - PRE_MOVE_MS,
         "window_end_ms": three_ms,
         "fetch_start_ms": start_ms - PRE_MOVE_MS - WARMUP_MS,
-        "fetch_end_ms": three_ms + POST_MOVE_MS,
+        "fetch_end_ms": three_ms,
         "move_duration_minutes": round((three_ms - start_ms) / 60_000, 2),
         "intrabar_order_ambiguous": start_ms == three_ms,
     }
