@@ -274,11 +274,33 @@ def main():
                         values, state = fetch_analytics_series(
                             client, symbol, analytics_type, left, right,
                         )
+                        if analytics_type == "funding" and not values:
+                            raise RuntimeError("charts funding endpoint returned no points")
                         result[analytics_type].update(values)
                         status[analytics_type]["pages"] += state["pages"]
                         status[analytics_type]["points"] = len(result[analytics_type])
                         status[analytics_type]["truncated"] |= state["truncated"]
                     except Exception as exc:
+                        if analytics_type == "funding":
+                            try:
+                                payload = request_json(
+                                    client,
+                                    "https://futures.kraken.com/derivatives/api/v3/historical-funding-rates",
+                                    {"symbol": symbol},
+                                )
+                                fallback = unpack_funding_history(payload, left, right)
+                                if not fallback:
+                                    raise RuntimeError("historical funding fallback returned no points")
+                                result[analytics_type].update(fallback)
+                                status[analytics_type]["pages"] += 1
+                                status[analytics_type]["points"] = len(result[analytics_type])
+                                status[analytics_type]["source"] = "historical-funding-rates-fallback"
+                                status[analytics_type]["error"] = None
+                                continue
+                            except Exception as fallback_exc:
+                                exc = RuntimeError(
+                                    f"charts funding failed ({exc}); historical fallback failed ({fallback_exc})"
+                                )
                         previous = status[analytics_type]["error"]
                         message = f"{type(exc).__name__}: {exc}"
                         status[analytics_type]["error"] = (
