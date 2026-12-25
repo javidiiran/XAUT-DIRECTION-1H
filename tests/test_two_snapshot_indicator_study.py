@@ -107,3 +107,26 @@ def test_spot_hourly_snapshot_uses_only_completed_bars_and_marks_missing_microst
     assert result["atr_expansion"] is not None
     assert all(result[name] is None for name in NAMES if name not in
                ("trade_count_delta", "rvol", "atr_expansion"))
+
+
+
+def test_one_indicator_calculation_failure_does_not_discard_other_indicators():
+    import json
+    from research.run_compact_event_indicator_timeline import BAR, features
+
+    candles = []
+    for i in range(121):
+        close = 100.0 + i * 0.01
+        candles.append({
+            "time": i * BAR, "open": close - 0.01,
+            "high": close + 0.02, "low": close - 0.02,
+            "close": close, "volume": 10.0,
+        })
+    candles[-1]["volume"] = "bad-volume"
+    rows = features(candles, [], [], 1)
+    assert len(rows) == 1
+    assert rows[0]["rvol"] is None
+    assert rows[0]["atr_expansion"] is not None
+    errors = json.loads(rows[0]["indicator_errors"])
+    assert "rvol" in errors
+    assert "atr_expansion" not in errors
