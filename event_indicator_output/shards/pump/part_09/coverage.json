@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 16,
   "events_with_valid_two_snapshot_windows": 16,
   "events_with_two_snapshots_completed": 12,
@@ -8,9 +8,9 @@
   "records_total": 32,
   "records_remaining": 8,
   "persisted_event_files": 12,
-  "last_updated_utc": "2026-12-25T20:29:24.703059+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T20:29:26.000554+00:00",
+  "current_event_id": "2026-12-20|PF_STRKUSD|up|1797750000000",
+  "current_event_symbol": "PF_STRKUSD",
   "active_events": [
     {
       "event_id": "2026-12-22|PF_ZECUSD|up|1797969600000",
@@ -1131,10 +1131,12 @@
       "attempts_used": 1
     },
     "2026-12-20|PF_STRKUSD|up|1797750000000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_STRKUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-06|PF_XMRUSD|up|1796547600000": {
       "status": "queued_for_fetch",
