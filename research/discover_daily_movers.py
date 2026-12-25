@@ -103,8 +103,8 @@ def _control_day_context(control, data):
         return None
     return {
         "daily_open": float(rows[0]["open"]),
-        "day_start_ms": int(rows[0]["time"]),
-        "day_end_ms": int(rows[-1]["time"]) + BAR_MS,
+        "day_start_ms": start,
+        "day_end_ms": end,
     }
 
 
@@ -237,6 +237,8 @@ def main():
         enriched_controls.append({
             **control, **context,
             "event_id": event_id, "sample_type": "control",
+            "direction": control["matched_case_direction"],
+            "tehran_date": control["matched_tehran_date"],
             "event_time_ms": int(control["matched_event_time_ms"]),
             "move_start_ms": control_start,
             "first_2pct_ms": control_two,
@@ -266,6 +268,38 @@ def main():
         )
 
     all_events = valid_cases + enriched_controls
+
+    # Fetch only missing warm-up/forward extensions for selected case/control symbols.
+    extensions = {}
+    for event in all_events:
+        symbol = event["symbol"]
+        left = int(event["fetch_start_ms"])
+        right = int(event["fetch_end_ms"])
+        current = extensions.setdefault(symbol, [left, right])
+        current[0] = min(current[0], left)
+        current[1] = max(current[1], right)
+
+    def fetch_extension(symbol, left, right):
+        rows = []
+        with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), headers=core.HEADERS) as client:
+            if left < fetch_start_ms:
+                rows.extend(core.fetch_candles(client, symbol, left // 1000, fetch_start_ms // 1000))
+            if right > end_ms:
+                rows.extend(core.fetch_candles(client, symbol, end_ms // 1000, right // 1000))
+        return symbol, rows
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        jobs = {
+            pool.submit(fetch_extension, symbol, bounds[0], bounds[1]): symbol
+            for symbol, bounds in extensions.items()
+            if bounds[0] < fetch_start_ms or bounds[1] > end_ms
+        }
+        for future in as_completed(jobs):
+            symbol, extra = future.result()
+            merged = {int(row["time"]): row for row in data.get(symbol, [])}
+            merged.update({int(row["time"]): row for row in extra})
+            data[symbol] = sorted(merged.values(), key=lambda row: int(row["time"]))
+
     report = {
         "study_days": days,
         "window_utc": {
@@ -286,6 +320,7 @@ def main():
         "daily_all_down_cases": downs,
         "matched_quiet_controls": enriched_controls,
         "event_windows": all_events,
+        "event_timeline_rows": len(timeline_rows),
         "event_window_counts": {
             "up_cases": len(ups), "down_cases": len(downs),
             "matched_controls": len(enriched_controls),
@@ -318,24 +353,31 @@ def main():
     write_csv(OUT / "daily_all_cases.csv", valid_cases)
     write_csv(OUT / "event_windows.csv", all_events)
 
-    # Persist only selected event/control symbol-days, not the full universe.
-    event_days = {
-        (row["symbol"], row.get("tehran_date") or row.get("matched_tehran_date"))
-        for row in all_events
-    }
+    # Persist only exact selected case/control windows, including baseline and forward outcomes.
     timeline_rows = []
-    for symbol, day in sorted(event_days):
-        if not day:
-            continue
+    for event in all_events:
+        symbol = event["symbol"]
+        left, right = int(event["fetch_start_ms"]), int(event["fetch_end_ms"])
+        move_start = int(event["move_start_ms"])
+        move_end = int(event["first_5pct_ms"])
         for bar in data.get(symbol, []):
-            local_day = datetime.fromtimestamp(bar["time"] / 1000, TEHRAN).date().isoformat()
-            if local_day == day:
-                timeline_rows.append({
-                    "symbol": symbol, "tehran_date": day,
-                    "time": bar["time"], "open": bar["open"],
-                    "high": bar["high"], "low": bar["low"],
-                    "close": bar["close"], "volume": bar["volume"],
-                })
+            ts = int(bar["time"])
+            if not left <= ts <= right:
+                continue
+            phase = (
+                "pre_move_warmup" if ts < int(event["window_start_ms"])
+                else "pre_move_context" if ts < move_start
+                else "early_move_0p5_to_5pct" if ts <= move_end
+                else "forward_outcome_12h"
+            )
+            timeline_rows.append({
+                "event_id": event["event_id"], "sample_type": event["sample_type"],
+                "symbol": symbol, "tehran_date": event["tehran_date"],
+                "direction": event["direction"], "timestamp_ms": ts,
+                "time": ts, "phase": phase,
+                "open": bar["open"], "high": bar["high"], "low": bar["low"],
+                "close": bar["close"], "volume": bar["volume"],
+            })
     write_csv(OUT / "daily_event_timeline.csv", timeline_rows)
     (OUT / "discovery_method.md").write_text(
         "# Kraken 30-day targeted discovery\n\n"
@@ -344,10 +386,10 @@ def main():
         f"- Daily movers >=15%: up={len(ups)}, down={len(downs)}\n"
         f"- Matched quiet controls: {len(enriched_controls)}\n"
         "- Full-universe 5m candles were used in memory for discovery and were not saved.\n"
-        "- Only selected event/control windows are passed to the indicator stage.\n"
+        "- Only selected case/control windows are persisted, with exact event IDs.\n"
         "- Each case window is the first 0.5% directional touch through the first 5% touch.\n"
-        "- One hour of pre-move context, 48h indicator warm-up, and 12h forward labels are collected.\n"
-        "- Raw trade/order events are not included in the output artifact; only 5m aggregated features are saved.\n",
+        "- One hour of pre-move context, 48h warm-up, and 12h forward OHLCV outcome are included.\n"
+        "- No indicator scoring, ranking, weighting, or pattern analysis is performed in this collection stage.\n",
         encoding="utf-8",
     )
     print(json.dumps({
