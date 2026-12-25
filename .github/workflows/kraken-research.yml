@@ -47,7 +47,7 @@ jobs:
         id: analytics
         if: steps.discovery.outcome == 'success'
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 240
         run: python -u research/collect_event_bundle.py
       - name: Save event-level checkpoints for the next run
         if: always()
