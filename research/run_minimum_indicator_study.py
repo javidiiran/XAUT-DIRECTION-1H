@@ -86,26 +86,33 @@ def fetch_open_interest_series(client, symbol, windows):
     merged = base.merge_windows(windows)
     if not merged:
         return {}, {"points": 0, "error": "no event windows"}
-    start_s = min(x[0] for x in merged) // 1000
-    end_s = max(x[1] for x in merged) // 1000
     url = (
         "https://futures.kraken.com/api/charts/v1/analytics/"
         + quote(symbol, safe="_") + "/open-interest"
     )
-    try:
-        payload = base.core.request_json(
-            client, url,
-            {"since": int(start_s), "to": int(end_s), "interval": 3600, "count": 2000},
-        )
-        parsed, more = parse_open_interest_payload(payload)
-        if more:
-            # The requested 30-day window should fit within the 2,000-point
-            # hourly history cap; retain explicit coverage if Kraken says otherwise.
-            return parsed, {"points": len(parsed), "more": True, "error": "OI history exceeded one response"}
-        return parsed, {"points": len(parsed), "more": False}
-    except Exception as exc:
-        return {}, {"points": 0, "error": f"{type(exc).__name__}: {exc}"}
-
+    parsed_all = {}
+    errors = []
+    more_any = False
+    requests = 0
+    for left, right in merged:
+        try:
+            payload = base.core.request_json(
+                client, url,
+                {"since": int(left // 1000), "to": int(right // 1000),
+                 "interval": 3600, "count": 2000},
+            )
+            parsed, more = parse_open_interest_payload(payload)
+            parsed_all.update(parsed)
+            requests += 1
+            more_any = more_any or more
+            if more:
+                errors.append(f"OI history truncated for {left}-{right}")
+        except Exception as exc:
+            errors.append(f"{left}-{right}: {type(exc).__name__}: {exc}")
+    return parsed_all, {
+        "points": len(parsed_all), "more": more_any, "requests": requests,
+        "error": "; ".join(errors) if errors else None,
+    }
 
 def hour_values_with_oi(candles, trade_bins, order_bins, end_idx, direction):
     values = ORIGINAL_HOUR_VALUES(candles, trade_bins, order_bins, end_idx, direction)
@@ -171,13 +178,17 @@ def _collect_with_split(fetcher, start_ms, end_ms, symbol, kind):
     return left_rows + right_rows, combined, left_bad + right_bad
 
 
-def fetch_symbol_data_complete(symbol, windows):
+def fetch_symbol_data_complete(symbol, windows, trade_windows=None):
     candles = {}
     trades = []
     orders = []
+    trade_windows = windows if trade_windows is None else trade_windows
     status = {
+        "candle_windows": len(base.merge_windows(windows)),
+        "trade_order_windows": len(base.merge_windows(trade_windows)),
         "execution_pages": 0, "execution_trades": 0, "execution_truncated": False,
         "order_pages": 0, "order_events": 0, "order_truncated": False,
+        "candle_points": 0, "candle_gaps_over_5m": 0,
         "chunks": 0, "split_retries": 0, "failed_chunks": [],
     }
     core = base.core
@@ -191,7 +202,13 @@ def fetch_symbol_data_complete(symbol, windows):
                 )
                 for row in candle_rows:
                     candles[row["time"]] = row
+                status["chunks"] += 1
+                cursor = chunk_end
 
+        for left, right in base.merge_windows(trade_windows):
+            cursor = left
+            while cursor < right:
+                chunk_end = min(cursor + CHUNK_MS, right)
                 trows, ts, tbad = _collect_with_split(
                     lambda sym, a, b: core.fetch_executions(client, sym, a, b),
                     cursor, chunk_end, symbol, "executions",
@@ -214,13 +231,19 @@ def fetch_symbol_data_complete(symbol, windows):
                 cursor = chunk_end
                 time.sleep(0.02)
 
-        oi_series, oi_status = fetch_open_interest_series(client, symbol, windows)
+        oi_series, oi_status = fetch_open_interest_series(client, symbol, trade_windows)
         OI_BY_SYMBOL[symbol] = oi_series
         status["open_interest_points"] = len(oi_series)
         status["open_interest_more"] = oi_status.get("more", False)
         if oi_status.get("error"):
             status["open_interest_error"] = oi_status["error"]
 
+    ordered_candles = sorted(candles.values(), key=lambda x: x["time"])
+    status["candle_points"] = len(ordered_candles)
+    status["candle_gaps_over_5m"] = sum(
+        1 for a, b in zip(ordered_candles, ordered_candles[1:])
+        if b["time"] - a["time"] > BAR_MS
+    )
     if status["failed_chunks"]:
         status["excluded_reason"] = "historical executions/order events remained truncated after 15-minute splitting"
         return symbol, [], {}, {}, status
@@ -228,13 +251,11 @@ def fetch_symbol_data_complete(symbol, windows):
     trade_dedup = {(x[0], x[1], x[2], x[3]): x for x in trades}
     order_dedup = {(x[0], x[1], x[2], x[3], x[4]): x for x in orders}
     return (
-        symbol,
-        sorted(candles.values(), key=lambda x: x["time"]),
+        symbol, ordered_candles,
         base.aggregate_trades(list(trade_dedup.values())),
         base.aggregate_orders(list(order_dedup.values())),
         status,
     )
-
 
 def early_row(row):
     stage = row.get("initial_move_stage")
