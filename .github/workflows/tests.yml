@@ -15,6 +15,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
+      - run: python -m py_compile research/run_compact_event_indicator_timeline.py research/run_motor3_shards.py
       - run: pytest -q
       - run: docker build -t xaut-direction-scanner:test .
       - run: cp .env.example .env && docker compose config -q
