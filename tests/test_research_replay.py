@@ -276,3 +276,39 @@ def test_select_case_control_includes_intraday_15_percent_wicks_even_if_close_re
     assert dump["daily_close_return_pct"] == 0.0
     assert spike["intraday_threshold_crossing_pct"] >= 15.0
     assert dump["intraday_threshold_crossing_pct"] <= -15.0
+
+
+
+def test_replay_index_returns_only_requested_symbol_direction_and_time_window():
+    from research.kraken_weekly_walkforward import _build_replay_index, _replay_window
+    replay=[
+        {"symbol":"PF_A","direction":"up","timestamp_ms":100},
+        {"symbol":"PF_A","direction":"up","timestamp_ms":200},
+        {"symbol":"PF_A","direction":"down","timestamp_ms":150},
+        {"symbol":"PF_B","direction":"up","timestamp_ms":175},
+    ]
+    index=_build_replay_index(replay)
+    rows=_replay_window(index,"PF_A","up",100,200)
+    assert [x["timestamp_ms"] for x in rows]==[100]
+    assert _replay_window(index,"PF_MISSING","up",0,300)==[]
+
+
+def test_feature_ranking_skips_unestimable_effect_without_crashing():
+    cases=[]
+    controls=[]
+    replay=[]
+    for i in range(5):
+        ts=12*3600000
+        cases.append({"symbol":f"PF_CASE{i}","event_direction":"up","event_time_ms":ts})
+        controls.append({"symbol":f"PF_CTRL{i}","matched_case_direction":"up",
+                         "matched_event_time_ms":ts})
+        replay.append({"symbol":f"PF_CASE{i}","direction":"up","timestamp_ms":ts-300000,
+                       "initial_move_stage":"0_2pct","activity_score":0.5})
+        replay.append({"symbol":f"PF_CTRL{i}","direction":"up","timestamp_ms":ts-300000,
+                       "initial_move_stage":"0_2pct","activity_score":0.5})
+    rows=compare_pre_move_features(cases,controls,replay)
+    activity=next(x for x in rows if x["direction"]=="up" and x["stage"]=="0_2pct"
+                  and x["feature"]=="activity_score")
+    assert activity["research_status"]=="exploratory_small_sample"
+    assert activity["robust_effect_size"] is None
+    assert activity["candidate_rank"] is None
