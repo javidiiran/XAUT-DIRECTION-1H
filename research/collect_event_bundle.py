@@ -13,10 +13,16 @@ import gzip
 import hashlib
 import json
 import os
+import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import httpx
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from research import kraken_four_group_event_timeline as analytics
 from research import collect_microstructure_raw as micro
@@ -26,6 +32,15 @@ OUT = Path(os.getenv("EVENT_OUTPUT", "event_collection_output"))
 FOUR = Path(os.getenv("FOUR_GROUP_OUTPUT", "four_group_event_output"))
 RAW = Path(os.getenv("MICROSTRUCTURE_OUTPUT", "microstructure_raw_output"))
 VERSION = 2
+_MICRO_LOCKS = {}
+_MICRO_LOCKS_GUARD = threading.Lock()
+
+
+def _micro_lock_for_symbol(symbol):
+    # The legacy collector stores OI in a process-global symbol dictionary.
+    # Serialize same-symbol event windows so concurrent events cannot mix OI.
+    with _MICRO_LOCKS_GUARD:
+        return _MICRO_LOCKS.setdefault(symbol, threading.Lock())
 
 
 def _safe_id(event_id: str) -> str:
@@ -147,15 +162,16 @@ def collect_event(event, btc_symbol):
     # checkpoint directory, so same-symbol events never collide.
     if cached.get("microstructure") is None or cached["microstructure"].get("status", {}).get("partitions_failed", 0) > 0:
         micro_root = OUT / "checkpoints" / _safe_id(event_id) / "micro"
-        result = micro._fetch_symbol_with_checkpoint(
-            event["symbol"],
-            [(int(event["fetch_start_ms"]), int(event["fetch_end_ms"]))],
-            [(int(event["window_start_ms"]), int(event["window_end_ms"]))],
-            [(int(event["fetch_start_ms"]), int(event["window_end_ms"]))],
-            checkpoint_root=micro_root,
-        )
-        key, candles, trades, orders, status, raw_trades, raw_orders = result
-        oi = status.pop("_oi_series", {})
+        with _micro_lock_for_symbol(event["symbol"]):
+            result = micro._fetch_symbol_with_checkpoint(
+                event["symbol"],
+                [(int(event["fetch_start_ms"]), int(event["fetch_end_ms"]))],
+                [(int(event["window_start_ms"]), int(event["window_end_ms"]))],
+                [(int(event["fetch_start_ms"]), int(event["window_end_ms"]))],
+                checkpoint_root=micro_root,
+            )
+            key, candles, trades, orders, status, raw_trades, raw_orders = result
+            oi = status.pop("_oi_series", {})
         cached["microstructure"] = {
             "candles": candles, "trades": {str(k): v for k, v in trades.items()},
             "orders": {str(k): v for k, v in orders.items()},
@@ -302,6 +318,7 @@ def collect_events_two_pass(events, btc_symbol, max_workers=4, collector_fn=None
                 try:
                     payload = future.result()
                     results[event_id] = payload
+                    errors.pop(event_id, None)
                     if not payload.get("complete", False):
                         deferred.append(event)
                     print(
@@ -323,12 +340,7 @@ def collect_events_two_pass(events, btc_symbol, max_workers=4, collector_fn=None
     deferred_ids = [event["event_id"] for event in retry_events]
     if retry_events:
         print("deferred events for final retry: " + json.dumps(deferred_ids), flush=True)
-        prior_errors = dict(errors)
-        errors = {}
         run_pass(retry_events, "final-retry")
-        for event_id, message in prior_errors.items():
-            if event_id not in results:
-                errors.setdefault(event_id, message)
     return results, errors, deferred_ids
 
 
