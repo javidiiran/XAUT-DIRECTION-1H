@@ -71,6 +71,7 @@ jobs:
               "research_output/daily_all_cases.csv",
               "research_output/event_windows.csv",
               "research_output/universe_coverage.csv",
+              "research_output/universe_1h_ohlcv.csv.gz",
               "research_output/discovery_method.md",
               "four_group_event_output/event_windows.csv",
               "four_group_event_output/four_group_timestamped_timeline.csv",
