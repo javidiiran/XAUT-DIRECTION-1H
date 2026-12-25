@@ -145,7 +145,7 @@ def collect_event(event, btc_symbol):
 
     # The existing partition collector is scoped beneath this event's
     # checkpoint directory, so same-symbol events never collide.
-    if cached.get("microstructure") is None:
+    if cached.get("microstructure") is None or cached["microstructure"].get("status", {}).get("partitions_failed", 0) > 0:
         micro_root = OUT / "checkpoints" / _safe_id(event_id) / "micro"
         result = micro._fetch_symbol_with_checkpoint(
             event["symbol"],
@@ -164,7 +164,7 @@ def collect_event(event, btc_symbol):
         }
         save_checkpoint(path, cached)
 
-    if cached.get("btc_ohlcv") is None:
+    if cached.get("btc_ohlcv") is None or not all(x.get("complete") for x in cached["btc_ohlcv"].get("coverage", {}).values()):
         rows, coverage = micro.fetch_btc_context(btc_symbol, [event]) if btc_symbol else ([], {})
         cached["btc_ohlcv"] = {"rows": rows, "coverage": coverage}
         save_checkpoint(path, cached)
@@ -352,6 +352,7 @@ def main():
         and event_coverage.get(e["event_id"], {}).get("btc_ohlcv_complete")
         for e in events
     )
+    write_csv(FOUR / "event_windows.csv", events)
     (FOUR / "four_group_coverage.json").write_text(json.dumps({
         "collection_status": "complete" if analytics_complete else "incomplete",
         "event_count": len(events), "case_count": sum(e.get("sample_type") == "case" for e in events),
