@@ -46,14 +46,21 @@ jobs:
         if: steps.discovery.outcome == 'success'
         continue-on-error: true
         run: python -u research/kraken_four_group_event_timeline.py
-      - name: Collect 5m OHLCV, trade distributions, order events, and OI
-        id: microstructure
+      - name: Collect 5m OHLCV, trades, order events, and OI (attempt 1)
+        id: microstructure_attempt1
         if: steps.discovery.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 120
+        run: python -u research/collect_microstructure_raw.py
+      - name: Resume incomplete symbols from checkpoints (attempt 2)
+        id: microstructure_attempt2
+        if: steps.discovery.outcome == 'success' && steps.microstructure_attempt1.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 120
         run: python -u research/collect_microstructure_raw.py
       - name: Validate and index the complete raw dataset package
         id: package
-        if: steps.discovery.outcome == 'success' && steps.analytics.outcome == 'success' && steps.microstructure.outcome == 'success'
+        if: steps.discovery.outcome == 'success' && steps.analytics.outcome == 'success' && (steps.microstructure_attempt1.outcome == 'success' || steps.microstructure_attempt2.outcome == 'success')
         run: |
           python - <<'PY'
           import hashlib, json, os
@@ -139,7 +146,7 @@ jobs:
         run: |
           test "${{ steps.discovery.outcome }}" = "success"
           test "${{ steps.analytics.outcome }}" = "success"
-          test "${{ steps.microstructure.outcome }}" = "success"
+          test "${{ steps.microstructure_attempt1.outcome == 'success' || steps.microstructure_attempt2.outcome == 'success' }}" = "true"
           test "${{ steps.package.outcome }}" = "success"
           python - <<'PY'
           import json
