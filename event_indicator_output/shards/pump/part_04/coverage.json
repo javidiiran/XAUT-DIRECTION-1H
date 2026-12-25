@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 19,
   "events_with_valid_two_snapshot_windows": 19,
   "events_with_two_snapshots_completed": 18,
@@ -8,10 +8,16 @@
   "records_total": 38,
   "records_remaining": 2,
   "persisted_event_files": 18,
-  "last_updated_utc": "2026-12-25T19:35:11.637765+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
-  "active_events": [],
+  "last_updated_utc": "2026-12-25T19:35:43.299624+00:00",
+  "current_event_id": "2026-12-19|PF_XBTUSD|up|1797642000000",
+  "current_event_symbol": "PF_XBTUSD",
+  "active_events": [
+    {
+      "event_id": "2026-12-19|PF_XBTUSD|up|1797642000000",
+      "symbol": "PF_XBTUSD",
+      "direction": "up"
+    }
+  ],
   "events_remaining": 1,
   "events_with_windows_downloaded": 18,
   "symbols_total": 17,
