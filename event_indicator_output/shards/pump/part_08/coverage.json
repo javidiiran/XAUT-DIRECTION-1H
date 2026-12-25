@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 16,
   "events_with_valid_two_snapshot_windows": 16,
   "events_with_two_snapshots_completed": 15,
@@ -8,9 +8,9 @@
   "records_total": 32,
   "records_remaining": 2,
   "persisted_event_files": 15,
-  "last_updated_utc": "2026-12-25T20:24:24.484602+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T20:24:54.618986+00:00",
+  "current_event_id": "2026-12-08|PF_ZKUSD|up|1796702400000",
+  "current_event_symbol": "PF_ZKUSD",
   "active_events": [],
   "events_remaining": 1,
   "events_with_windows_downloaded": 15,
@@ -1391,10 +1391,12 @@
       "attempts_used": 1
     },
     "2026-12-08|PF_ZKUSD|up|1796702400000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_ZKUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     }
   }
 }
