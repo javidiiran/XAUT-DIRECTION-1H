@@ -8,6 +8,7 @@ quiet controls and BTC. Historical L2/OI are explicitly marked unavailable.
 from __future__ import annotations
 import csv, json, math, os, statistics, time, sqlite3
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -666,6 +667,25 @@ def stage_analysis(rows, signal):
     return result
 
 
+def _build_replay_index(replay):
+    """Index replay rows once so each event reads only its own symbol/time window."""
+    grouped={}
+    for row in replay:
+        grouped.setdefault((row["symbol"],row["direction"]),[]).append(row)
+    index={}
+    for key,rows in grouped.items():
+        rows.sort(key=lambda x:x["timestamp_ms"])
+        index[key]=([x["timestamp_ms"] for x in rows],rows)
+    return index
+
+
+def _replay_window(index,symbol,direction,start_ms,end_ms):
+    item=index.get((symbol,direction))
+    if item is None:return []
+    times,rows=item
+    return rows[bisect_left(times,start_ms):bisect_left(times,end_ms)]
+
+
 def daily_top_five_leadup(cases, replay):
     """Summarize as-of indicator states before the threshold crossing for all daily cases."""
     fields=("activity_score","relative_volume_1h","relative_volume_7h",
@@ -677,14 +697,15 @@ def daily_top_five_leadup(cases, replay):
             "order_event_notional","order_placement_count","order_cancellation_count",
             "btc_return_1h","btc_return_4h","relative_strength_residual_1h",
             "btc_relative_volume_1h")
+    index=_build_replay_index(replay)
     output=[]
     for case in cases:
         event_time=case["event_time_ms"]; direction=case["event_direction"]
-        observations=[x for x in replay if x["symbol"]==case["symbol"]
-            and x["direction"]==direction
-            and event_time-12*3600000<=x["timestamp_ms"]<event_time]
+        observations=_replay_window(index,case["symbol"],direction,event_time-12*3600000,event_time)
+        by_stage={}
+        for x in observations:by_stage.setdefault(x.get("initial_move_stage"),[]).append(x)
         for stage in ("counter_move","0_2pct","2_5pct","over_5pct"):
-            subset=[x for x in observations if x.get("initial_move_stage")==stage]
+            subset=by_stage.get(stage,[])
             row={"tehran_date":case["tehran_date"],"symbol":case["symbol"],
                  "direction":direction,"event_time_ms":event_time,
                  "stage":stage,"observations":len(subset),
@@ -709,6 +730,7 @@ def compare_pre_move_features(cases,controls,replay):
         "order_placement_count","order_cancellation_count",
         "btc_return_1h","btc_return_4h","relative_strength_residual_1h",
         "btc_relative_volume_1h")
+    index=_build_replay_index(replay)
     output=[]
     for direction in ("up","down"):
         for stage in ("counter_move","0_2pct","2_5pct"):
@@ -717,18 +739,16 @@ def compare_pre_move_features(cases,controls,replay):
             for case in cases:
                 if case["event_direction"]!=direction:continue
                 t=case["event_time_ms"]
-                obs=[x for x in replay if x["symbol"]==case["symbol"]
-                    and x["direction"]==direction and t-12*3600000<=x["timestamp_ms"]<t
-                    and x.get("initial_move_stage")==stage]
+                obs=[x for x in _replay_window(index,case["symbol"],direction,t-12*3600000,t)
+                     if x.get("initial_move_stage")==stage]
                 for field in fields:
                     vals=[float(x[field]) for x in obs if isinstance(x.get(field),(int,float))]
                     if vals:case_values[field].append(median(vals))
             for control in controls:
                 if control["matched_case_direction"]!=direction:continue
                 t=control["matched_event_time_ms"]
-                obs=[x for x in replay if x["symbol"]==control["symbol"]
-                    and x["direction"]==direction and t-12*3600000<=x["timestamp_ms"]<t
-                    and x.get("initial_move_stage")==stage]
+                obs=[x for x in _replay_window(index,control["symbol"],direction,t-12*3600000,t)
+                     if x.get("initial_move_stage")==stage]
                 for field in fields:
                     vals=[float(x[field]) for x in obs if isinstance(x.get(field),(int,float))]
                     if vals:control_values[field].append(median(vals))
@@ -773,17 +793,15 @@ def build_transition_patterns(cases,controls,replay):
         if field in ("relative_volume_1h","relative_trade_count_1h"):
             return "surge" if value>=3 else "elevated" if value>=1.8 else "normal"
         return "concentrated" if value>=0.5 else "ordinary"
+    replay_index=_build_replay_index(replay)
     def event_pattern(symbol,direction,event_time):
         row={"symbol":symbol,"direction":"up" if direction>0 else "down",
              "event_time_ms":event_time}
         signatures=[]
+        observations=_replay_window(replay_index,symbol,row["direction"],event_time-12*3600000,event_time)
         for field in features:
-            early=[];late=[]
-            for x in replay:
-                if x["symbol"]!=symbol or x["direction"]!=row["direction"]:continue
-                delta=event_time-x["timestamp_ms"]
-                if 12*3600000>=delta>6*3600000:early.append(x.get(field))
-                elif 6*3600000>=delta>0:late.append(x.get(field))
+            early=[x.get(field) for x in observations if event_time-x["timestamp_ms"]>6*3600000]
+            late=[x.get(field) for x in observations if event_time-x["timestamp_ms"]<=6*3600000]
             a=[float(v) for v in early if isinstance(v,(int,float))]
             b=[float(v) for v in late if isinstance(v,(int,float))]
             av=median(a);bv=median(b)
@@ -1010,8 +1028,13 @@ def main():
         def fetch_exec_one(symbol,windows):
             combined=[]; statuses=[]; order_combined=[]; order_statuses=[]
             with httpx.Client(timeout=15,headers=HEADERS) as local:
-                unique_windows={(int(x["start_ms"]),int(x["end_ms"])) for x in windows}
-                for left,right in sorted(unique_windows):
+                ordered=sorted({(int(x["start_ms"]),int(x["end_ms"])) for x in windows})
+                merged=[]
+                for left,right in ordered:
+                    if merged and left<=merged[-1][1]:
+                        merged[-1]=(merged[-1][0],max(merged[-1][1],right))
+                    else:merged.append((left,right))
+                for left,right in merged:
                     trades,status=fetch_executions(local,symbol,left,right)
                     orders,order_status=fetch_order_events(local,symbol,left,right)
                     combined.extend(trades); statuses.append(status)
