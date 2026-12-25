@@ -56,11 +56,12 @@ def _checkpoint_path(symbol):
     return directory / (safe + ".json.gz")
 
 
-def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows):
+def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_windows):
     signature_payload = {
         "symbol": symbol,
         "candle_windows": candle_windows,
         "trade_windows": trade_windows,
+        "oi_windows": oi_windows,
     }
     signature = hashlib.sha256(
         json.dumps(signature_payload, sort_keys=True, separators=(",", ":")).encode()
@@ -86,7 +87,8 @@ def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows):
             pass
 
     result = collector.fetch_symbol_data_complete(
-        symbol, candle_windows, trade_windows, include_raw_records=True,
+        symbol, candle_windows, trade_windows,
+        oi_windows=oi_windows, include_raw_records=True,
     )
     key, candles, trades, orders, status, raw_trades, raw_orders = result
     status["resumed_from_checkpoint"] = False
@@ -160,13 +162,18 @@ def main():
 
     candle_windows = {}
     trade_windows = {}
+    oi_windows = {}
     for event in events:
         symbol = event["symbol"]
         left = int(event["fetch_start_ms"])
+        move_start = int(event["window_start_ms"])
         move_end = int(event["window_end_ms"])
         right = int(event["fetch_end_ms"])
         candle_windows.setdefault(symbol, []).append((left, right))
-        trade_windows.setdefault(symbol, []).append((left, move_end))
+        # Individual ticks are retained only for the 1h pre-move context
+        # and early move. The 48h baseline stays in compact analytics and OI.
+        trade_windows.setdefault(symbol, []).append((move_start, move_end))
+        oi_windows.setdefault(symbol, []).append((left, move_end))
 
     symbols = sorted(candle_windows)
     collected = {}
@@ -178,6 +185,7 @@ def main():
                 symbol,
                 core.merge_windows(candle_windows[symbol]),
                 core.merge_windows(trade_windows[symbol]),
+                core.merge_windows(oi_windows[symbol]),
             ): symbol
             for symbol in symbols
         }
