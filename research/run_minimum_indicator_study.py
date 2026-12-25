@@ -33,7 +33,7 @@ if str(ROOT) not in sys.path:
 from research import ten_indicator_weighted_replay as base
 
 MIN_SPLIT_MS = 15 * 60_000
-CHUNK_MS = 6 * 3_600_000
+CHUNK_MS = 24 * 3_600_000
 PURGE_MS = 12 * 3_600_000
 EARLY_STAGES = {"counter_move", "0_2pct", "2_5pct"}
 INDICATORS = list(base.WEIGHTS)

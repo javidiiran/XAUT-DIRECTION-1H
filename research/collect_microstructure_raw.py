@@ -55,7 +55,7 @@ def _checkpoint_path(symbol, partition):
     directory.mkdir(parents=True, exist_ok=True)
     return directory / (partition + '.json.gz')
 
-def _split_windows(windows, chunk_ms=6 * 3_600_000):
+def _split_windows(windows, chunk_ms=24 * 3_600_000):
     chunks = []
     for left, right in core.merge_windows(windows):
         cursor = int(left)
@@ -78,7 +78,7 @@ def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_wind
     oi_windows = core.merge_windows(oi_windows)
     signature_payload = {'symbol': symbol, 'candle_windows': candle_windows,
                          'trade_windows': trade_windows, 'oi_windows': oi_windows,
-                         'partition_ms': 6 * 3_600_000, 'version': 3}
+                         'partition_ms': 24 * 3_600_000, 'version': 4}
     signature = hashlib.sha256(json.dumps(signature_payload, sort_keys=True,
         separators=(',', ':')).encode()).hexdigest()
     all_windows = candle_windows + trade_windows + oi_windows
@@ -229,7 +229,7 @@ def main():
     symbols = sorted(candle_windows)
     collected = {}
     coverage = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         futures = {
             pool.submit(
                 _fetch_symbol_with_checkpoint,

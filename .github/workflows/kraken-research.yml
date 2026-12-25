@@ -1,15 +1,18 @@
 name: Kraken Futures 30-day discovery and raw collection
 
 on:
-  # Data collection is deliberately not triggered by every code push.
-  # Run one complete, checkpointed collection manually or on the daily schedule.
+  # One clean run is started by this workflow-definition change only.
+  # Normal code pushes do not launch another historical collection.
+  push:
+    paths:
+      - ".github/workflows/kraken-research.yml"
   workflow_dispatch:
   schedule:
     - cron: "25 2 * * *"
 
 concurrency:
   group: kraken-raw-collection-v4-main
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read

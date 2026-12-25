@@ -373,7 +373,7 @@ def main():
     # Pass 1: collect each contract independently. Failed contracts are
     # quarantined so they cannot block progress for the remaining universe.
     deferred_symbols = []
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         futures = {pool.submit(collect_symbol, symbol): symbol for symbol in symbols}
         for future in as_completed(futures):
             symbol = futures[future]

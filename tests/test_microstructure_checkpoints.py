@@ -37,3 +37,12 @@ def test_microstructure_checkpoint_is_reused_without_refetch(monkeypatch, tmp_pa
     assert second[4]["checkpoint_hits"] == first_fetch_count
     assert raw.collector.OI_BY_SYMBOL["PF_TESTUSD"] == {300000: 12.5}
     assert second[5] == [[300000, "buy", 1.0, 1.0]]
+
+
+def test_microstructure_partitions_use_one_day_chunks():
+    chunks = raw._split_windows([(0, 50 * 3_600_000)])
+    assert chunks == [
+        (0, 24 * 3_600_000),
+        (24 * 3_600_000, 48 * 3_600_000),
+        (48 * 3_600_000, 50 * 3_600_000),
+    ]
