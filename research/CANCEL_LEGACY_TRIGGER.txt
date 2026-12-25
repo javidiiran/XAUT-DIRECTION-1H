@@ -1,1 +1,2 @@
 Cancel superseded legacy run; keep targeted v3 raw-only collection active.
+Trigger retry of one-time cancellation hook.
