@@ -384,7 +384,7 @@ def main():
             "deferred_to_final_retry": event_id in deferred,
             "final_retry_attempted": event_id in deferred,
             "final_retry_complete": bool(payload["complete"]) if event_id in deferred else None,
-            "first_pass_error": errors.get(event_id),
+            "final_retry_error": errors.get(event_id),
         }
         rows = _event_rows(event, payload, btc_symbol)
         for target, part in zip(all_rows, rows):
