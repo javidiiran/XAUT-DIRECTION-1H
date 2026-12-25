@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 21,
   "events_with_valid_two_snapshot_windows": 21,
   "events_with_two_snapshots_completed": 20,
@@ -8,7 +8,7 @@
   "records_total": 42,
   "records_remaining": 2,
   "persisted_event_files": 20,
-  "last_updated_utc": "2026-12-25T20:43:18.651671+00:00",
+  "last_updated_utc": "2026-12-25T20:43:32.757746+00:00",
   "current_event_id": "2026-12-05|PF_ZROUSD|down|1796421600000",
   "current_event_symbol": "PF_ZROUSD",
   "active_events": [
@@ -1795,10 +1795,12 @@
       "attempts_used": 1
     },
     "2026-12-05|PF_ZROUSD|down|1796421600000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_ZROUSD",
       "direction": "down",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     }
   }
 }
