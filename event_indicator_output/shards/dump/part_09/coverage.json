@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 20,
   "events_with_valid_two_snapshot_windows": 20,
   "events_with_two_snapshots_completed": 10,
@@ -8,10 +8,26 @@
   "records_total": 40,
   "records_remaining": 20,
   "persisted_event_files": 10,
-  "last_updated_utc": "2026-12-25T22:28:52.207279+00:00",
+  "last_updated_utc": "2026-12-25T22:29:23.483203+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-05|PF_OPUSD|down|1796425200000",
+      "symbol": "PF_OPUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-03|PF_MSTRXUSD|down|1796288400000",
+      "symbol": "PF_MSTRXUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_ETHUSD|down|1796472000000",
+      "symbol": "PF_ETHUSD",
+      "direction": "down"
+    }
+  ],
   "events_remaining": 10,
   "events_with_windows_downloaded": 10,
   "symbols_total": 20,
