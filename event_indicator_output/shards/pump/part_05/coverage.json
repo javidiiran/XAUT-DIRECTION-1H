@@ -8,18 +8,18 @@
   "records_total": 48,
   "records_remaining": 4,
   "persisted_event_files": 22,
-  "last_updated_utc": "2026-12-25T20:00:55.759493+00:00",
+  "last_updated_utc": "2026-12-25T20:01:27.054890+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
   "active_events": [
     {
-      "event_id": "2026-12-03|PF_ZECUSD|up|1796313600000",
-      "symbol": "PF_ZECUSD",
+      "event_id": "2026-12-06|PF_ZKUSD|up|1796518800000",
+      "symbol": "PF_ZKUSD",
       "direction": "up"
     },
     {
-      "event_id": "2026-12-06|PF_ZKUSD|up|1796518800000",
-      "symbol": "PF_ZKUSD",
+      "event_id": "2026-12-03|PF_ZECUSD|up|1796313600000",
+      "symbol": "PF_ZECUSD",
       "direction": "up"
     }
   ],
