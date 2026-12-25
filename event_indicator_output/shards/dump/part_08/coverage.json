@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "collecting_indicator_windows",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 27,
   "events_with_valid_two_snapshot_windows": 27,
   "events_with_two_snapshots_completed": 0,
@@ -8,13 +8,29 @@
   "records_total": 54,
   "records_remaining": 54,
   "persisted_event_files": 0,
-  "last_updated_utc": "2026-12-25T21:56:56.845990+00:00",
+  "last_updated_utc": "2026-12-25T21:57:28.093948+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-05|PF_APEUSD|down|1796421600000",
+      "symbol": "PF_APEUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_ALICEUSD|down|1796421600000",
+      "symbol": "PF_ALICEUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_ADAUSD|down|1796425200000",
+      "symbol": "PF_ADAUSD",
+      "direction": "down"
+    }
+  ],
   "events_remaining": 27,
   "events_with_windows_downloaded": 0,
-  "symbols_total": 0,
+  "symbols_total": 23,
   "symbols_fetched": 0,
   "progress_percent": 0.0,
   "pump_events_over_15pct": 0,
