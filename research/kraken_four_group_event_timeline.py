@@ -370,6 +370,9 @@ def main():
         print(f"symbol checkpoint {symbol}: complete={snapshot['complete']} resumed={resumed}", flush=True)
         return symbol, result, status
 
+    # Pass 1: collect each contract independently. Failed contracts are
+    # quarantined so they cannot block progress for the remaining universe.
+    deferred_symbols = []
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = {pool.submit(collect_symbol, symbol): symbol for symbol in symbols}
         for future in as_completed(futures):
@@ -378,14 +381,47 @@ def main():
                 key, values, state = future.result()
                 series_by_symbol[key] = values
                 coverage[key] = state
+                complete = all(
+                    isinstance(state.get(kind), dict)
+                    and not state[kind].get("error")
+                    and not state[kind].get("truncated")
+                    and bool(values.get(kind))
+                    for kind in ANALYTICS_TYPES
+                )
+                if not complete:
+                    deferred_symbols.append(symbol)
                 print(f"raw four-group analytics {key}: " + json.dumps({
                     name: {"points": info["points"], "truncated": info["truncated"],
                            "error": info["error"]}
                     for name, info in state.items()
                 }), flush=True)
             except Exception as exc:
-                coverage[symbol] = {"fatal_error": f"{type(exc).__name__}: {exc}"}
+                coverage[symbol] = {"fatal_error": f"{type(exc).__name__}: {exc}",
+                                    "deferred_to_final_retry": True}
                 series_by_symbol[symbol] = {}
+                deferred_symbols.append(symbol)
+
+    # Final pass: revisit only quarantined contracts after every other
+    # contract has had its first collection attempt. Checkpoints retain all
+    # successful metrics, so this pass fetches only missing/failed metrics.
+    print("deferred contracts for final retry: " + json.dumps(sorted(set(deferred_symbols))), flush=True)
+    for symbol in sorted(set(deferred_symbols)):
+        try:
+            key, values, state = collect_symbol(symbol)
+            series_by_symbol[key] = values
+            coverage[key] = state
+            coverage[key]["final_retry_attempted"] = True
+            coverage[key]["final_retry_complete"] = all(
+                not state.get(kind, {}).get("error")
+                and not state.get(kind, {}).get("truncated")
+                and bool(values.get(kind))
+                for kind in ANALYTICS_TYPES
+            )
+        except Exception as exc:
+            previous = coverage.get(symbol, {})
+            previous["final_retry_attempted"] = True
+            previous["final_retry_error"] = f"{type(exc).__name__}: {exc}"
+            coverage[symbol] = previous
 
     event_rows = []
     raw_rows = []
