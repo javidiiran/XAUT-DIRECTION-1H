@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 15,
   "events_with_valid_two_snapshot_windows": 15,
   "events_with_two_snapshots_completed": 4,
@@ -8,26 +8,10 @@
   "records_total": 30,
   "records_remaining": 22,
   "persisted_event_files": 4,
-  "last_updated_utc": "2026-12-25T19:09:35.665180+00:00",
-  "current_event_id": "2026-12-08|PF_ENAUSD|up|1796752800000",
-  "current_event_symbol": "PF_ENAUSD",
-  "active_events": [
-    {
-      "event_id": "2026-12-01|PF_MELANIAUSD|up|1796137200000",
-      "symbol": "PF_MELANIAUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-12-08|PF_LPTUSD|up|1796727600000",
-      "symbol": "PF_LPTUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-12-08|PF_ENAUSD|up|1796752800000",
-      "symbol": "PF_ENAUSD",
-      "direction": "up"
-    }
-  ],
+  "last_updated_utc": "2026-12-25T19:09:36.888212+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
   "events_remaining": 11,
   "events_with_windows_downloaded": 4,
   "symbols_total": 14,
@@ -391,7 +375,8 @@
         "vpin": 1,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-08|PF_LPTUSD|up|1796727600000": {
       "status": "queued_for_fetch",
