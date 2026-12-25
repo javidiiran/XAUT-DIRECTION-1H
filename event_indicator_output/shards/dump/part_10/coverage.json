@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 14,
   "events_with_valid_two_snapshot_windows": 14,
   "events_with_two_snapshots_completed": 3,
@@ -8,10 +8,26 @@
   "records_total": 28,
   "records_remaining": 22,
   "persisted_event_files": 3,
-  "last_updated_utc": "2026-12-25T22:41:47.379905+00:00",
+  "last_updated_utc": "2026-12-25T22:42:18.560573+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-05|PF_ETCUSD|down|1796425200000",
+      "symbol": "PF_ETCUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-15|PF_EWYUSD|down|1797296400000",
+      "symbol": "PF_EWYUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_ETHFIUSD|down|1796425200000",
+      "symbol": "PF_ETHFIUSD",
+      "direction": "down"
+    }
+  ],
   "events_remaining": 11,
   "events_with_windows_downloaded": 3,
   "symbols_total": 14,
