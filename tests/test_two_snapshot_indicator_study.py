@@ -146,3 +146,22 @@ def test_event_delta_is_derived_in_memory_from_only_two_values_per_indicator():
         assert delta[name + "_percent_change_vs_10h"] == 100.0
     assert not any(key.endswith(("_absolute_change_vs_10h", "_percent_change_vs_10h"))
                    for key in before)
+
+
+
+def test_motor3_merge_rejects_stale_or_incomplete_event_checkpoints():
+    from research.run_motor3_shards import valid_checkpoint_rows
+
+    rows = []
+    for snapshot in ("10h_before_main_move", "when_move_reaches_3pct"):
+        rows.append({
+            "study_version": "4", "event_id": "current-event",
+            "direction": "up", "snapshot": snapshot,
+            **{name: None for name in NAMES},
+        })
+    assert valid_checkpoint_rows(rows, "current-event", "up")
+    assert not valid_checkpoint_rows(rows, "stale-event", "up")
+    assert not valid_checkpoint_rows(rows, "current-event", "down")
+    assert not valid_checkpoint_rows(rows[:1], "current-event", "up")
+    old_version = [dict(row, study_version="3") for row in rows]
+    assert not valid_checkpoint_rows(old_version, "current-event", "up")
