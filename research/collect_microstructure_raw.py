@@ -49,9 +49,9 @@ def write_csv_gzip(path, rows, fields):
         writer.writerows(rows)
 
 
-def _checkpoint_path(symbol, partition):
+def _checkpoint_path(symbol, partition, root=None):
     safe = ''.join(ch if ch.isalnum() or ch in '_-.' else '_' for ch in symbol)
-    directory = OUT / 'checkpoints' / safe
+    directory = (Path(root) if root is not None else OUT) / 'checkpoints' / safe
     directory.mkdir(parents=True, exist_ok=True)
     return directory / (partition + '.json.gz')
 
@@ -70,7 +70,7 @@ def _intersections(windows, left, right):
             for a, b in core.merge_windows(windows)
             if max(int(a), left) < min(int(b), right)]
 
-def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_windows):
+def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_windows, checkpoint_root=None):
     # Normalize all windows before signing so equivalent list/tuple inputs
     # always reuse the same checkpoints across workflow retries.
     candle_windows = core.merge_windows(candle_windows)
@@ -88,7 +88,7 @@ def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_wind
     checkpoint_hits = 0
     for index, (left, right) in enumerate(chunks):
         partition = f'{index:05d}_{left}_{right}'
-        path = _checkpoint_path(symbol, partition)
+        path = _checkpoint_path(symbol, partition, checkpoint_root)
         part_signature = hashlib.sha256(f'{signature}|{left}|{right}'.encode()).hexdigest()
         cached = None
         if path.exists():
