@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 27,
   "events_with_valid_two_snapshot_windows": 27,
   "events_with_two_snapshots_completed": 10,
@@ -8,9 +8,9 @@
   "records_total": 54,
   "records_remaining": 34,
   "persisted_event_files": 10,
-  "last_updated_utc": "2026-12-25T22:01:01.479775+00:00",
-  "current_event_id": "2026-12-05|PF_FLOWUSD|down|1796421600000",
-  "current_event_symbol": "PF_FLOWUSD",
+  "last_updated_utc": "2026-12-25T22:01:02.701432+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
   "active_events": [],
   "events_remaining": 17,
   "events_with_windows_downloaded": 10,
@@ -835,7 +835,8 @@
         "vpin": 2,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-05|PF_GOATUSD|down|1796472000000": {
       "status": "complete",
