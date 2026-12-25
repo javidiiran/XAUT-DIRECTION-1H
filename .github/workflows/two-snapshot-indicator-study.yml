@@ -12,7 +12,7 @@ on:
     - cron: "45 2 * * *"
 
 concurrency:
-  group: two-snapshot-indicator-study-main
+  group: two-snapshot-indicator-study-motor3-v2
   cancel-in-progress: false
 
 permissions:
@@ -21,7 +21,7 @@ permissions:
 jobs:
   study:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 360
     env:
       RESEARCH_DAYS: "30"
       RESEARCH_OUTPUT: research_output
