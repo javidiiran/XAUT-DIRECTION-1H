@@ -145,15 +145,36 @@ def load_events_strict(report):
     if not up and not down:
         raise RuntimeError(
             "Discovery artifact has no daily_all_up_cases/daily_all_down_cases. "
-            "Refusing to run a controls-only or top-five-only replay; rerun the "
-            "current 30-day discovery workflow first."
+            "Refusing to run a controls-only or top-five-only replay."
         )
     events = ORIGINAL_LOAD_EVENTS(report)
     case_events = sum(x["sample_type"] == "case" for x in events)
     if case_events != len(up) + len(down):
         raise RuntimeError("Discovery case count mismatch; refusing incomplete replay.")
-    return events
 
+    windows = report.get("event_windows") or []
+    by_id = {x.get("event_id"): x for x in windows}
+    missing = [x["event_id"] for x in events if x["event_id"] not in by_id]
+    if missing:
+        raise RuntimeError(
+            f"{len(missing)} case/control samples have no exact 0.5%-to-5% window; "
+            "refusing broad fallback downloads."
+        )
+    required = (
+        "move_start_ms", "first_2pct_ms", "first_5pct_ms",
+        "window_start_ms", "window_end_ms", "fetch_start_ms", "fetch_end_ms",
+    )
+    for event in events:
+        window = by_id[event["event_id"]]
+        absent = [key for key in required if window.get(key) in (None, "")]
+        if absent:
+            raise RuntimeError(f"Event {event['event_id']} lacks window fields: {absent}")
+        event.update(window)
+        if int(event["fetch_start_ms"]) >= int(event["window_start_ms"]):
+            raise RuntimeError(f"Event {event['event_id']} has no 48h indicator warm-up.")
+        if int(event["fetch_end_ms"]) < int(event["window_end_ms"]) + 12 * 3_600_000:
+            raise RuntimeError(f"Event {event['event_id']} has no 12h forward outcome window.")
+    return events
 
 def _collect_with_split(fetcher, start_ms, end_ms, symbol, kind):
     rows, stat = fetcher(symbol, start_ms, end_ms)
