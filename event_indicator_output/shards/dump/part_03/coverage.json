@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 28,
   "events_with_valid_two_snapshot_windows": 28,
   "events_with_two_snapshots_completed": 22,
@@ -8,9 +8,9 @@
   "records_total": 56,
   "records_remaining": 12,
   "persisted_event_files": 22,
-  "last_updated_utc": "2026-12-25T21:01:45.004264+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T21:02:11.107578+00:00",
+  "current_event_id": "2026-12-17|PF_SOXSUSD|down|1797516000000",
+  "current_event_symbol": "PF_SOXSUSD",
   "active_events": [],
   "events_remaining": 6,
   "events_with_windows_downloaded": 22,
@@ -2035,10 +2035,12 @@
       "attempts_used": 1
     },
     "2026-12-17|PF_SOXSUSD|down|1797516000000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_SOXSUSD",
       "direction": "down",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-05|PF_SUIUSD|down|1796421600000": {
       "status": "queued_for_fetch",
