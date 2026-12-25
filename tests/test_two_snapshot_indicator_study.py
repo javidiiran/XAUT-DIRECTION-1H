@@ -1,0 +1,51 @@
+from research.run_compact_event_indicator_timeline import (
+    NAMES, merge_windows, pct_change, summarize_direction,
+)
+from research.discover_daily_movers import find_early_window
+
+
+def test_snapshot_collection_windows_merge_without_extra_sampling_points():
+    assert merge_windows([(0, 10), (8, 20), (30, 40)]) == [(0, 20), (30, 40)]
+
+
+def test_percent_change_uses_10h_snapshot_as_baseline():
+    assert pct_change(10, 12) == 20
+    assert pct_change(0, 12) is None
+    assert pct_change(None, 12) is None
+
+
+def test_pump_and_dump_indicator_analysis_are_separate_and_event_based():
+    events = [
+        {"direction": "up", "cvd_absolute_change_vs_10h": 4,
+         "cvd_percent_change_vs_10h": 40},
+        {"direction": "up", "cvd_absolute_change_vs_10h": 2,
+         "cvd_percent_change_vs_10h": 20},
+        {"direction": "down", "cvd_absolute_change_vs_10h": -3,
+         "cvd_percent_change_vs_10h": -30},
+    ]
+    pump = summarize_direction(events, "up")
+    dump = summarize_direction(events, "down")
+    pump_cvd = next(x for x in pump if x["indicator"] == "cvd")
+    dump_cvd = next(x for x in dump if x["indicator"] == "cvd")
+    assert pump_cvd["events_total"] == 2
+    assert pump_cvd["median_absolute_change"] == 3
+    assert dump_cvd["events_total"] == 1
+    assert dump_cvd["median_absolute_change"] == -3
+
+
+def test_each_discovered_event_stops_at_3_percent_from_its_move_anchor():
+    case = {
+        "event_direction": "up", "daily_open": 100,
+        "day_start_ms": 0, "day_end_ms": 100_000_000,
+    }
+    candles = [
+        {"time": 0, "open": 100, "high": 100.2, "low": 99.9, "close": 100, "volume": 1},
+        {"time": 300_000, "open": 100.2, "high": 100.8, "low": 100.1, "close": 100.7, "volume": 1},
+        {"time": 600_000, "open": 100.7, "high": 102.0, "low": 100.6, "close": 101.8, "volume": 1},
+        {"time": 900_000, "open": 101.8, "high": 103.3, "low": 101.7, "close": 103.1, "volume": 1},
+    ]
+    window = find_early_window(case, candles)
+    assert window["move_start_ms"] == 300_000
+    assert window["move_anchor_price"] == 100.2
+    assert window["first_3pct_ms"] == 900_000
+    assert "first_5pct_ms" not in window
