@@ -285,6 +285,19 @@ def main():
                 and int(hashlib.sha256(str(e.get("event_id") or
                     f'{e.get("tehran_date")}|{e.get("symbol")}|{e.get("event_direction")}|{e.get("event_time_ms")}').encode()).hexdigest(),16)%shard_count==shard_index]
     if not events:
+        if shard_direction:
+            OUT.mkdir(parents=True,exist_ok=True)
+            empty={"status":"complete","phase":"empty_shard","qualifying_events_total":0,
+              "events_with_valid_two_snapshot_windows":0,"events_with_two_snapshots_completed":0,
+              "records_completed":0,"records_total":0,"records_remaining":0,
+              "persisted_event_files":0,"pump_events_over_15pct":0,"dump_events_over_15pct":0,
+              "pump_events_with_two_snapshots":0,"dump_events_with_two_snapshots":0,
+              "snapshots_per_event":2,"indicator_count":10,"indicator_names":list(NAMES),
+              "motor3_shard":{"direction":shard_direction,"index":int(shard_index),"count":shard_count},
+              "coverage":{}}
+            (OUT/"coverage.json").write_text(json.dumps(empty,indent=2),encoding="utf-8")
+            print(json.dumps(empty,indent=2),flush=True)
+            return
         raise RuntimeError("No qualifying >15% pump/dump events in discovery manifest")
     OUT.mkdir(parents=True,exist_ok=True)
     counts={"up":0,"down":0}; coverage={}; event_deltas={"up":[],"down":[]}
