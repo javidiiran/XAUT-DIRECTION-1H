@@ -309,22 +309,9 @@ def main():
     current_event_symbol=None
 
     def persisted_record_count():
-        total=0
-        files=0
-        for direction in ("pump","dump"):
-            folder=OUT/direction
-            if not folder.is_dir():
-                continue
-            for path in folder.glob("*.csv"):
-                try:
-                    with path.open(newline="",encoding="utf-8") as handle:
-                        rows=list(csv.DictReader(handle))
-                    if len(rows)==2 and all(all(name in row for name in NAMES) for row in rows):
-                        total+=2
-                        files+=1
-                except (OSError,csv.Error):
-                    continue
-        return total,files
+        # Count only valid two-row checkpoints belonging to this exact discovery cohort.
+        files=sum(1 for event in events if load_completed_event(event) is not None)
+        return files*2,files
 
     def write_progress(phase="collecting_indicator_windows"):
         completed=counts["up"]+counts["down"]
@@ -343,7 +330,7 @@ def main():
           "events_remaining":len(events)-completed,
           "events_with_windows_downloaded":events_with_windows_downloaded,
           "symbols_total":symbols_total,"symbols_fetched":symbols_fetched,
-          "progress_percent":round((completed*2)/(len(events)*2)*100,2) if events else 100,
+          "progress_percent":round(persisted_records/(len(events)*2)*100,2) if events else 100,
           "pump_events_over_15pct":sum(e["event_direction"]=="up" for e in events),
           "dump_events_over_15pct":sum(e["event_direction"]=="down" for e in events),
           "pump_events_with_two_snapshots":counts["up"],
