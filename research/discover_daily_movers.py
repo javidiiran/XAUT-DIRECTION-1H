@@ -193,7 +193,7 @@ def discover_daily_cohorts(hourly, btc_symbol, start_ms):
                 if value["max_up"] >= core.DAILY_EVENT_THRESHOLD or value["max_down"] <= -core.DAILY_EVENT_THRESHOLD:
                     continue
                 bars = value["bars"]
-                mid = len(bars) // 2
+                mid = max(0, len(bars) // 2 - 1)
                 if mid + 12 >= len(bars):
                     continue
                 price = float(bars[mid]["close"])
