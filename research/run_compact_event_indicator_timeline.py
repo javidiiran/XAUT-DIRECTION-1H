@@ -200,7 +200,16 @@ def snapshot_window(target):
 def main():
     report=json.loads((SOURCE/"walk_forward_report.json").read_text())
     # Use full discovery cohorts, including cases with missing 5m windows.
-    all_cases=(report.get("daily_all_up_cases",[])+report.get("daily_all_down_cases",[]))
+    discovered=(report.get("daily_all_up_cases",[])+report.get("daily_all_down_cases",[]))
+    resolved={e["event_id"]:e for e in report.get("event_windows",[])
+              if e.get("sample_type","case")=="case" and e.get("event_id")}
+    all_cases=[]
+    for case in discovered:
+        event_id=(f'{case["tehran_date"]}|{case["symbol"]}|'
+                  f'{case["event_direction"]}|{case["event_time_ms"]}')
+        all_cases.append(resolved.get(event_id,{
+            **case,"event_id":event_id,"sample_type":"case",
+            "window_status":"missing_5m_history"}))
     events=[e for e in all_cases if abs(float(e.get("daily_return_pct",0) or 0))>15
             and e.get("event_direction") in ("up","down")]
     if not events:
