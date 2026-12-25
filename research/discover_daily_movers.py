@@ -10,7 +10,6 @@ import csv
 import json
 import os
 import sys
-import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -24,10 +23,6 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from research import kraken_weekly_walkforward as core
-
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
 
 OUT = Path(os.getenv("RESEARCH_OUTPUT", "research_output"))
 TEHRAN = ZoneInfo("Asia/Tehran")
