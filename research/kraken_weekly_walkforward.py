@@ -240,6 +240,36 @@ def beta_corr(asset_ret,btc_ret,ts):
     cov=sum((x-am)*(y-bm) for x,y in pairs)/(len(pairs)-1)
     return max(-5,min(5,cov/bv)),max(-1,min(1,cov/math.sqrt(av*bv)))
 
+
+def rolling_beta_corr(asset_ret,btc_ret,window=144):
+    """Compute the same trailing aligned-return beta/correlation in one linear pass."""
+    from collections import deque
+    keys=sorted(set(asset_ret).intersection(btc_ret))
+    q=deque()
+    sx=sy=sxx=syy=sxy=0.0
+    out={}
+    for ts in keys:
+        x=float(asset_ret[ts]); y=float(btc_ret[ts])
+        if len(q)>=window:
+            ox,oy=q.popleft()
+            sx-=ox; sy-=oy; sxx-=ox*ox; syy-=oy*oy; sxy-=ox*oy
+        q.append((x,y))
+        sx+=x; sy+=y; sxx+=x*x; syy+=y*y; sxy+=x*y
+        n=len(q)
+        if n<24:
+            out[ts]=(None,None)
+            continue
+        xx=sxx-sx*sx/n
+        yy=syy-sy*sy/n
+        xy=sxy-sx*sy/n
+        if xx<=1e-16 or yy<=1e-16:
+            out[ts]=(None,None)
+            continue
+        out[ts]=(max(-5.0,min(5.0,xy/yy)),
+                 max(-1.0,min(1.0,xy/math.sqrt(xx*yy))))
+    return out
+
+
 def future_label(rows,i,direction,horizon):
     start=rows[i]["close"]
     if start<=0 or i+horizon>=len(rows):return None,False,None
@@ -260,7 +290,8 @@ def future_label(rows,i,direction,horizon):
 
 def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_trade_bins,start_ms,end_ms):
     if len(candles)<180:return []
-    asset_ret=returns_map(candles); btc_by_time={x["time"]:x for x in btc_rows}; out=[]
+    asset_ret=returns_map(candles); beta_corr_by_time=rolling_beta_corr(asset_ret,btc_ret)
+    btc_by_time={x["time"]:x for x in btc_rows}; out=[]
     btc_volume_by_time={}
     for bi in range(12,len(btc_rows)):
         current=btc_rows[bi]; baseline=median([x["volume"] for x in btc_rows[bi-12:bi]])
@@ -313,7 +344,7 @@ def build_coin_rows(symbol,candles,trade_bins,order_bins,btc_rows,btc_ret,btc_tr
         br1=btc_now["close"]/btc1["close"]-1 if btc_now and btc1 and btc1["close"] else None
         br4=btc_now["close"]/btc4["close"]-1 if btc_now and btc4 and btc4["close"] else None
         ar1=bar["close"]/candles[i-12]["close"]-1
-        beta,corr=beta_corr(asset_ret,btc_ret,ts)
+        beta,corr=beta_corr_by_time.get(ts,(None,None))
         residual=ar1-beta*br1 if beta is not None and br1 is not None else None
         btc_trade=btc_trade_bins.get(ts,{})
         btc_imbalance=btc_trade.get("imbalance")
