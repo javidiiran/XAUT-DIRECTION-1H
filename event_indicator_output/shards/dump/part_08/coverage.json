@@ -1,14 +1,14 @@
 {
   "status": "running",
-  "phase": "event_fetch_completed_processing",
+  "phase": "writing_event_checkpoints",
   "qualifying_events_total": 27,
   "events_with_valid_two_snapshot_windows": 27,
-  "events_with_two_snapshots_completed": 20,
-  "records_completed": 40,
+  "events_with_two_snapshots_completed": 21,
+  "records_completed": 42,
   "records_total": 54,
-  "records_remaining": 14,
-  "persisted_event_files": 20,
-  "last_updated_utc": "2026-12-25T22:05:21.899820+00:00",
+  "records_remaining": 12,
+  "persisted_event_files": 21,
+  "last_updated_utc": "2026-12-25T22:05:23.464208+00:00",
   "current_event_id": "2026-12-02|PF_RIVERUSD|down|1796205600000",
   "current_event_symbol": "PF_RIVERUSD",
   "active_events": [
@@ -28,15 +28,15 @@
       "direction": "down"
     }
   ],
-  "events_remaining": 7,
-  "events_with_windows_downloaded": 20,
+  "events_remaining": 6,
+  "events_with_windows_downloaded": 21,
   "symbols_total": 23,
-  "symbols_fetched": 20,
-  "progress_percent": 74.07,
+  "symbols_fetched": 21,
+  "progress_percent": 77.78,
   "pump_events_over_15pct": 0,
   "dump_events_over_15pct": 27,
   "pump_events_with_two_snapshots": 0,
-  "dump_events_with_two_snapshots": 20,
+  "dump_events_with_two_snapshots": 21,
   "snapshots_per_event": 2,
   "indicator_count": 10,
   "indicator_names": [
@@ -1774,12 +1774,64 @@
       "attempts_used": 1
     },
     "2026-12-02|PF_RIVERUSD|down|1796205600000": {
-      "status": "fetch_completed_processing",
+      "status": "complete",
+      "source": "new_collection",
       "symbol": "PF_RIVERUSD",
-      "direction": "down",
-      "snapshots": 0,
-      "attempt": 0,
-      "attempts_limit": 5
+      "snapshots": 2,
+      "baseline_actual_timestamp_ms": 1796121600000,
+      "three_pct_actual_timestamp_ms": 1796157600000,
+      "timestamp_offsets_ms": [
+        0,
+        0
+      ],
+      "fetch_pages": [
+        {
+          "window_start_ms": 1796085300000,
+          "window_end_ms": 1796157600000,
+          "candle_status": "ok",
+          "candle_fetch_details": [
+            {
+              "window_start_ms": 1796085300000,
+              "window_end_ms": 1796157600000,
+              "status": "ok"
+            }
+          ],
+          "trade_pages": 100,
+          "order_pages": 100,
+          "trade_truncated": true,
+          "order_truncated": true,
+          "trade_status": "ok",
+          "order_status": "ok",
+          "trade_seconds": 80.07,
+          "order_seconds": 73.55,
+          "open_interest_status": "empty_response"
+        }
+      ],
+      "indicator_names": [
+        "large_trade_volume",
+        "cvd",
+        "order_book_imbalance",
+        "liquidity_pulling",
+        "buy_sell_volume_ratio",
+        "trade_count_delta",
+        "rvol",
+        "open_interest_delta",
+        "vpin",
+        "atr_expansion"
+      ],
+      "indicators_with_missing_values": {
+        "large_trade_volume": 2,
+        "cvd": 2,
+        "order_book_imbalance": 2,
+        "liquidity_pulling": 2,
+        "buy_sell_volume_ratio": 2,
+        "trade_count_delta": 2,
+        "rvol": 0,
+        "open_interest_delta": 2,
+        "vpin": 2,
+        "atr_expansion": 0
+      },
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
     },
     "2026-12-04|PF_RIVERUSD|down|1796392800000": {
       "status": "queued_for_fetch",
