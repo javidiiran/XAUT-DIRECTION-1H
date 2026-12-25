@@ -106,7 +106,7 @@ def main():
                 spot_data[symbol]=(pair,rows)
                 print(f"Spot hourly candles {n}/{len(futures)}: {symbol}",flush=True)
             except Exception as exc:
-                symbol_errors[str(exc)]=symbol_errors.get(str(exc),0)+1
+                symbol_errors[symbol]=f"{type(exc).__name__}: {exc}"
                 print(f"Spot unavailable {n}/{len(futures)}: {type(exc).__name__}: {exc}",flush=True)
 
     coverage={}; deltas={"up":[],"down":[]}; completed={"up":0,"down":0}
@@ -114,7 +114,7 @@ def main():
         symbol=event["symbol"]; direction=event["event_direction"]
         event_id=str(event["event_id"])
         if symbol not in spot_data:
-            coverage[event_id]={"status":"spot_unavailable","reason":"spot_pair_or_API_unavailable","snapshots":0}
+            coverage[event_id]={"status":"spot_unavailable","reason":symbol_errors.get(symbol,"spot_pair_or_API_unavailable"),"snapshots":0}
             continue
         pair,candles=spot_data[symbol]
         targets=(int(event["move_start_ms"])-10*60*60*1000,int(event["first_3pct_ms"]))
@@ -160,7 +160,7 @@ def main():
                 "events_with_values":len(vals),
                 "median_absolute_change":statistics.median(vals) if vals else None,
                 "mean_absolute_change":statistics.mean(vals) if vals else None})
-        with (OUT/("pump" if direction=="up" else "dump")+"_indicator_analysis.csv").open("w",newline="",encoding="utf-8") as h:
+        with (OUT/(("pump" if direction=="up" else "dump")+"_indicator_analysis.csv")).open("w",newline="",encoding="utf-8") as h:
             w=csv.DictWriter(h,fieldnames=list(records[0])); w.writeheader(); w.writerows(records)
     summary={"status":"complete" if sum(completed.values())==len(events) else "partial",
       "events_with_valid_two_spot_snapshots":sum(completed.values()),
