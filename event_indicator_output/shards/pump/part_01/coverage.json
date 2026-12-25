@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 20,
   "events_with_valid_two_snapshot_windows": 20,
   "events_with_two_snapshots_completed": 16,
@@ -8,9 +8,9 @@
   "records_total": 40,
   "records_remaining": 8,
   "persisted_event_files": 16,
-  "last_updated_utc": "2026-12-25T19:01:15.992922+00:00",
-  "current_event_id": "2026-12-06|PF_SPXUSD|up|1796572800000",
-  "current_event_symbol": "PF_SPXUSD",
+  "last_updated_utc": "2026-12-25T19:01:17.313722+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
   "active_events": [],
   "events_remaining": 4,
   "events_with_windows_downloaded": 16,
@@ -1417,7 +1417,8 @@
         "vpin": 1,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-24|PF_STRKUSD|up|1798120800000": {
       "status": "queued_for_fetch",
