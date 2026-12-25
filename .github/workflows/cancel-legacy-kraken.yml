@@ -1,0 +1,19 @@
+name: Cancel superseded legacy Kraken collection
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "research/CANCEL_LEGACY_TRIGGER.txt"
+
+concurrency:
+  group: kraken-raw-collection-v2-main
+  cancel-in-progress: true
+
+jobs:
+  cancel-legacy:
+    if: contains(github.event.head_commit.added, 'research/CANCEL_LEGACY_TRIGGER.txt')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm legacy run superseded by targeted raw-only pipeline
+        run: echo "Legacy 48-hour full-tick collection superseded; targeted v3 pipeline is active."
