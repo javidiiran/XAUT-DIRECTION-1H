@@ -97,9 +97,15 @@ def features(candles,trades,orders,direction):
         atr=safe_mean(trs)
         base_atrs=[]
         for j in range(max(14,i-119),i-13,6):
-            prev=candles[j-1]["close"]; bar=candles[j]
-            base_atrs.append(max(bar["high"]-bar["low"],abs(bar["high"]-prev),abs(bar["low"]-prev)))
-        base_atr=safe_mean(base_atrs)
+            window_tr=[]
+            for k in range(j-13,j+1):
+                prev=candles[k-1]["close"]; bar=candles[k]
+                window_tr.append(max(bar["high"]-bar["low"],
+                                     abs(bar["high"]-prev),abs(bar["low"]-prev)))
+            value=safe_mean(window_tr)
+            if value is not None:
+                base_atrs.append(value)
+        base_atr=statistics.median(base_atrs) if base_atrs else None
         values={
           "large_trade_volume":sum(float(t[2])*float(t[3]) for t in rec
              if threshold is not None and float(t[2])*float(t[3])>=threshold) if rec and threshold is not None else None,
