@@ -6,7 +6,7 @@ candles. Public taker executions are reconstructed for selected movers, matched
 quiet controls and BTC. Historical L2/OI are explicitly marked unavailable.
 """
 from __future__ import annotations
-import csv, json, math, os, statistics, time, sqlite3
+import csv, gzip, hashlib, json, math, os, statistics, time, sqlite3
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from bisect import bisect_left, bisect_right
 from datetime import datetime, timezone
@@ -24,7 +24,8 @@ DAILY_EVENT_THRESHOLD=float(os.getenv("DAILY_EVENT_THRESHOLD","0.15"))
 BAR_MS=300000
 HORIZON_BARS=144
 WARMUP_MS=18*3600000
-MAX_EXECUTION_PAGES=10
+MAX_EXECUTION_PAGES=100
+CHECKPOINT_VERSION=3
 HEADERS={"User-Agent":"NEXUS-Kraken-Futures-Research/1.0","Accept":"application/json"}
 
 def clamp(x,lo=0.0,hi=1.0): return max(lo,min(hi,float(x)))
@@ -82,6 +83,40 @@ def fetch_candles(client,symbol,start_s,end_s):
         if not added: break
         payload=nxt; cursor=out[-1]["time"]//1000+1
     return out
+
+
+def _checkpoint_file(folder,name):
+    safe="".join(ch if ch.isalnum() or ch in "_-." else "_" for ch in name)
+    return folder/f"{safe}.json.gz"
+
+
+def _checkpoint_load(path):
+    try:
+        with gzip.open(path,"rt",encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError,ValueError,TypeError):
+        return None
+
+
+def _checkpoint_save(path,payload):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    temporary=path.with_suffix(path.suffix+".tmp")
+    with gzip.open(temporary,"wt",encoding="utf-8") as handle:
+        json.dump(payload,handle,separators=(",",":"),allow_nan=False)
+    temporary.replace(path)
+
+
+def _windows_signature(windows):
+    canonical=sorted((int(x["start_ms"]),int(x["end_ms"])) for x in windows)
+    return hashlib.sha256(json.dumps(canonical,separators=(",",":")).encode()).hexdigest()
+
+
+def _tehran_completed_day_end_ms():
+    zone=ZoneInfo("Asia/Tehran")
+    now=datetime.now(zone)
+    midnight=datetime(now.year,now.month,now.day,tzinfo=zone)
+    return int(midnight.timestamp()*1000)
+
 
 def execution_fields(element):
     try:
@@ -987,49 +1022,79 @@ def walk_forward(rows):
 
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
-    end_ms=int(datetime.now(timezone.utc).timestamp()//300*300000)
     study_days=int(os.getenv("RESEARCH_DAYS","30"))
+    end_ms=_tehran_completed_day_end_ms()
     start_ms=end_ms-study_days*24*3600000; fetch_start=start_ms-WARMUP_MS
+    window_key=f"{study_days}d_{start_ms}_{end_ms}_v{CHECKPOINT_VERSION}"
+    checkpoint_root=OUT/"checkpoints"/window_key
+    candle_cache=checkpoint_root/"candles"
+    event_cache=checkpoint_root/"events"
+    manifest_path=checkpoint_root/"manifest.json"
+    manifest={"version":CHECKPOINT_VERSION,"study_days":study_days,
+              "start_ms":start_ms,"end_ms":end_ms,"timezone":"Asia/Tehran"}
+    checkpoint_root.mkdir(parents=True,exist_ok=True)
+    if manifest_path.exists():
+        try:
+            old=json.loads(manifest_path.read_text(encoding="utf-8"))
+            if old!=manifest:
+                import shutil
+                shutil.rmtree(checkpoint_root)
+                checkpoint_root.mkdir(parents=True,exist_ok=True)
+        except (OSError,ValueError):
+            import shutil
+            shutil.rmtree(checkpoint_root)
+            checkpoint_root.mkdir(parents=True,exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest,indent=2),encoding="utf-8")
+    print(f"Research window locked to {study_days} completed Tehran days: {manifest}",flush=True)
     with httpx.Client(timeout=25,headers=HEADERS) as client:
         contracts=get_contracts(client)
         if not contracts:raise RuntimeError("Kraken returned no currently tradeable PF/PI contracts")
         print(f"Kraken Futures universe loaded: {len(contracts)} tradeable PF/PI contracts",flush=True)
-        data={}; failures={}
+        data={}; failures={}; candle_cache_hits=0
         def one(symbol):
-            with httpx.Client(timeout=25,headers=HEADERS) as c:
-                return symbol,fetch_candles(c,symbol,fetch_start//1000,end_ms//1000)
-        with ThreadPoolExecutor(max_workers=4) as pool:
+            cached=_checkpoint_load(_checkpoint_file(candle_cache,symbol))
+            if isinstance(cached,dict) and cached.get("symbol")==symbol and isinstance(cached.get("candles"),list):
+                return symbol,cached["candles"],True
+            with httpx.Client(timeout=httpx.Timeout(25.0,connect=10.0),headers=HEADERS) as c:
+                rows=fetch_candles(c,symbol,fetch_start//1000,end_ms//1000)
+            _checkpoint_save(_checkpoint_file(candle_cache,symbol),{"symbol":symbol,"candles":rows})
+            return symbol,rows,False
+        with ThreadPoolExecutor(max_workers=8) as pool:
             jobs={pool.submit(one,s):s for s in contracts}
             for job in as_completed(jobs):
                 symbol=jobs[job]
                 try:
-                    k,v=job.result(); data[k]=v
+                    k,v,from_cache=job.result(); data[k]=v
+                    candle_cache_hits+=int(from_cache)
                 except Exception as exc:failures[symbol]=f"{type(exc).__name__}: {exc}"
-                if (len(data)+len(failures))%10==0:
-                    print(f"candle histories completed: {len(data)+len(failures)}/{len(contracts)}",flush=True)
+                completed=len(data)+len(failures)
+                if completed%5==0 or completed==len(contracts):
+                    print(f"candle histories completed: {completed}/{len(contracts)}; cached={candle_cache_hits}; failures={len(failures)}",flush=True)
         btc=next((s for s in ("PF_XBTUSD","PI_XBTUSD") if s in data),None)
         if btc is None:raise RuntimeError("BTC Futures candles unavailable")
         ups,downs,controls=select_case_control(data,btc,start_ms)
         daily_cases=ups+downs
         selected=sorted({btc,*(x["symbol"] for x in daily_cases+controls)})
         print(f"{study_days}-day daily pump/dump selection: up={len(ups)}, down={len(downs)}, quiet_controls={len(controls)}; execution symbols={len(selected)}",flush=True)
-        # Fetch taker executions only in each selected daily pump/dump event's 12h pre-move window.
-        # This is the period needed to test early-warning features and avoids paging
-        # through unrelated high-frequency trades for the entire seven-day interval.
+        # Strictly pre-threshold 12h windows only; exclude the threshold candle and all later data.
         event_windows={}
         for case in ups+downs:
             event_windows.setdefault(case["symbol"],[]).append({
-                "start_ms":max(fetch_start,case["day_start_ms"]-12*3600000),
-                "end_ms":case["day_end_ms"]})
+                "start_ms":max(fetch_start,int(case["event_time_ms"])-12*3600000),
+                "end_ms":int(case["event_time_ms"])})
         for control in controls:
             event_windows.setdefault(control["symbol"],[]).append({
                 "start_ms":max(start_ms,int(control["matched_event_time_ms"])-12*3600000),
                 "end_ms":min(end_ms,int(control["matched_event_time_ms"])+BAR_MS)})
         bins={}; order_bins={}; coverage={}
         def fetch_exec_one(symbol,windows):
+            signature=_windows_signature(windows)
+            cached=_checkpoint_load(_checkpoint_file(event_cache,symbol))
+            if isinstance(cached,dict) and cached.get("signature")==signature:
+                return symbol,cached.get("trades",[]),cached.get("orders",[]),cached.get("coverage",{}),True
             combined=[]; statuses=[]; order_combined=[]; order_statuses=[]
-            with httpx.Client(timeout=15,headers=HEADERS) as local:
-                ordered=sorted({(int(x["start_ms"]),int(x["end_ms"])) for x in windows})
+            with httpx.Client(timeout=httpx.Timeout(20.0,connect=10.0),headers=HEADERS) as local:
+                ordered=sorted({(int(x["start_ms"]),int(x["end_ms"])) for x in windows if int(x["end_ms"])>int(x["start_ms"])})
                 merged=[]
                 for left,right in ordered:
                     if merged and left<=merged[-1][1]:
@@ -1042,24 +1107,30 @@ def main():
                     order_combined.extend(orders);order_statuses.append(order_status)
             dedup={(t[0],t[1],t[2],t[3]):t for t in combined}
             order_dedup={(t[0],t[1],t[2],t[3],t[4]):t for t in order_combined}
-            return symbol,list(dedup.values()),list(order_dedup.values()),{
+            coverage_row={
                 "windows":len(statuses),"pages":sum(x["pages"] for x in statuses),
                 "trades":len(dedup),"truncated":any(x["truncated"] for x in statuses),
                 "order_event_pages":sum(x["pages"] for x in order_statuses),
                 "order_events":len(order_dedup),
                 "order_events_truncated":any(x["truncated"] for x in order_statuses)}
-        with ThreadPoolExecutor(max_workers=4) as pool:
+            trade_rows=list(dedup.values()); order_rows=list(order_dedup.values())
+            _checkpoint_save(_checkpoint_file(event_cache,symbol),{
+                "signature":signature,"trades":trade_rows,"orders":order_rows,"coverage":coverage_row})
+            return symbol,trade_rows,order_rows,coverage_row,False
+        event_cache_hits=0
+        with ThreadPoolExecutor(max_workers=6) as pool:
             jobs={pool.submit(fetch_exec_one,s,w):s for s,w in event_windows.items()}
             for job in as_completed(jobs):
                 symbol=jobs[job]
                 try:
-                    key,trades,orders,status=job.result()
+                    key,trades,orders,status,from_cache=job.result()
                     bins[key]=aggregate_executions(trades)
                     order_bins[key]=aggregate_order_events(orders)
                     coverage[key]=status
+                    event_cache_hits+=int(from_cache)
                 except Exception as exc:
                     coverage[symbol]={"error":f"{type(exc).__name__}: {exc}","trades":0,"truncated":True}
-                print(f"event-window execution history {symbol}: {coverage.get(symbol)}",flush=True)
+                print(f"event-window execution history {symbol}: {coverage.get(symbol)}; cached={event_cache_hits}",flush=True)
         coverage[btc]={"status":"not_fetched","reason":"BTC trend/volume context uses full 5m candles; BTC taker history is not required for this first event-window replay"}
         btc_rows=data[btc]; btc_ret=returns_map(btc_rows); replay=[]
         for symbol in selected:
@@ -1145,7 +1216,8 @@ def main():
             w.writeheader();w.writerows(universe)
         report={"window_utc":{"start":datetime.fromtimestamp(start_ms/1000,timezone.utc).isoformat(),
                               "end":datetime.fromtimestamp(end_ms/1000,timezone.utc).isoformat()},
-            "universe":{"tradeable_contracts":len(contracts),"downloaded":len(data),"failures":failures},
+            "universe":{"tradeable_contracts":len(contracts),"downloaded":len(data),"failures":failures,
+                        "candle_checkpoint_cache_hits":candle_cache_hits},
             "btc_contract":btc,"daily_top_five_up_cases":top_five_ups,
             "daily_top_five_down_cases":top_five_downs,
             "daily_all_up_cases":ups,"daily_all_down_cases":downs,
@@ -1166,7 +1238,16 @@ def main():
             "prospective_signal_target":"At each as-of decision timestamp after a positive directional 3h move has begun and while the move remains within the early-entry range, predict first same-direction +/-10% target touch from the decision close within the next 12h. Daily cohort labels are not predictive features.",
 
             "matched_quiet_controls":controls,
-            "execution_coverage":coverage,"walk_forward_full_universe_volume_baseline":wf,
+            "execution_coverage":coverage,
+            "execution_checkpoint_cache_hits":event_cache_hits,
+            "data_quality":{
+                "candle_failures":len(failures),
+                "execution_failures":sum(1 for x in coverage.values() if x.get("error")),
+                "execution_pages_truncated":sum(1 for x in coverage.values() if x.get("truncated") or x.get("order_events_truncated")),
+                "complete":not failures and all(not x.get("error") and not x.get("truncated") and not x.get("order_events_truncated")
+                    for x in coverage.values() if x.get("status")!="not_fetched")
+            },
+            "walk_forward_full_universe_volume_baseline":wf,
             "event_centered_taker_flow_study":event_study,
             "market_regime_method":"Context label only: bear when BTC Tehran-day return <= -3% and at least 65% of crypto futures contracts are down; bull when BTC >= +3% and at least 65% are up; otherwise neutral. All qualifying up and down movers are retained in every regime and analyzed separately/stratified by regime.",
             "transition_pattern_method":"For each case/control, compare medians of first six hours versus last six hours of the 12h pre-event window; encode activity, directional taker/order pressure, relative volume/trade count and large-trade concentration as state transitions. For each transition, store case/control prevalence, prevalence lift and rate difference.",
@@ -1188,7 +1269,7 @@ def main():
             },
             "limitations":["5m OHLC trade candles cover the full currently tradeable PF/PI universe.",
               "Taker executions and public order events are reconstructed from 12h before each qualifying Tehran day through the end of that day for every qualifying daily mover; matched quiet controls retain event-centered windows. API pagination coverage is reported per symbol.",
-            "Only completed Tehran calendar days with at least 23 hours of 5m candles and close/open daily return >= +10% or <= -10% qualify; event time is the first intraday crossing of +/-10% from that day's open. No additional forward 12h +10% requirement is imposed on the daily cohort.",
+            "Only completed Tehran calendar days with at least 23 hours of 5m candles qualify. Daily event cohorts use an intraday high/open excursion >= +15% or low/open excursion <= -15%; event time is the first threshold-crossing candle. No post-crossing data is used in the 12h pre-event execution/order-flow window.",
             "Current tradeable contract universe is used; delisted or expired contracts absent from today's instrument list can be missing from the retrospective sample.",
             "Public order-event pressure is a placement/cancellation proxy, not a full reconstructed L2 order book.",
             "Historical public execution-event schema does not expose the live trade type field used to label liquidations; liquidation backtests require forward WebSocket capture.",
@@ -1203,6 +1284,7 @@ def main():
             f"Daily case count: {len(daily_cases)} (up={len(ups)}, down={len(downs)}); every qualifying asset is retained. Top-five lists are presentation-only.","",
             f"UTC window: {report['window_utc']['start']} — {report['window_utc']['end']}","",
             f"Universe: {len(contracts)} current PF/PI contracts; {len(data)} candle histories downloaded; {len(failures)} failures.",
+            f"Data quality: {report['data_quality']}; execution cache hits={event_cache_hits}; candle cache hits={candle_cache_hits}.",
             f"BTC contract: {btc}","","## Up movers",json.dumps(ups,indent=2),"",
             "## Down movers",json.dumps(downs,indent=2),"",
             "## Matched quiet controls",json.dumps(controls,indent=2),"",
