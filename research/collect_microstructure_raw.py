@@ -177,12 +177,6 @@ def main():
                     "sell_notional": bucket.get("sell", 0.0),
                     "trade_count": bucket.get("count", len(records)),
                     "largest_trade_notional": max(notionals) if notionals else None,
-                    "trade_notional_distribution_json": json.dumps(
-                        notionals, separators=(",", ":"), allow_nan=False
-                    ),
-                    "trade_records_json": json.dumps(
-                        records, separators=(",", ":"), allow_nan=False
-                    ),
                 })
         for ts, bucket in orders.items():
             if left <= int(ts) <= trade_right:
