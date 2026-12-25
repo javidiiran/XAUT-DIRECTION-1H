@@ -29,9 +29,9 @@ jobs:
           path: |
             event_indicator_output/pump/
             event_indicator_output/dump/
-          key: pump-dump-snapshot-checkpoints-v3-${{ github.run_id }}
+          key: pump-dump-snapshot-checkpoints-v4-${{ github.run_id }}
           restore-keys: |
-            pump-dump-snapshot-checkpoints-v3-
+            pump-dump-snapshot-checkpoints-v4-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -87,7 +87,7 @@ jobs:
           path: |
             event_indicator_output/pump/
             event_indicator_output/dump/
-          key: pump-dump-snapshot-checkpoints-v3-${{ github.run_id }}
+          key: pump-dump-snapshot-checkpoints-v4-${{ github.run_id }}
       - name: Upload compact per-event snapshots and direction-separated analyses
         if: always()
         uses: actions/upload-artifact@v4
