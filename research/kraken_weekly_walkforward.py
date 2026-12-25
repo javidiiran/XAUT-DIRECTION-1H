@@ -106,6 +106,12 @@ def _checkpoint_save(path,payload):
     temporary.replace(path)
 
 
+def _pre_event_window(case,fetch_start):
+    event_time=int(case["event_time_ms"])
+    return {"start_ms":max(int(fetch_start),event_time-12*3600000),
+            "end_ms":event_time}
+
+
 def _windows_signature(windows):
     canonical=sorted((int(x["start_ms"]),int(x["end_ms"])) for x in windows)
     return hashlib.sha256(json.dumps(canonical,separators=(",",":")).encode()).hexdigest()
@@ -1079,9 +1085,7 @@ def main():
         # Strictly pre-threshold 12h windows only; exclude the threshold candle and all later data.
         event_windows={}
         for case in ups+downs:
-            event_windows.setdefault(case["symbol"],[]).append({
-                "start_ms":max(fetch_start,int(case["event_time_ms"])-12*3600000),
-                "end_ms":int(case["event_time_ms"])})
+            event_windows.setdefault(case["symbol"],[]).append(_pre_event_window(case,fetch_start))
         for control in controls:
             event_windows.setdefault(control["symbol"],[]).append({
                 "start_ms":max(start_ms,int(control["matched_event_time_ms"])-12*3600000),
