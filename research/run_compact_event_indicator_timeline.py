@@ -340,10 +340,18 @@ def main():
         candles={}; trades=[]; orders=[]; oi_rows=[]; states=[]
         with httpx.Client(timeout=30,headers={"User-Agent":"Kraken-Two-Snapshot-Indicator-Study/3.0"}) as client:
             merged_candle_windows=merge_windows([(a//1000,b//1000) for a,b in windows])
+            candle_states=[]
             for left,right in merged_candle_windows:
-                candles.update({x["time"]:x for x in core.fetch_candles(client,symbol,left,right)})
+                try:
+                    candles.update({x["time"]:x for x in core.fetch_candles(client,symbol,left,right)})
+                    candle_states.append({"window_start_ms":left*1000,"window_end_ms":right*1000,"status":"ok"})
+                except Exception as exc:
+                    candle_states.append({"window_start_ms":left*1000,"window_end_ms":right*1000,
+                                          "status":f"{type(exc).__name__}: {exc}"})
             for left,right in merge_windows(windows):
                 state={"window_start_ms":left,"window_end_ms":right,
+                       "candle_status":"ok" if candles else "unavailable", 
+                       "candle_fetch_details":candle_states,
                        "trade_pages":0,"order_pages":0,
                        "trade_truncated":False,"order_truncated":False,
                        "trade_status":"not_requested","order_status":"not_requested",
