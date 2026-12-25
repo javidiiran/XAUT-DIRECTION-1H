@@ -199,17 +199,27 @@ def snapshot_window(target):
 
 def main():
     report=json.loads((SOURCE/"walk_forward_report.json").read_text())
-    events=[e for e in report.get("event_windows",[]) if e.get("sample_type","case")=="case"]
-    events=[e for e in events if abs(float(e.get("daily_return_pct",0) or 0))>15
-            and e.get("window_status","complete")=="complete"
-            and e.get("move_start_ms") and e.get("first_3pct_ms")
+    # Use full discovery cohorts, including cases with missing 5m windows.
+    all_cases=(report.get("daily_all_up_cases",[])+report.get("daily_all_down_cases",[]))
+    events=[e for e in all_cases if abs(float(e.get("daily_return_pct",0) or 0))>15
             and e.get("event_direction") in ("up","down")]
     if not events:
-        raise RuntimeError("No complete >15% pump/dump events with verified first-3% timestamps")
+        raise RuntimeError("No qualifying >15% pump/dump events in discovery manifest")
     OUT.mkdir(parents=True,exist_ok=True)
     counts={"up":0,"down":0}; coverage={}; event_deltas={"up":[],"down":[]}
-    pending=[]
+    eligible=[]
     for event in events:
+        if (event.get("window_status")=="complete" and event.get("move_start_ms")
+                and event.get("first_3pct_ms")):
+            eligible.append(event)
+        else:
+            coverage[str(event.get("event_id") or event.get("symbol"))]={
+              "status":"incomplete_discovery_window",
+              "reason":event.get("window_status","missing_move_or_3pct_timestamp"),
+              "symbol":event.get("symbol"),"direction":event.get("event_direction"),
+              "snapshots":0}
+    pending=[]
+    for event in eligible:
         saved=load_completed_event(event)
         if saved:
             direction=event["event_direction"]
@@ -330,6 +340,8 @@ def main():
       "qualifying_events_total":len(events),
       "pump_events_over_15pct":sum(e["event_direction"]=="up" for e in events),
       "dump_events_over_15pct":sum(e["event_direction"]=="down" for e in events),
+      "events_with_valid_two_snapshot_windows":len(eligible),
+      "events_incomplete_at_discovery":len(events)-len(eligible),
       "pump_events_with_two_snapshots":counts["up"],
       "dump_events_with_two_snapshots":counts["down"],
       "events_reused_from_checkpoint":len(events)-len(pending),
@@ -342,7 +354,7 @@ def main():
     (OUT/"coverage.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
     print(json.dumps({k:v for k,v in summary.items() if k!="coverage"},indent=2),flush=True)
     if summary["status"]!="complete":
-        raise RuntimeError("Some events lack one or both snapshots; inspect coverage.json")
+        print("PARTIAL COVERAGE: incomplete events are retained in coverage.json for retry.",flush=True)
 
 
 if __name__=="__main__": main()
