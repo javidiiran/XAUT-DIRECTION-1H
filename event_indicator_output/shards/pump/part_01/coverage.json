@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 20,
   "events_with_valid_two_snapshot_windows": 20,
   "events_with_two_snapshots_completed": 19,
@@ -8,9 +8,9 @@
   "records_total": 40,
   "records_remaining": 2,
   "persisted_event_files": 19,
-  "last_updated_utc": "2026-12-25T19:04:05.149274+00:00",
-  "current_event_id": "2026-12-15|PF_US100USD|up|1797321600000",
-  "current_event_symbol": "PF_US100USD",
+  "last_updated_utc": "2026-12-25T19:04:06.493740+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
   "active_events": [],
   "events_remaining": 1,
   "events_with_windows_downloaded": 19,
@@ -1637,7 +1637,8 @@
         "vpin": 1,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     }
   }
 }
