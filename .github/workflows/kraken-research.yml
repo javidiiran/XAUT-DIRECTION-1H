@@ -51,6 +51,69 @@ jobs:
         if: steps.discovery.outcome == 'success'
         continue-on-error: true
         run: python -u research/collect_microstructure_raw.py
+      - name: Validate and index the complete raw dataset package
+        id: package
+        if: steps.discovery.outcome == 'success' && steps.analytics.outcome == 'success' && steps.microstructure.outcome == 'success'
+        run: |
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          roots = [Path("research_output"), Path("four_group_event_output"), Path("microstructure_raw_output")]
+          required = [
+              "research_output/walk_forward_report.json",
+              "research_output/daily_all_cases.csv",
+              "research_output/event_windows.csv",
+              "research_output/universe_coverage.csv",
+              "research_output/discovery_method.md",
+              "four_group_event_output/event_windows.csv",
+              "four_group_event_output/four_group_timestamped_timeline.csv",
+              "four_group_event_output/four_group_raw_analytics_long.csv",
+              "four_group_event_output/four_group_coverage.json",
+              "microstructure_raw_output/ohlcv_5m.csv",
+              "microstructure_raw_output/btc_context_5m.csv",
+              "microstructure_raw_output/trades_5m_distributions.csv",
+              "microstructure_raw_output/order_events_5m.csv",
+              "microstructure_raw_output/open_interest_hourly.csv",
+              "microstructure_raw_output/raw_executions.csv.gz",
+              "microstructure_raw_output/raw_order_events.csv.gz",
+              "microstructure_raw_output/collection_coverage.json",
+          ]
+          missing = [name for name in required if not Path(name).is_file() or Path(name).stat().st_size == 0]
+          if missing:
+              raise SystemExit(f"Raw dataset package is missing required files: {missing}")
+          discovery = json.loads(Path(required[0]).read_text())
+          analytics = json.loads(Path("four_group_event_output/four_group_coverage.json").read_text())
+          micro = json.loads(Path("microstructure_raw_output/collection_coverage.json").read_text())
+          if analytics.get("collection_status") != "complete":
+              raise SystemExit("Four-group analytics coverage is incomplete")
+          if micro.get("status") != "complete":
+              raise SystemExit("Microstructure coverage is incomplete")
+          if not micro.get("btc_5m_context_collected_for_every_event_window"):
+              raise SystemExit("BTC context is incomplete")
+          events = discovery.get("event_windows") or []
+          if len(events) != analytics.get("event_count") or len(events) != micro.get("event_windows"):
+              raise SystemExit("Discovery, analytics and microstructure event counts do not match")
+          files = []
+          for root in roots:
+              for item in sorted(root.rglob("*")):
+                  if item.is_file() and item.name != "raw_dataset_manifest.json":
+                      files.append({"path": str(item), "bytes": item.stat().st_size,
+                                    "sha256": hashlib.sha256(item.read_bytes()).hexdigest()})
+          manifest = {
+              "schema_version": 1, "github_run_id": os.getenv("GITHUB_RUN_ID"),
+              "git_commit": os.getenv("GITHUB_SHA"), "timezone": "Asia/Tehran",
+              "daily_event_threshold_pct": discovery.get("daily_event_threshold_pct"),
+              "event_count": len(events), "case_count": analytics.get("case_count"),
+              "control_count": analytics.get("control_count"),
+              "predictor_window": "48h warm-up + 1h pre-move context + 0.5%-to-5% move",
+              "forward_outcome_window": "12h 5m OHLCV after first 5% touch",
+              "analysis_performed": False, "weights_or_scores_applied": False,
+              "files": files,
+          }
+          Path("research_output/raw_dataset_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+          print(json.dumps({"events": len(events), "cases": manifest["case_count"],
+                            "controls": manifest["control_count"], "files": len(files)}, indent=2))
+          PY
       - name: Upload discovery manifest, raw datasets, and coverage reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -68,6 +131,7 @@ jobs:
           test "${{ steps.discovery.outcome }}" = "success"
           test "${{ steps.analytics.outcome }}" = "success"
           test "${{ steps.microstructure.outcome }}" = "success"
+          test "\${{ steps.package.outcome }}" = "success"
           python - <<'PY'
           import json
           from pathlib import Path
