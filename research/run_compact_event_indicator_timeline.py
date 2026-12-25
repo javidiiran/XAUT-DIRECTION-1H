@@ -15,7 +15,7 @@ SOURCE=Path(os.getenv("SOURCE_OUTPUT","research_output"))
 OUT=Path(os.getenv("INDICATOR_OUTPUT","event_indicator_output"))
 BAR=300_000
 PRE=10*60*60*1000
-STUDY_VERSION=2
+STUDY_VERSION=3
 NAMES=("large_trade_volume","cvd","order_book_imbalance","liquidity_pulling",
        "buy_sell_volume_ratio","trade_count_delta","rvol","open_interest_delta",
        "vpin","atr_expansion")
@@ -189,6 +189,14 @@ def summarize_direction(events, direction):
         })
     return result
 
+def snapshot_window(target):
+    # Latest completed 5m candle whose close is at or before target,
+    # plus exactly 120 preceding candles for the 10h indicator lookback.
+    last_open=(int(target)//BAR)*BAR-BAR
+    left=last_open-120*BAR
+    right=last_open+BAR
+    return left,right
+
 def main():
     report=json.loads((SOURCE/"walk_forward_report.json").read_text())
     events=[e for e in report.get("event_windows",[]) if e.get("sample_type","case")=="case"]
@@ -210,51 +218,70 @@ def main():
             coverage[str(event["event_id"])]={"status":"complete","source":"event_checkpoint","snapshots":2}
         else:
             pending.append(event)
+
+    # Fetch only two independent 10h lookback windows per event.
+    # No data is fetched or sampled across the move between these two points.
     grouped=defaultdict(list)
+    targets={}
     for event in pending:
-        grouped[event["symbol"]].append((int(event["move_start_ms"])-2*PRE,
-                                         int(event["first_3pct_ms"])))
+        before=int(event["move_start_ms"])-PRE
+        three=int(event["first_3pct_ms"])
+        windows=[snapshot_window(before),snapshot_window(three)]
+        targets[str(event["event_id"])]=(before,three,windows)
+        grouped[event["symbol"]].extend(windows)
+
     fetched={}
     def fetch(symbol,windows):
         candles={}; trades=[]; orders=[]; states=[]
-        with httpx.Client(timeout=30,headers={"User-Agent":"Kraken-Two-Snapshot-Indicator-Study/1.0"}) as client:
+        with httpx.Client(timeout=30,headers={"User-Agent":"Kraken-Two-Snapshot-Indicator-Study/2.0"}) as client:
             for left,right in merge_windows([(a//1000,b//1000) for a,b in windows]):
                 candles.update({x["time"]:x for x in core.fetch_candles(client,symbol,left,right)})
             for left,right in merge_windows(windows):
                 t,ts=core.fetch_executions(client,symbol,left,right)
                 o,os=core.fetch_order_events(client,symbol,left,right)
                 trades.extend(t); orders.extend(o)
-                states.append({"trade_pages":ts["pages"],"order_pages":os["pages"],
+                states.append({"window_start_ms":left,"window_end_ms":right,
+                  "trade_pages":ts["pages"],"order_pages":os["pages"],
                   "trade_truncated":ts["truncated"],"order_truncated":os["truncated"]})
-                time.sleep(.05)
-        return symbol,sorted(candles.values(),key=lambda x:x["time"]),trades,orders,states
+                time.sleep(.03)
+        return symbol,candles,trades,orders,states
+
     if grouped:
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=6) as pool:
             futures=[pool.submit(fetch,s,w) for s,w in grouped.items()]
+            done=0
             for future in as_completed(futures):
                 symbol,candles,trades,orders,states=future.result()
                 fetched[symbol]=(candles,trades,orders,states)
-    for event in pending:
+                done+=1
+                print(f"Fetched two-point windows for {symbol}: {done}/{len(grouped)} symbols",flush=True)
+
+    for index,event in enumerate(pending,1):
         symbol=event["symbol"]; direction=event["event_direction"]
         sign=1 if direction=="up" else -1
         move_start=int(event["move_start_ms"]); first3=int(event["first_3pct_ms"])
-        baseline_target=move_start-PRE
-        candles,trades,orders,states=fetched[symbol]
-        relevant=[x for x in candles if baseline_target-PRE<=x["time"]<=first3]
-        values=features(relevant,trades,orders,sign)
-        def nearest(target):
-            candidates=[x for x in values if x["timestamp_ms"]<=target]
-            return candidates[-1] if candidates else None
-        baseline=nearest(baseline_target)
-        at_three=nearest(first3)
+        baseline_target,three_target,windows=targets[str(event["event_id"])]
+        candles_map,trades_all,orders_all,states=fetched[symbol]
+        snapshots=[]
+        for target,(left,right) in zip((baseline_target,three_target),windows):
+            candle_rows=sorted((c for ts,c in candles_map.items() if left<=ts<right),
+                               key=lambda x:x["time"])
+            trade_rows=[t for t in trades_all if left<=int(t[0])<right]
+            order_rows=[o for o in orders_all if left<=int(o[0])<right]
+            values=features(candle_rows,trade_rows,order_rows,sign)
+            eligible=[x for x in values if x["timestamp_ms"]<=target]
+            snapshots.append(eligible[-1] if eligible else None)
+        baseline,at_three=snapshots
         event_id=str(event["event_id"])
         if baseline is None or at_three is None:
             coverage[event_id]={"status":"missing_snapshot",
-              "baseline_found":baseline is not None,"three_pct_found":at_three is not None}
+              "baseline_found":baseline is not None,"three_pct_found":at_three is not None,
+              "reason":"insufficient completed 5m candles in one of the two exact lookback windows"}
+            print(f"Event {index}/{len(pending)} missing snapshot: {event_id}",flush=True)
             continue
         rows=[]
         for label,target,snapshot in (("10h_before_main_move",baseline_target,baseline),
-                                      ("when_move_reaches_3pct",first3,at_three)):
+                                      ("when_move_reaches_3pct",three_target,at_three)):
             row={"study_version":STUDY_VERSION,"event_id":event_id,"symbol":symbol,"direction":direction,
                  "daily_move_pct":event.get("daily_return_pct"),
                  "move_start_ms":move_start,"first_3pct_ms":first3,
@@ -286,7 +313,11 @@ def main():
           "three_pct_actual_timestamp_ms":at_three["timestamp_ms"],
           "timestamp_offsets_ms":[rows[0]["timestamp_offset_ms"],rows[1]["timestamp_offset_ms"]],
           "fetch_pages":states,
+          "indicator_names":list(NAMES),
           "open_interest_delta":"unavailable_from_historical_public_endpoint; null"}
+        if index%10==0 or index==len(pending):
+            print(f"Processed events {index}/{len(pending)}; complete={counts['up']+counts['down']}",flush=True)
+
     pump_summary=summarize_direction(event_deltas["up"],"up")
     dump_summary=summarize_direction(event_deltas["down"],"down")
     for direction,rows in (("pump",pump_summary),("dump",dump_summary)):
@@ -304,12 +335,14 @@ def main():
       "events_reused_from_checkpoint":len(events)-len(pending),
       "snapshots_per_event":2,
       "snapshot_definitions":["exactly 10 hours before main-move start","first 3% directional move from main-move anchor"],
-      "indicator_count":10,"raw_trades_or_orders_persisted":False,
+      "indicator_count":10,"indicator_names":list(NAMES),
+      "raw_trades_or_orders_persisted":False,
       "pump_analysis_rows":len(pump_summary),"dump_analysis_rows":len(dump_summary),
       "open_interest_available":False,"coverage":coverage}
     (OUT/"coverage.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
-    print(json.dumps({k:v for k,v in summary.items() if k!="coverage"},indent=2))
+    print(json.dumps({k:v for k,v in summary.items() if k!="coverage"},indent=2),flush=True)
     if summary["status"]!="complete":
         raise RuntimeError("Some events lack one or both snapshots; inspect coverage.json")
+
 
 if __name__=="__main__": main()
