@@ -412,11 +412,10 @@ def main():
                 result,meta=core.fetch_order_events(client,symbol,left,right)
                 return "orders",left,right,result,meta,round(time.monotonic()-started,2)
 
-            # The two measurement windows are the only windows requested.
-            # Within each window, executions and order events are independent
-            # endpoints: fetch them concurrently without increasing the
-            # repository-wide request concurrency.
-            for left,right in merge_windows(windows):
+            # Fetch the two independent 10h snapshot windows concurrently.
+            # Each window still fetches executions and order events concurrently;
+            # this halves per-event wall time without adding samples or changing metrics.
+            def fetch_one_window(left,right):
                 state={"window_start_ms":left,"window_end_ms":right,
                        "candle_status":"ok" if candles else "unavailable",
                        "candle_fetch_details":candle_states,
@@ -425,6 +424,7 @@ def main():
                        "trade_status":"not_requested","order_status":"not_requested",
                        "trade_seconds":None,"order_seconds":None,
                        "open_interest_status":"unavailable"}
+                window_trades=[]; window_orders=[]; window_oi=[]
                 with ThreadPoolExecutor(max_workers=2) as feed_pool:
                     futures=[feed_pool.submit(fetch_trade_feed,left,right),
                              feed_pool.submit(fetch_order_feed,left,right)]
@@ -432,13 +432,13 @@ def main():
                         try:
                             kind,feed_left,feed_right,result,meta,elapsed=future.result()
                             if kind=="trades":
-                                trades.extend(result)
+                                window_trades.extend(result)
                                 state.update({"trade_pages":meta["pages"],
                                   "trade_truncated":meta["truncated"],
                                   "trade_status":"ok" if result else "empty_response",
                                   "trade_seconds":elapsed})
                             else:
-                                orders.extend(result)
+                                window_orders.extend(result)
                                 state.update({"order_pages":meta["pages"],
                                   "order_truncated":meta["truncated"],
                                   "order_status":"ok" if result else "empty_response",
@@ -447,8 +447,6 @@ def main():
                                   f"feed={kind} pages={meta['pages']} records={len(result)} "
                                   f"seconds={elapsed} truncated={meta['truncated']}",flush=True)
                         except Exception as exc:
-                            # A failed feed is isolated: the other feed and all
-                            # candle-derived indicators remain available.
                             failed_kind="trades" if future is futures[0] else "orders"
                             state[f"{'trade' if failed_kind=='trades' else 'order'}_status"]=(
                                 f"{type(exc).__name__}: {exc}")
@@ -469,12 +467,31 @@ def main():
                                 parsed.append((stamp,value))
                         except (AttributeError,TypeError,ValueError):
                             continue
-                    oi_rows.extend((stamp+60*60*1000,value) for stamp,value in parsed)
+                    window_oi.extend((stamp+60*60*1000,value) for stamp,value in parsed)
                     state["open_interest_status"]="ok" if parsed else "empty_response"
                 except Exception as exc:
                     state["open_interest_status"]=f"{type(exc).__name__}: {exc}"
+                return left,window_trades,window_orders,window_oi,state
+
+            window_results={}
+            with ThreadPoolExecutor(max_workers=min(2,len(merge_windows(windows)))) as window_pool:
+                futures={window_pool.submit(fetch_one_window,left,right):(left,right)
+                         for left,right in merge_windows(windows)}
+                for future in as_completed(futures):
+                    left,right=futures[future]
+                    try:
+                        result_left,window_trades,window_orders,window_oi,state=future.result()
+                        window_results[result_left]=(window_trades,window_orders,window_oi,state)
+                    except Exception as exc:
+                        window_results[left]=([],[],[],{
+                          "window_start_ms":left,"window_end_ms":right,
+                          "trade_status":f"{type(exc).__name__}: {exc}",
+                          "order_status":f"{type(exc).__name__}: {exc}",
+                          "open_interest_status":"unavailable"})
+            for left,right in merge_windows(windows):
+                window_trades,window_orders,window_oi,state=window_results.get(left,([],[],[],{}))
+                trades.extend(window_trades); orders.extend(window_orders); oi_rows.extend(window_oi)
                 states.append(state)
-                time.sleep(.03)
         # Empty candle history is a missing source for candle-derived indicators,
         # not a reason to discard the coin or the other independently fetched feeds.
         return symbol,candles,trades,orders,oi_rows,states
