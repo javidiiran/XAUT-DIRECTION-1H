@@ -85,6 +85,7 @@ def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_wind
     chunks = _split_windows(all_windows)
     candles_by_time, trades_by_time, orders_by_time, oi_by_time = {}, {}, {}, {}
     raw_trades, raw_orders, partition_status = {}, {}, []
+    checkpoint_hits = 0
     for index, (left, right) in enumerate(chunks):
         partition = f'{index:05d}_{left}_{right}'
         path = _checkpoint_path(symbol, partition)
