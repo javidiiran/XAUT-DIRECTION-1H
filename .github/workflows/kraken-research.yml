@@ -12,7 +12,7 @@ on:
     - cron: "25 2 * * *"
 
 concurrency:
-  group: kraken-30day-discovery-main
+  group: kraken-raw-collection-v2-main
   cancel-in-progress: false
 
 permissions:
