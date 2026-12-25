@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 28,
   "events_with_valid_two_snapshot_windows": 28,
   "events_with_two_snapshots_completed": 2,
@@ -8,9 +8,9 @@
   "records_total": 56,
   "records_remaining": 52,
   "persisted_event_files": 2,
-  "last_updated_utc": "2026-12-25T20:49:28.591666+00:00",
-  "current_event_id": "2026-12-05|PF_APTUSD|down|1796421600000",
-  "current_event_symbol": "PF_APTUSD",
+  "last_updated_utc": "2026-12-25T20:49:29.831252+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
   "active_events": [],
   "events_remaining": 26,
   "events_with_windows_downloaded": 2,
@@ -130,7 +130,8 @@
         "vpin": 0,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-05|PF_ARBUSD|down|1796421600000": {
       "status": "complete",
