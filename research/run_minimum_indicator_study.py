@@ -32,6 +32,7 @@ if str(ROOT) not in sys.path:
 
 from research import ten_indicator_weighted_replay as base
 
+BAR_MS = 300_000
 MIN_SPLIT_MS = 15 * 60_000
 CHUNK_MS = 24 * 3_600_000
 PURGE_MS = 12 * 3_600_000
