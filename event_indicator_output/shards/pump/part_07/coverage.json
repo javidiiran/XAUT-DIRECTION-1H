@@ -1,0 +1,76 @@
+{
+  "status": "running",
+  "phase": "collecting_indicator_windows",
+  "qualifying_events_total": 5,
+  "events_with_valid_two_snapshot_windows": 4,
+  "events_with_two_snapshots_completed": 0,
+  "records_completed": 0,
+  "records_total": 10,
+  "records_remaining": 10,
+  "persisted_event_files": 0,
+  "last_updated_utc": "2026-12-25T20:16:52.286414+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
+  "events_remaining": 5,
+  "events_with_windows_downloaded": 0,
+  "symbols_total": 0,
+  "symbols_fetched": 0,
+  "progress_percent": 0.0,
+  "pump_events_over_15pct": 5,
+  "dump_events_over_15pct": 0,
+  "pump_events_with_two_snapshots": 0,
+  "dump_events_with_two_snapshots": 0,
+  "snapshots_per_event": 2,
+  "indicator_count": 10,
+  "indicator_names": [
+    "large_trade_volume",
+    "cvd",
+    "order_book_imbalance",
+    "liquidity_pulling",
+    "buy_sell_volume_ratio",
+    "trade_count_delta",
+    "rvol",
+    "open_interest_delta",
+    "vpin",
+    "atr_expansion"
+  ],
+  "motor3_shard": {
+    "direction": "up",
+    "index": 6,
+    "count": 10
+  },
+  "coverage": {
+    "2026-12-10|PF_SOXSUSD|up|1796932800000": {
+      "status": "incomplete_discovery_window",
+      "reason": "missing_5m_history",
+      "symbol": "PF_SOXSUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-15|PF_CHILLGUYUSD|up|1797336000000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_CHILLGUYUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-11-30|PF_GLDXUSD|up|1795996800000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_GLDXUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-06|PF_INJUSD|up|1796558400000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_INJUSD",
+      "direction": "up",
+      "snapshots": 0
+    },
+    "2026-12-12|PF_MONUSD|up|1797102000000": {
+      "status": "queued_for_fetch",
+      "symbol": "PF_MONUSD",
+      "direction": "up",
+      "snapshots": 0
+    }
+  }
+}
