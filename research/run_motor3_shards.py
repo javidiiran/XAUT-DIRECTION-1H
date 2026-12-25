@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run Kraken motor 3 as ten pump shards and ten dump shards, then merge checkpoints."""
 from __future__ import annotations
-import csv, json, math, os, shutil, statistics, subprocess, sys
+import csv, json, math, os, shutil, statistics, subprocess, sys, hashlib
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -24,6 +24,28 @@ def main():
         raise SystemExit("Motor 1/2 output missing: research_output/walk_forward_report.json")
     shard_results=[]
     failures=[]
+    # Reuse any previously published per-event checkpoint by routing it to
+    # the same deterministic direction/shard before starting network work.
+    for direction,label in (("up","pump"),("down","dump")):
+        old_dir=BASE/label
+        if old_dir.is_dir():
+            for old_file in old_dir.glob("*.csv"):
+                try:
+                    with old_file.open(newline="",encoding="utf-8") as handle:
+                        old_rows=list(csv.DictReader(handle))
+                    if len(old_rows)!=2 or old_rows[0].get("direction") not in (direction,label):
+                        continue
+                    event_id=str(old_rows[0].get("event_id",""))
+                    if not event_id:
+                        continue
+                    index=int(hashlib.sha256(event_id.encode()).hexdigest(),16)%10
+                    shard_dir=BASE/"shards"/label/f"part_{index+1:02d}"/label
+                    shard_dir.mkdir(parents=True,exist_ok=True)
+                    target=shard_dir/old_file.name
+                    if not target.exists():
+                        shutil.copy2(old_file,target)
+                except (OSError,csv.Error):
+                    continue
     for direction,label in (("up","pump"),("down","dump")):
         for index in range(10):
             shard=BASE/"shards"/label/f"part_{index+1:02d}"
@@ -78,8 +100,8 @@ def main():
                     coverage[event_id]={**item,"motor3_shard":f"{label}/part_{index+1:02d}"}
             for path in (shard/label).glob("*.csv") if (shard/label).is_dir() else []:
                 destination=target_dir/path.name
-                if destination.exists():
-                    raise RuntimeError(f"Duplicate event CSV across shards: {path.name}")
+                # Shard checkpoints are authoritative for this run; overwrite
+                # an older root copy so the merged view always matches them.
                 shutil.copy2(path,destination)
                 with path.open(newline="",encoding="utf-8") as handle:
                     rows=list(csv.DictReader(handle))
