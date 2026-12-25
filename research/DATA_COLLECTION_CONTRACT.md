@@ -31,7 +31,8 @@ A collection run discovers the sample and captures only the timestamped source d
 - research_output/walk_forward_report.json: complete case/control manifest, event timestamps, windows, BTC regime, and coverage.
 - research_output/daily_all_cases.csv: every hourly-discovered mover, including any case lacking a usable 5m window.
 - research_output/event_windows.csv: usable case/control windows.
-- research_output/universe_coverage.csv: 1h discovery coverage only; no full-universe raw history.
+- research_output/universe_coverage.csv: 1h discovery coverage.
+- research_output/universe_1h_ohlcv.csv.gz: compact full-universe 1h OHLCV, retained so later analyses can change daily thresholds, controls, or regime definitions without downloading again. No full-universe 5m archive is saved.
 - four_group_event_output/four_group_raw_analytics_long.csv: raw timestamped Kraken analytics for selected symbols.
 - four_group_event_output/btc_context_raw_analytics_long.csv: same analytics for BTC over the corresponding event windows.
 - four_group_event_output/four_group_timestamped_timeline.csv: aligned timestamp grid, preserving nulls.
