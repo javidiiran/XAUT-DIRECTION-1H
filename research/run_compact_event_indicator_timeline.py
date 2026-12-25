@@ -2,6 +2,7 @@
 """Compact event-centred 10-indicator timeline. Raw Kraken records stay in memory only."""
 from __future__ import annotations
 import csv, json, math, os, statistics, time, sys, subprocess
+from datetime import datetime, timezone
 from collections import defaultdict
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -304,15 +305,41 @@ def main():
     for event in pending:
         coverage.setdefault(str(event["event_id"]), {"status":"queued_for_fetch",
           "symbol":event.get("symbol"), "direction":event.get("event_direction"), "snapshots":0})
+    current_event_id=None
+    current_event_symbol=None
+
+    def persisted_record_count():
+        total=0
+        files=0
+        for direction in ("pump","dump"):
+            folder=OUT/direction
+            if not folder.is_dir():
+                continue
+            for path in folder.glob("*.csv"):
+                try:
+                    with path.open(newline="",encoding="utf-8") as handle:
+                        rows=list(csv.DictReader(handle))
+                    if len(rows)==2 and all(all(name in row for name in NAMES) for row in rows):
+                        total+=2
+                        files+=1
+                except (OSError,csv.Error):
+                    continue
+        return total,files
+
     def write_progress(phase="collecting_indicator_windows"):
         completed=counts["up"]+counts["down"]
+        persisted_records,persisted_files=persisted_record_count()
         progress={
           "status":"running","phase":phase,"qualifying_events_total":len(events),
           "events_with_valid_two_snapshot_windows":len(eligible),
           "events_with_two_snapshots_completed":completed,
-          "records_completed":completed*2,
+          "records_completed":persisted_records,
           "records_total":len(events)*2,
-          "records_remaining":(len(events)-completed)*2,
+          "records_remaining":max(0,len(events)*2-persisted_records),
+          "persisted_event_files":persisted_files,
+          "last_updated_utc":datetime.now(timezone.utc).isoformat(),
+          "current_event_id":current_event_id,
+          "current_event_symbol":current_event_symbol,
           "events_remaining":len(events)-completed,
           "events_with_windows_downloaded":events_with_windows_downloaded,
           "symbols_total":symbols_total,"symbols_fetched":symbols_fetched,
@@ -354,6 +381,9 @@ def main():
         except Exception as exc:
             print(f"LIVE_PUBLISH_ERROR reason={reason} error={type(exc).__name__}: {exc}",flush=True)
             return False
+
+    # Publish a discoverable baseline immediately, before the first long market-data request.
+    publish_live_checkpoint("initial-live-progress")
 
     grouped=defaultdict(list)
     targets={}
@@ -565,6 +595,13 @@ def main():
                 event=future_events[future]
                 symbol=event["symbol"]
                 event_id=str(event["event_id"])
+                current_event_id=event_id
+                current_event_symbol=symbol
+                coverage[event_id]={"status":"fetch_completed_processing",
+                  "symbol":symbol,"direction":event["event_direction"],"snapshots":0,
+                  "attempt":0,"attempts_limit":5}
+                write_progress("event_fetch_completed_processing")
+                publish_live_checkpoint(f"event-start-{event_id}")
                 windows=targets[event_id][2]
                 done+=1
                 symbols_fetched=min(symbols_total, symbols_fetched+1)
@@ -595,6 +632,7 @@ def main():
                           "direction":event["event_direction"],"snapshots":0,
                           "attempt":attempt,"last_error":last_error}
                         write_progress("event_retry")
+                        publish_live_checkpoint(f"event-retry-{event_id}-attempt-{attempt}")
                         print(f"EVENT_ERROR event={event_id} attempt={attempt}/5 reason={last_error}",flush=True)
                     if attempt<5:
                         time.sleep(min(2*attempt,8))
@@ -605,6 +643,8 @@ def main():
                     write_progress("event_skipped_after_5_attempts")
                     publish_live_checkpoint(f"skipped-{event_id}")
                     print(f"EVENT_SKIPPED event={event_id} attempts=5 reason={coverage[event_id]['reason']}",flush=True)
+                current_event_id=None
+                current_event_symbol=None
                 fetch_pct=round(done/len(pending)*100,1) if pending else 100
                 completed_events=counts["up"]+counts["down"]
                 skipped=sum(1 for x in coverage.values() if x.get("status")=="skipped_after_5_attempts")
