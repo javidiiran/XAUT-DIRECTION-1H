@@ -29,6 +29,7 @@ jobs:
           path: |
             event_indicator_output/pump/
             event_indicator_output/dump/
+            event_indicator_output/shards/
           key: pump-dump-snapshot-checkpoints-v4-${{ github.run_id }}
           restore-keys: |
             pump-dump-snapshot-checkpoints-v4-
@@ -39,13 +40,13 @@ jobs:
       - name: Install research dependencies
         run: pip install -r requirements.txt
       - name: Validate the focused research modules
-        run: python -m py_compile research/discover_daily_movers.py research/run_compact_event_indicator_timeline.py research/run_spot_two_snapshot_comparison.py research/kraken_weekly_walkforward.py
+        run: python -m py_compile research/discover_daily_movers.py research/run_compact_event_indicator_timeline.py research/run_motor3_shards.py research/run_spot_two_snapshot_comparison.py research/kraken_weekly_walkforward.py
       - name: Test exact two-snapshot windows and all ten indicators
         run: pytest -q tests/test_two_snapshot_indicator_study.py
       - name: Discover all daily movers above 15 percent and locate each main-move 3 percent point
         run: python -u research/discover_daily_movers.py
-      - name: Collect exactly two indicator snapshots per pump or dump event
-        run: python -u research/run_compact_event_indicator_timeline.py
+      - name: Motor 3 - collect pump and dump independently in ten monitorable shards each
+        run: python -u research/run_motor3_shards.py
       - name: Validate per-event snapshot count and separate direction analysis
         run: |
           python - <<'PY'
@@ -87,6 +88,7 @@ jobs:
           path: |
             event_indicator_output/pump/
             event_indicator_output/dump/
+            event_indicator_output/shards/
           key: pump-dump-snapshot-checkpoints-v4-${{ github.run_id }}
       - name: Upload compact per-event snapshots and direction-separated analyses
         if: always()
