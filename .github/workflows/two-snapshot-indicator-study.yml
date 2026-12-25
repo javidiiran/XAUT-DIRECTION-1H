@@ -1,6 +1,12 @@
 name: Two-snapshot pump and dump indicator study
 
 on:
+  push:
+    paths:
+      - ".github/workflows/two-snapshot-indicator-study.yml"
+      - "research/discover_daily_movers.py"
+      - "research/run_compact_event_indicator_timeline.py"
+      - "research/kraken_weekly_walkforward.py"
   workflow_dispatch:
   schedule:
     - cron: "45 2 * * *"
