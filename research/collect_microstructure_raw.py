@@ -49,68 +49,108 @@ def write_csv_gzip(path, rows, fields):
         writer.writerows(rows)
 
 
-def _checkpoint_path(symbol):
-    safe = "".join(ch if ch.isalnum() or ch in "_-." else "_" for ch in symbol)
-    directory = OUT / "checkpoints"
+def _checkpoint_path(symbol, partition):
+    safe = ''.join(ch if ch.isalnum() or ch in '_-.' else '_' for ch in symbol)
+    directory = OUT / 'checkpoints' / safe
     directory.mkdir(parents=True, exist_ok=True)
-    return directory / (safe + ".json.gz")
+    return directory / (partition + '.json.gz')
 
+def _split_windows(windows, chunk_ms=6 * 3_600_000):
+    chunks = []
+    for left, right in core.merge_windows(windows):
+        cursor = int(left)
+        while cursor < int(right):
+            edge = min(cursor + chunk_ms, int(right))
+            chunks.append((cursor, edge))
+            cursor = edge
+    return chunks
+
+def _intersections(windows, left, right):
+    return [(max(int(a), left), min(int(b), right))
+            for a, b in core.merge_windows(windows)
+            if max(int(a), left) < min(int(b), right)]
 
 def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_windows):
-    signature_payload = {
-        "symbol": symbol,
-        "candle_windows": candle_windows,
-        "trade_windows": trade_windows,
-        "oi_windows": oi_windows,
-    }
-    signature = hashlib.sha256(
-        json.dumps(signature_payload, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    path = _checkpoint_path(symbol)
-    if path.exists():
-        try:
-            with gzip.open(path, "rt", encoding="utf-8") as handle:
-                cached = json.load(handle)
-            if cached.get("signature") == signature:
-                collector.OI_BY_SYMBOL[symbol] = {
-                    int(ts): value for ts, value in cached.get("oi", {}).items()
-                }
-                status = cached["status"]
-                status["resumed_from_checkpoint"] = True
-                return (
-                    symbol, cached["candles"],
-                    {int(ts): value for ts, value in cached["trades"].items()},
-                    {int(ts): value for ts, value in cached["orders"].items()},
-                    status, cached["raw_trades"], cached["raw_orders"],
-                )
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-
-    result = collector.fetch_symbol_data_complete(
-        symbol, candle_windows, trade_windows,
-        oi_windows=oi_windows, include_raw_records=True,
-    )
-    key, candles, trades, orders, status, raw_trades, raw_orders = result
-    status["resumed_from_checkpoint"] = False
-    complete = (
-        not status.get("error") and not status.get("failed_chunks")
-        and not status.get("execution_truncated") and not status.get("order_truncated")
-        and not status.get("open_interest_error") and not status.get("open_interest_more")
-        and status.get("candle_gaps_over_5m", 0) == 0
-    )
-    if complete:
-        payload = {
-            "signature": signature, "candles": candles,
-            "trades": trades, "orders": orders, "status": status,
-            "raw_trades": raw_trades, "raw_orders": raw_orders,
-            "oi": collector.OI_BY_SYMBOL.get(symbol, {}),
-        }
-        temporary = path.with_suffix(".tmp")
-        with gzip.open(temporary, "wt", encoding="utf-8") as handle:
-            json.dump(payload, handle, separators=(",", ":"), allow_nan=False)
-        temporary.replace(path)
-    return result
-
+    signature_payload = {'symbol': symbol, 'candle_windows': candle_windows,
+                         'trade_windows': trade_windows, 'oi_windows': oi_windows,
+                         'partition_ms': 6 * 3_600_000, 'version': 2}
+    signature = hashlib.sha256(json.dumps(signature_payload, sort_keys=True,
+        separators=(',', ':')).encode()).hexdigest()
+    all_windows = candle_windows + trade_windows + oi_windows
+    chunks = _split_windows(all_windows)
+    candles_by_time, trades_by_time, orders_by_time, oi_by_time = {}, {}, {}, {}
+    raw_trades, raw_orders, partition_status = {}, {}, []
+    for index, (left, right) in enumerate(chunks):
+        partition = f'{index:05d}_{left}_{right}'
+        path = _checkpoint_path(symbol, partition)
+        part_signature = hashlib.sha256(f'{signature}|{left}|{right}'.encode()).hexdigest()
+        cached = None
+        if path.exists():
+            try:
+                with gzip.open(path, 'rt', encoding='utf-8') as handle:
+                    candidate = json.load(handle)
+                if candidate.get('signature') == part_signature and candidate.get('complete'):
+                    cached = candidate
+            except (OSError, ValueError, KeyError, TypeError):
+                cached = None
+        if cached is None:
+            cw = _intersections(candle_windows, left, right)
+            tw = _intersections(trade_windows, left, right)
+            ow = _intersections(oi_windows, left, right)
+            last_error = None
+            for attempt in range(3):
+                try:
+                    result = collector.fetch_symbol_data_complete(
+                        symbol, cw, tw, oi_windows=ow, include_raw_records=True)
+                    key, candles, trades, orders, status, raw_t, raw_o = result
+                    oi = collector.OI_BY_SYMBOL.get(symbol, {})
+                    complete = (not status.get('error') and not status.get('failed_chunks')
+                        and not status.get('execution_truncated') and not status.get('order_truncated')
+                        and not status.get('open_interest_error') and not status.get('open_interest_more')
+                        and status.get('candle_gaps_over_5m', 0) == 0)
+                    cached = {'signature': part_signature, 'complete': complete,
+                        'candles': candles, 'trades': {str(k): v for k, v in trades.items()},
+                        'orders': {str(k): v for k, v in orders.items()},
+                        'raw_trades': raw_t, 'raw_orders': raw_o,
+                        'oi': {str(k): v for k, v in oi.items()}, 'status': status}
+                    if complete:
+                        temp = path.with_suffix('.tmp')
+                        with gzip.open(temp, 'wt', encoding='utf-8') as handle:
+                            json.dump(cached, handle, separators=(',', ':'), allow_nan=False)
+                        temp.replace(path)
+                    last_error = None
+                    break
+                except Exception as exc:
+                    last_error = f'{type(exc).__name__}: {exc}'
+                    print(f'partition retry {symbol} {partition} attempt={attempt+1}: {last_error}', flush=True)
+            if cached is None:
+                cached = {'complete': False, 'status': {'error': last_error or 'unknown failure'},
+                          'candles': [], 'trades': {}, 'orders': {}, 'raw_trades': [],
+                          'raw_orders': [], 'oi': {}}
+        for row in cached.get('candles', []):
+            candles_by_time[int(row['time'])] = row
+        trades_by_time.update({int(k): v for k, v in cached.get('trades', {}).items()})
+        orders_by_time.update({int(k): v for k, v in cached.get('orders', {}).items()})
+        oi_by_time.update({int(k): v for k, v in cached.get('oi', {}).items()})
+        for row in cached.get('raw_trades', []):
+            raw_trades[tuple(row)] = row
+        for row in cached.get('raw_orders', []):
+            raw_orders[tuple(row)] = row
+        partition_status.append({'partition': partition, 'start_ms': left, 'end_ms': right,
+            'complete': bool(cached.get('complete')), 'status': cached.get('status', {})})
+        print(f'partition {symbol} {index+1}/{len(chunks)} complete={bool(cached.get("complete"))}', flush=True)
+    collector.OI_BY_SYMBOL[symbol] = oi_by_time
+    failed = [p for p in partition_status if not p['complete']]
+    status = {'partitions_total': len(chunks), 'partitions_complete': len(chunks)-len(failed),
+        'partitions_failed': len(failed), 'partition_status': partition_status,
+        'candle_gaps_over_5m': sum(p['status'].get('candle_gaps_over_5m', 0) for p in partition_status),
+        'execution_truncated': any(p['status'].get('execution_truncated') for p in partition_status),
+        'order_truncated': any(p['status'].get('order_truncated') for p in partition_status),
+        'open_interest_error': '; '.join(p['status'].get('open_interest_error', '') for p in partition_status if p['status'].get('open_interest_error')) or None,
+        'open_interest_more': any(p['status'].get('open_interest_more') for p in partition_status),
+        'failed_chunks': [x for p in failed for x in p['status'].get('failed_chunks', [])]}
+    return (symbol, sorted(candles_by_time.values(), key=lambda x: int(x['time'])),
+        trades_by_time, orders_by_time, status, list(raw_trades.values()), list(raw_orders.values()))
 
 def fetch_btc_context(btc_symbol, events):
     windows = core.merge_windows([
@@ -118,8 +158,8 @@ def fetch_btc_context(btc_symbol, events):
         for event in events
     ])
     candles = {}
-    with httpx.Client(timeout=30, headers=core.HEADERS) as client:
-        for left, right in windows:
+    with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), headers=core.HEADERS) as client:
+        for left, right in _split_windows(windows):
             rows = core.core.fetch_candles(
                 client, btc_symbol, left // 1000, right // 1000
             )
@@ -178,7 +218,7 @@ def main():
     symbols = sorted(candle_windows)
     collected = {}
     coverage = {}
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {
             pool.submit(
                 _fetch_symbol_with_checkpoint,
