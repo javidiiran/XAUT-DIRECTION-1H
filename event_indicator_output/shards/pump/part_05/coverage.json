@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 24,
   "events_with_valid_two_snapshot_windows": 24,
   "events_with_two_snapshots_completed": 16,
@@ -8,9 +8,9 @@
   "records_total": 48,
   "records_remaining": 16,
   "persisted_event_files": 16,
-  "last_updated_utc": "2026-12-25T19:49:05.436815+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T19:49:34.336702+00:00",
+  "current_event_id": "2026-12-04|PF_PORTALUSD|up|1796364000000",
+  "current_event_symbol": "PF_PORTALUSD",
   "active_events": [
     {
       "event_id": "2026-12-04|PF_PORTALUSD|up|1796364000000",
@@ -1406,10 +1406,12 @@
       "attempts_used": 1
     },
     "2026-12-04|PF_PORTALUSD|up|1796364000000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_PORTALUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-01|PF_RIVERUSD|up|1796072400000": {
       "status": "queued_for_fetch",
