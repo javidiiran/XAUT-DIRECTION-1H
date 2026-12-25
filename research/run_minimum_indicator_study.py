@@ -199,7 +199,7 @@ def _collect_with_split(fetcher, start_ms, end_ms, symbol, kind):
     return left_rows + right_rows, combined, left_bad + right_bad
 
 
-def fetch_symbol_data_complete(symbol, windows, trade_windows=None, oi_windows=None, include_raw_records=False):
+def fetch_symbol_data_complete(symbol, windows, trade_windows=None, include_raw_records=False, oi_windows=None):
     candles = {}
     trades = []
     orders = []
