@@ -103,65 +103,94 @@ def features(candles,trades,orders,direction):
 def main():
     report=json.loads((SOURCE/"walk_forward_report.json").read_text())
     events=[e for e in report.get("event_windows",[]) if e.get("sample_type","case")=="case"]
-    events=[e for e in events if abs(float(e.get("daily_return_pct",0) or 0))>15]
-    if not events: raise RuntimeError("No qualifying >15% pump/dump events in discovery report")
+    events=[e for e in events if abs(float(e.get("daily_return_pct",0) or 0))>15
+            and e.get("window_status","complete")=="complete"
+            and e.get("move_start_ms") and e.get("first_3pct_ms")]
+    if not events: raise RuntimeError("No complete >15% events with verified 3% timestamps")
     grouped=defaultdict(list)
     for e in events:
-        start=int(e["move_start_ms"])-PRE
-        end=int(e["first_5pct_ms"])
-        grouped[e["symbol"]].append((start,end))
+        start=int(e["move_start_ms"])
+        # Extra history is computational warm-up only; only two snapshots are persisted.
+        grouped[e["symbol"]].append((start-PRE-10*60*60*1000,int(e["first_3pct_ms"])))
     fetched={}
     def fetch(symbol,windows):
         candles={}; trades=[]; orders=[]; states=[]
-        with httpx.Client(timeout=30,headers={"User-Agent":"Kraken-Compact-Indicator-Study/1.0"}) as client:
+        with httpx.Client(timeout=30,headers={"User-Agent":"Kraken-Two-Snapshot-Indicator-Study/1.0"}) as client:
             for left,right in core.merge_windows([(a//1000,b//1000) for a,b in windows]):
                 candles.update({x["time"]:x for x in core.fetch_candles(client,symbol,left,right)})
             for left,right in core.merge_windows(windows):
                 t,ts=core.fetch_executions(client,symbol,left,right)
                 o,os=core.fetch_order_events(client,symbol,left,right)
-                trades.extend(t); orders.extend(o); states.append({"trade_pages":ts["pages"],"order_pages":os["pages"],"truncated":ts["truncated"] or os["truncated"]})
+                trades.extend(t); orders.extend(o)
+                states.append({"trade_pages":ts["pages"],"order_pages":os["pages"],
+                               "trade_truncated":ts["truncated"],"order_truncated":os["truncated"]})
                 time.sleep(.05)
         return symbol,sorted(candles.values(),key=lambda x:x["time"]),trades,orders,states
     with ThreadPoolExecutor(max_workers=4) as pool:
-        fs=[pool.submit(fetch,s,w) for s,w in grouped.items()]
-        for f in as_completed(fs):
+        futures=[pool.submit(fetch,s,w) for s,w in grouped.items()]
+        for f in as_completed(futures):
             s,c,t,o,st=f.result(); fetched[s]=(c,t,o,st)
     OUT.mkdir(parents=True,exist_ok=True)
-    timeline=[]; coverage={}
+    counts={"up":0,"down":0}; coverage={}; all_rows=[]
     for e in events:
-        s=e["symbol"]; c,t,o,st=fetched[s]
-        left=int(e["move_start_ms"])-PRE; right=int(e["first_5pct_ms"])
-        relevant=[x for x in c if left<=x["time"]<=right]
-        d=1 if e.get("direction")=="up" else -1
-        vals=features(relevant,t,o,d)
-        base=next((x for x in vals if x["timestamp_ms"]>=int(e["move_start_ms"])),None)
-        first={k:(base or {}).get(k) for k in NAMES}
-        for v in vals:
-            ts=v["timestamp_ms"]
-            if ts<left or ts>right:continue
-            row={"event_id":e["event_id"],"symbol":s,"direction":e["direction"],
-                 "daily_return_pct":e.get("daily_return_pct"),"move_start_ms":e["move_start_ms"],
-                 "first_5pct_ms":e["first_5pct_ms"],"timestamp_ms":ts,
-                 "minutes_from_move_start":round((ts-int(e["move_start_ms"]))/60000,2),
-                 "phase":"pre_move" if ts<int(e["move_start_ms"]) else "early_move_to_5pct"}
-            for k in NAMES:
-                row[k]=v.get(k); row[k+"_change_vs_first_pct"]=pct_change(first.get(k),v.get(k))
-            timeline.append(row)
-        coverage[e["event_id"]]={"symbol":s,"bars_in_10h_to_5pct":len(relevant),
-          "timeline_rows":len(vals),"raw_trade_count_in_memory":len(t),
-          "raw_order_event_count_in_memory":len(o),"fetch_partitions":st,
-          "open_interest_delta":"unavailable_from_historical_public_endpoint; preserved as null"}
-    fields=list(timeline[0]) if timeline else ["event_id"]
-    with (OUT/"indicator_timeline.csv").open("w",newline="",encoding="utf-8") as f:
-        w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(timeline)
-    summary={"status":"complete" if timeline and all(x["timeline_rows"]>0 for x in coverage.values()) else "partial",
-      "qualifying_events":len(events),"pump_events":sum(e["direction"]=="up" for e in events),
-      "dump_events":sum(e["direction"]=="down" for e in events),"indicator_count":10,
-      "sampling_interval_minutes":5,"pre_move_hours":10,"post_start_limit":"first 5% move",
-      "raw_records_persisted":False,"open_interest_available":False,
-      "coverage":coverage,"output_rows":len(timeline)}
+        symbol=e["symbol"]; direction=e.get("event_direction",e.get("direction"))
+        sign=1 if direction=="up" else -1
+        start=int(e["move_start_ms"]); t3=int(e["first_3pct_ms"])
+        baseline_target=start-PRE
+        candles,trades,orders,states=fetched[symbol]
+        # Feature warm-up is available before the baseline timestamp.
+        relevant=[x for x in candles if baseline_target-10*60*60*1000<=x["time"]<=t3]
+        values=features(relevant,trades,orders,sign)
+        def nearest(target):
+            eligible=[x for x in values if x["timestamp_ms"]<=target]
+            return eligible[-1] if eligible else None
+        baseline=nearest(baseline_target)
+        at_three=nearest(t3)
+        if baseline is None or at_three is None:
+            coverage[str(e["event_id"])]={"status":"missing_snapshot",
+              "baseline_found":baseline is not None,"three_pct_found":at_three is not None}
+            continue
+        event_id=str(e["event_id"])
+        rows=[]
+        for label,target,snapshot in (("10h_before_start",baseline_target,baseline),
+                                      ("at_first_3pct",t3,at_three)):
+            row={"event_id":event_id,"symbol":symbol,"direction":direction,
+                 "daily_return_pct":e.get("daily_return_pct"),
+                 "move_start_ms":start,"first_3pct_ms":t3,
+                 "snapshot":label,"target_timestamp_ms":target,
+                 "actual_snapshot_timestamp_ms":snapshot["timestamp_ms"],
+                 "timestamp_offset_ms":snapshot["timestamp_ms"]-target}
+            for name in NAMES: row[name]=snapshot.get(name)
+            rows.append(row); all_rows.append(row)
+        for name in NAMES:
+            rows[1][name+"_absolute_change_vs_10h"]=(
+                rows[1][name]-rows[0][name]
+                if rows[1][name] is not None and rows[0][name] is not None else None)
+            rows[1][name+"_percent_change_vs_10h"]=pct_change(rows[0][name],rows[1][name])
+        folder=OUT/("pump" if direction=="up" else "dump")
+        folder.mkdir(parents=True,exist_ok=True)
+        safe_id="".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in event_id)
+        fields=list(rows[0])
+        with (folder/(safe_id+".csv")).open("w",newline="",encoding="utf-8") as f:
+            writer=csv.DictWriter(f,fieldnames=fields); writer.writeheader(); writer.writerows(rows)
+        counts[direction]+=1
+        coverage[event_id]={"status":"complete","symbol":symbol,"snapshots":2,
+          "baseline_actual_timestamp_ms":baseline["timestamp_ms"],
+          "three_pct_actual_timestamp_ms":at_three["timestamp_ms"],
+          "raw_trade_records_used_in_memory":len(trades),
+          "raw_order_records_used_in_memory":len(orders),
+          "fetch_pages":states,
+          "open_interest_delta":"unavailable_from_historical_public_endpoint; null"}
+    summary={"status":"complete" if counts["up"]+counts["down"]==len(events) else "partial",
+      "qualifying_events_total":len(events),"pump_events_over_15pct":sum(
+       e.get("event_direction",e.get("direction"))=="up" for e in events),
+      "dump_events_over_15pct":sum(e.get("event_direction",e.get("direction"))=="down" for e in events),
+      "pump_events_with_two_snapshots":counts["up"],"dump_events_with_two_snapshots":counts["down"],
+      "snapshots_per_event":2,"snapshot_definitions":["10 hours before move start","first 3% directional move"],
+      "indicator_count":10,"raw_trades_or_orders_persisted":False,
+      "open_interest_available":False,"coverage":coverage}
     (OUT/"coverage.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
     print(json.dumps({k:v for k,v in summary.items() if k!="coverage"},indent=2))
-    if summary["status"]!="complete":raise RuntimeError("Indicator timeline incomplete; inspect coverage.json")
+    if summary["status"]!="complete": raise RuntimeError("Some events lack one or both snapshots; see coverage.json")
 
-if __name__=="__main__":main()
+if __name__=="__main__": main()
