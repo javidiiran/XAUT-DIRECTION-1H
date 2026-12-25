@@ -12,7 +12,6 @@ concurrency:
 
 jobs:
   cancel-legacy:
-    if: contains(github.event.head_commit.added, 'research/CANCEL_LEGACY_TRIGGER.txt')
     runs-on: ubuntu-latest
     steps:
       - name: Confirm legacy run superseded by targeted raw-only pipeline
