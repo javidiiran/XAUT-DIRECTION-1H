@@ -12,6 +12,7 @@ import csv
 import gzip
 import json
 import os
+import sys
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -21,6 +22,10 @@ from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
 import httpx
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 from research import kraken_weekly_walkforward as core
 
 SOURCE = Path(os.getenv("SOURCE_OUTPUT", "research_output"))
