@@ -271,10 +271,10 @@ def fetch_symbol_data_complete(symbol, windows, trade_windows=None, include_raw_
             if b["time"] - a["time"] > BAR_MS
         )
     if status["failed_chunks"]:
+        # Preserve every successful candle/trade/order/OI record even when
+        # one sub-window remains truncated. Coverage still marks this symbol
+        # incomplete, and the checkpoint layer retries that partition later.
         status["excluded_reason"] = "historical executions/order events remained truncated after 15-minute splitting"
-        if include_raw_records:
-            return symbol, [], {}, {}, status, [], []
-        return symbol, [], {}, {}, status
 
     trade_dedup = {(x[0], x[1], x[2], x[3]): x for x in trades}
     order_dedup = {(x[0], x[1], x[2], x[3], x[4]): x for x in orders}
