@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 24,
   "events_with_valid_two_snapshot_windows": 24,
   "events_with_two_snapshots_completed": 1,
@@ -8,9 +8,9 @@
   "records_total": 48,
   "records_remaining": 46,
   "persisted_event_files": 1,
-  "last_updated_utc": "2026-12-25T19:38:33.468920+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T19:38:38.181638+00:00",
+  "current_event_id": "2026-12-13|PF_CFXUSD|up|1797159600000",
+  "current_event_symbol": "PF_CFXUSD",
   "active_events": [],
   "events_remaining": 23,
   "events_with_windows_downloaded": 1,
@@ -42,10 +42,12 @@
   },
   "coverage": {
     "2026-12-13|PF_CFXUSD|up|1797159600000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_CFXUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-06|PF_CHILLGUYUSD|up|1796569200000": {
       "status": "queued_for_fetch",
