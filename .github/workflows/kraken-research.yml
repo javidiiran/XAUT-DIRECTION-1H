@@ -1,27 +1,27 @@
-name: Kraken Futures 30-day daily pump-dump discovery
+name: Kraken Futures 30-day discovery and raw collection
 
 on:
   push:
     branches: [main]
     paths:
-      - "research/kraken_weekly_walkforward.py"
-      - "research/discover_daily_movers.py"
+      - "research/**"
       - ".github/workflows/kraken-research.yml"
+      - "tests/**"
   workflow_dispatch:
   schedule:
     - cron: "25 2 * * *"
 
 concurrency:
   group: kraken-30day-discovery-main
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  thirty-day-pump-dump-discovery:
+  collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,47 +30,38 @@ jobs:
           cache: pip
       - name: Install research dependencies
         run: pip install -r requirements.txt
-      - name: Discover all daily +/-15% movers and build exact collection windows
-        run: python -u research/discover_daily_movers.py
-      - name: Validate discovery manifest and selected OHLCV windows
+      - name: Validate code and unit tests
         run: |
-          python - <<'PY'
-          import csv, json
-          from pathlib import Path
-          root = Path("research_output")
-          required = [
-              "walk_forward_report.json", "daily_all_cases.csv",
-              "event_windows.csv", "daily_event_timeline.csv",
-              "universe_coverage.csv", "discovery_method.md",
-          ]
-          missing = [name for name in required if not (root / name).is_file()]
-          if missing:
-              raise SystemExit(f"Missing required discovery outputs: {missing}")
-          report = json.loads((root / "walk_forward_report.json").read_text())
-          coverage = report.get("coverage", {})
-          if coverage.get("discovery_request_failures") != 0:
-              raise SystemExit("Full-universe discovery coverage is incomplete")
-          if not coverage.get("all_case_windows_complete") or not coverage.get("all_controls_aligned"):
-              raise SystemExit("At least one case/control window is incomplete")
-          events = report.get("event_windows") or []
-          if len(events) != report.get("event_window_counts", {}).get("total_samples"):
-              raise SystemExit("Event-window manifest count mismatch")
-          with (root / "daily_event_timeline.csv").open(newline="", encoding="utf-8") as f:
-              rows = sum(1 for _ in csv.DictReader(f))
-          if not rows:
-              raise SystemExit("Selected event/control OHLCV timeline is empty")
-          print(json.dumps({
-              "events": len(events), "timeline_rows": rows,
-              "up": report["event_window_counts"]["up_cases"],
-              "down": report["event_window_counts"]["down_cases"],
-              "controls": report["event_window_counts"]["matched_controls"],
-          }, indent=2))
-          PY
-      - name: Upload discovery manifest and selected OHLCV windows
+          python -m py_compile research/discover_daily_movers.py research/kraken_four_group_event_timeline.py research/collect_microstructure_raw.py research/run_minimum_indicator_study.py
+          pytest -q
+      - name: Pass 1 and 2 - discover daily movers, then targeted 5m windows
+        id: discovery
+        continue-on-error: true
+        run: python -u research/discover_daily_movers.py
+      - name: Collect timestamped Kraken analytics in exact event windows
+        id: analytics
+        if: steps.discovery.outcome == 'success'
+        continue-on-error: true
+        run: python -u research/kraken_four_group_event_timeline.py
+      - name: Collect 5m OHLCV, trade distributions, order events, and OI
+        id: microstructure
+        if: steps.discovery.outcome == 'success'
+        continue-on-error: true
+        run: python -u research/collect_microstructure_raw.py
+      - name: Upload discovery manifest, raw datasets, and coverage reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kraken-futures-30day-pump-dump-discovery
-          path: research_output/
+          name: kraken-futures-raw-research-dataset
+          path: |
+            research_output/
+            four_group_event_output/
+            microstructure_raw_output/
           if-no-files-found: warn
           retention-days: 30
+      - name: Fail visibly if discovery or any required collection is incomplete
+        if: always()
+        run: |
+          test "\${{ steps.discovery.outcome }}" = "success"
+          test "\${{ steps.analytics.outcome }}" = "success"
+          test "\${{ steps.microstructure.outcome }}" = "success"
