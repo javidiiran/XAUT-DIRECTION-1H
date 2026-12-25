@@ -469,7 +469,8 @@ def main():
             "case_count": len(enriched_cases),
             "matched_control_count": len(enriched_controls),
             "all_case_windows_complete": not missing,
-            "all_controls_aligned": not unmatched and len(enriched_controls) == len(enriched_cases),
+            "all_controls_aligned": not unmatched and len(enriched_controls) == len(valid_cases),
+            "case_control_pairs_balanced": len(enriched_controls) == len(valid_cases),
         },
     }
     (OUT / "walk_forward_report.json").write_text(
