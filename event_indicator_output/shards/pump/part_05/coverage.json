@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 24,
   "events_with_valid_two_snapshot_windows": 24,
   "events_with_two_snapshots_completed": 13,
@@ -8,26 +8,10 @@
   "records_total": 48,
   "records_remaining": 22,
   "persisted_event_files": 13,
-  "last_updated_utc": "2026-12-25T19:44:00.053896+00:00",
-  "current_event_id": "2026-12-23|PF_PENGUUSD|up|1797976800000",
-  "current_event_symbol": "PF_PENGUUSD",
-  "active_events": [
-    {
-      "event_id": "2026-11-27|PF_PONSUSD|up|1795759200000",
-      "symbol": "PF_PONSUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-11-29|PF_PONSUSD|up|1795982400000",
-      "symbol": "PF_PONSUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-12-23|PF_PENGUUSD|up|1797976800000",
-      "symbol": "PF_PENGUUSD",
-      "direction": "up"
-    }
-  ],
+  "last_updated_utc": "2026-12-25T19:44:01.423828+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
   "events_remaining": 11,
   "events_with_windows_downloaded": 13,
   "symbols_total": 21,
@@ -1126,7 +1110,8 @@
         "vpin": 1,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-11-27|PF_PONSUSD|up|1795759200000": {
       "status": "queued_for_fetch",
