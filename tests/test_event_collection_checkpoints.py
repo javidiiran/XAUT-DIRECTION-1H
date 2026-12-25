@@ -303,7 +303,7 @@ def test_shared_coin_analytics_and_microstructure_are_collected_once_per_symbol(
     assert [row["time"] for row in second["microstructure"]["candles"]] == [200, 300, 400]
     assert set(first["microstructure"]["trades"]) == {"150", "250", "300"}
     assert set(second["microstructure"]["trades"]) == {"250", "300", "400"}
-    assert [row[0] for row in first["microstructure"]["raw_trades"]] == [150]
+    assert [row[0] for row in first["microstructure"]["raw_trades"]] == [150, 250]
     assert [row[0] for row in second["microstructure"]["raw_trades"]] == [250, 400]
 
     # Re-running reuses shared metric range checkpoints and event-level data.
