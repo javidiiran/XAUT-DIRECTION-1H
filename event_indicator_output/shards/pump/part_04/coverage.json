@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 19,
   "events_with_valid_two_snapshot_windows": 19,
   "events_with_two_snapshots_completed": 4,
@@ -8,9 +8,9 @@
   "records_total": 38,
   "records_remaining": 30,
   "persisted_event_files": 4,
-  "last_updated_utc": "2026-12-25T19:27:46.348501+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T19:27:47.534490+00:00",
+  "current_event_id": "2026-11-29|PF_MELANIAUSD|up|1795957200000",
+  "current_event_symbol": "PF_MELANIAUSD",
   "active_events": [],
   "events_remaining": 15,
   "events_with_windows_downloaded": 4,
@@ -410,10 +410,12 @@
       "attempts_used": 1
     },
     "2026-11-29|PF_MELANIAUSD|up|1795957200000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_MELANIAUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-11-25|PF_MONUSD|up|1795622400000": {
       "status": "queued_for_fetch",
