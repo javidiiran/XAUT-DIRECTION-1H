@@ -178,7 +178,7 @@ def main():
     symbols = sorted(candle_windows)
     collected = {}
     coverage = {}
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         futures = {
             pool.submit(
                 _fetch_symbol_with_checkpoint,
