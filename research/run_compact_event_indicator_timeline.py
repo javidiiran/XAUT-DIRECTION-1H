@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0,str(ROOT))
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 import httpx
 from research import kraken_weekly_walkforward as core
 
@@ -574,11 +574,23 @@ def main():
     if pending:
         # Retry each failed event independently up to five times.
         # Successful event checkpoints are retained while other events retry.
+        def completed_with_heartbeat(futures):
+            remaining=set(futures)
+            while remaining:
+                finished,remaining=wait(remaining,timeout=30,return_when=FIRST_COMPLETED)
+                if not finished:
+                    write_progress("waiting_for_market_data")
+                    publish_live_checkpoint("collection-heartbeat")
+                    print("COLLECTION_HEARTBEAT: no event finished in the last 30 seconds; live coverage refreshed",flush=True)
+                    continue
+                for item in finished:
+                    yield item
+
         with ThreadPoolExecutor(max_workers=3) as pool:
             future_events={pool.submit(fetch,e["symbol"],targets[str(e["event_id"])][2]):e
                            for e in pending}
             done=0
-            for future in as_completed(future_events):
+            for future in completed_with_heartbeat(future_events):
                 event=future_events[future]
                 symbol=event["symbol"]
                 event_id=str(event["event_id"])
