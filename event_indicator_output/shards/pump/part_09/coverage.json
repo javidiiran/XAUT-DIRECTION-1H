@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 16,
   "events_with_valid_two_snapshot_windows": 16,
   "events_with_two_snapshots_completed": 6,
@@ -8,10 +8,26 @@
   "records_total": 32,
   "records_remaining": 20,
   "persisted_event_files": 6,
-  "last_updated_utc": "2026-12-25T20:26:51.067142+00:00",
+  "last_updated_utc": "2026-12-25T20:27:22.325763+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-11-30|PF_QTUMUSD|up|1796047200000",
+      "symbol": "PF_QTUMUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-01|PF_QTUMUSD|up|1796130000000",
+      "symbol": "PF_QTUMUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-11-27|PF_PORTALUSD|up|1795770000000",
+      "symbol": "PF_PORTALUSD",
+      "direction": "up"
+    }
+  ],
   "events_remaining": 10,
   "events_with_windows_downloaded": 6,
   "symbols_total": 14,
