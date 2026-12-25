@@ -6,6 +6,7 @@ on:
       - ".github/workflows/two-snapshot-indicator-study.yml"
       - "research/discover_daily_movers.py"
       - "research/run_compact_event_indicator_timeline.py"
+      - "tests/test_two_snapshot_indicator_study.py"
       - "research/kraken_weekly_walkforward.py"
   workflow_dispatch:
   schedule:
@@ -46,6 +47,8 @@ jobs:
         run: pip install -r requirements.txt
       - name: Validate the focused research modules
         run: python -m py_compile research/discover_daily_movers.py research/run_compact_event_indicator_timeline.py research/kraken_weekly_walkforward.py
+      - name: Test exact two-snapshot windows and all ten indicators
+        run: pytest -q tests/test_two_snapshot_indicator_study.py
       - name: Discover all daily movers above 15 percent and locate each main-move 3 percent point
         run: python -u research/discover_daily_movers.py
       - name: Collect exactly two indicator snapshots per pump or dump event
