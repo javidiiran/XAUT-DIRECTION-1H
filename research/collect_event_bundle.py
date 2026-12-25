@@ -155,7 +155,7 @@ def collect_event(event, btc_symbol):
             checkpoint_root=micro_root,
         )
         key, candles, trades, orders, status, raw_trades, raw_orders = result
-        oi = micro.collector.OI_BY_SYMBOL.get(key, {})
+        oi = status.pop("_oi_series", {})
         cached["microstructure"] = {
             "candles": candles, "trades": {str(k): v for k, v in trades.items()},
             "orders": {str(k): v for k, v in orders.items()},
@@ -279,7 +279,8 @@ def _event_rows(event, payload, btc_symbol):
     oi_rows = [{**common, "timestamp_ms": int(ts),
                 "open_interest_raw_json": json.dumps(value, separators=(",", ":"), allow_nan=False)}
                for ts, value in m["oi"].items() if start <= int(ts) <= end]
-    return timeline, raw, btc_raw, candle_rows, trade_rows, order_rows, raw_trade_rows, raw_order_rows, oi_rows
+    btc_candle_rows = payload["btc_ohlcv"]["rows"] if btc_symbol else []
+    return timeline, raw, btc_raw, candle_rows, trade_rows, order_rows, raw_trade_rows, raw_order_rows, oi_rows, btc_candle_rows
 
 
 def main():
@@ -308,7 +309,7 @@ def main():
                 errors[event["event_id"]] = f"{type(exc).__name__}: {exc}"
                 print(f"event failed {event['event_id']}: {errors[event['event_id']]}", flush=True)
 
-    all_rows = [[] for _ in range(9)]
+    all_rows = [[] for _ in range(10)]
     event_coverage = {}
     for event in events:
         payload = results.get(event["event_id"])
@@ -324,9 +325,10 @@ def main():
     (RAW).mkdir(parents=True, exist_ok=True)
     names = ["four_group_timestamped_timeline.csv","four_group_raw_analytics_long.csv",
              "btc_context_raw_analytics_long.csv","ohlcv_5m.csv","trades_5m_distributions.csv",
-             "order_events_5m.csv","raw_executions.csv.gz","raw_order_events.csv.gz","open_interest_hourly.csv"]
+             "order_events_5m.csv","raw_executions.csv.gz","raw_order_events.csv.gz","open_interest_hourly.csv",
+             "btc_context_5m.csv"]
     for name, rows in zip(names, all_rows):
-        path = (FOUR / name) if name.startswith("four_group") or name.startswith("btc_context") else (RAW / name)
+        path = (FOUR / name) if name.startswith("four_group") or name == "btc_context_raw_analytics_long.csv" else (RAW / name)
         if name.endswith(".gz"):
             fields = (["event_id","sample_type","symbol","direction","tehran_date","move_start_ms","first_2pct_ms",
                        "first_5pct_ms","window_start_ms","window_end_ms","fetch_start_ms","fetch_end_ms",
