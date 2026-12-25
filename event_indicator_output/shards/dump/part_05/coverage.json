@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 21,
   "events_with_valid_two_snapshot_windows": 21,
   "events_with_two_snapshots_completed": 20,
@@ -8,10 +8,16 @@
   "records_total": 42,
   "records_remaining": 2,
   "persisted_event_files": 20,
-  "last_updated_utc": "2026-12-25T21:34:37.601590+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
-  "active_events": [],
+  "last_updated_utc": "2026-12-25T21:35:08.860132+00:00",
+  "current_event_id": "2026-12-05|PF_ZECUSD|down|1796432400000",
+  "current_event_symbol": "PF_ZECUSD",
+  "active_events": [
+    {
+      "event_id": "2026-12-05|PF_ZECUSD|down|1796432400000",
+      "symbol": "PF_ZECUSD",
+      "direction": "down"
+    }
+  ],
   "events_remaining": 1,
   "events_with_windows_downloaded": 20,
   "symbols_total": 21,
