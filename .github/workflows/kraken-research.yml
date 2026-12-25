@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "research/kraken_weekly_walkforward.py"
+      - ".github/workflows/kraken-research.yml"
   workflow_dispatch:
   schedule:
     - cron: "25 2 * * *"
@@ -19,22 +20,37 @@ permissions:
 jobs:
   thirty-day-pump-dump-discovery:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
+      - name: Restore per-symbol research checkpoints
+        id: checkpoint-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: research_output/checkpoints/
+          key: kraken-research-v3-${{ github.run_id }}
+          restore-keys: |
+            kraken-research-v3-
       - name: Install research dependencies
         run: pip install -r requirements.txt
-      - name: Collect 30 days of Kraken Futures data and discover pre-move indicators
-        run: python research/kraken_weekly_walkforward.py
-      - name: Upload reproducible dataset and report
+      - name: Collect, validate, and analyze 30 completed Tehran days
+        timeout-minutes: 105
+        run: python -u research/kraken_weekly_walkforward.py
+      - name: Save resumable research checkpoints
+        if: always() && steps.checkpoint-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: research_output/checkpoints/
+          key: kraken-research-v3-${{ github.run_id }}
+      - name: Upload reproducible dataset, checkpoints, and partial diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kraken-futures-30day-pump-dump-discovery
+          name: kraken-futures-30day-pump-dump-discovery-${{ github.run_id }}
           path: research_output/
           if-no-files-found: warn
           retention-days: 30
