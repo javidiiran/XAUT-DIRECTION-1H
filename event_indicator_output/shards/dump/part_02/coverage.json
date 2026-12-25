@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 12,
   "events_with_valid_two_snapshot_windows": 12,
   "events_with_two_snapshots_completed": 3,
@@ -8,9 +8,9 @@
   "records_total": 24,
   "records_remaining": 18,
   "persisted_event_files": 3,
-  "last_updated_utc": "2026-12-25T20:45:20.761289+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T20:45:37.404803+00:00",
+  "current_event_id": "2026-12-05|PF_COOKIEUSD|down|1796421600000",
+  "current_event_symbol": "PF_COOKIEUSD",
   "active_events": [
     {
       "event_id": "2026-12-05|PF_COOKIEUSD|down|1796421600000",
@@ -303,10 +303,12 @@
       "attempts_used": 1
     },
     "2026-12-05|PF_COOKIEUSD|down|1796421600000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_COOKIEUSD",
       "direction": "down",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-05|PF_GALAUSD|down|1796421600000": {
       "status": "queued_for_fetch",
