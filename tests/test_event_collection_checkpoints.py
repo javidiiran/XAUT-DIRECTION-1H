@@ -68,3 +68,21 @@ def test_all_events_get_first_pass_before_any_final_retry():
     assert results["event-needs-retry"]["complete"] is True
     assert results["event-transient-error"]["complete"] is True
     assert errors == {}
+
+
+def test_live_progress_snapshot_is_written_and_logged(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(events, "OUT", tmp_path)
+    event = {"event_id": "progress-event", "symbol": "PF_A"}
+    snapshot = events._emit_progress(event, "coin_analytics", "complete",
+                                     metric="trade-volume", records=12)
+    path = events.OUT / "checkpoints" / events._safe_id("progress-event") / "progress.json"
+    import json
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    output = capsys.readouterr().out
+    assert stored["event_id"] == "progress-event"
+    assert stored["stage"] == "coin_analytics"
+    assert stored["metric"] == "trade-volume"
+    assert stored["records"] == 12
+    assert stored["updated_at_utc"]
+    assert "LIVE_PROGRESS" in output
+    assert snapshot == stored
