@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import threading
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -34,6 +35,24 @@ RAW = Path(os.getenv("MICROSTRUCTURE_OUTPUT", "microstructure_raw_output"))
 VERSION = 2
 _MICRO_LOCKS = {}
 _MICRO_LOCKS_GUARD = threading.Lock()
+_PROGRESS_LOCK = threading.Lock()
+
+def _emit_progress(event, stage, status, metric=None, records=None, complete=None, error=None):
+    snapshot = {
+        "event_id": event["event_id"], "symbol": event["symbol"],
+        "stage": stage, "status": status, "metric": metric,
+        "records": records, "complete": complete, "error": error,
+        "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    path = OUT / "checkpoints" / _safe_id(event["event_id"]) / "progress.json"
+    with _PROGRESS_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(path.name + ".tmp")
+        temp.write_text(json.dumps(snapshot, separators=(",", ":")), encoding="utf-8")
+        temp.replace(path)
+        print("LIVE_PROGRESS " + json.dumps(snapshot, separators=(",", ":")), flush=True)
+    return snapshot
+
 
 
 def _micro_lock_for_symbol(symbol):
@@ -138,6 +157,7 @@ def collect_event(event, btc_symbol):
         "btc_analytics": {}, "btc_analytics_status": {},
         "microstructure": None, "btc_ohlcv": None,
     }
+    _emit_progress(event, "event", "started")
     symbols = [("coin", event["symbol"])]
     if btc_symbol and btc_symbol != event["symbol"]:
         symbols.append(("btc", btc_symbol))
@@ -157,6 +177,7 @@ def collect_event(event, btc_symbol):
                 cached[data_key][kind] = values
                 cached[status_key][kind] = status
                 save_checkpoint(path, cached)
+                _emit_progress(event, role + "_analytics", "complete" if not status.get("error") and not status.get("truncated") else "incomplete", metric=kind, records=len(values), error=status.get("error"))
 
     # The existing partition collector is scoped beneath this event's
     # checkpoint directory, so same-symbol events never collide.
@@ -179,11 +200,13 @@ def collect_event(event, btc_symbol):
             "status": status, "raw_trades": raw_trades, "raw_orders": raw_orders,
         }
         save_checkpoint(path, cached)
+        _emit_progress(event, "microstructure", "complete" if not status.get("partitions_failed") else "incomplete", records=len(candles) + len(raw_trades) + len(raw_orders))
 
     if cached.get("btc_ohlcv") is None or not all(x.get("complete") for x in cached["btc_ohlcv"].get("coverage", {}).values()):
         rows, coverage = micro.fetch_btc_context(btc_symbol, [event]) if btc_symbol else ([], {})
         cached["btc_ohlcv"] = {"rows": rows, "coverage": coverage}
         save_checkpoint(path, cached)
+        _emit_progress(event, "btc_ohlcv", "complete" if all(x.get("complete") for x in coverage.values()) else "incomplete", records=len(rows))
 
     coin_ok = all(
         cached["analytics_status"].get(k, {}).get("error") is None
@@ -215,6 +238,7 @@ def collect_event(event, btc_symbol):
         "microstructure_complete": micro_ok, "btc_ohlcv_complete": btc_candle_ok,
     }
     save_checkpoint(path, cached)
+    _emit_progress(event, "event", "complete" if cached["complete"] else "incomplete", complete=cached["complete"])
     print(f"event checkpoint {event_id}: complete={cached['complete']}", flush=True)
     return cached
 
