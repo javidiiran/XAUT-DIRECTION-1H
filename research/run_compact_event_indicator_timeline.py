@@ -122,6 +122,45 @@ def features(candles,trades,orders,direction):
         rows.append({"timestamp_ms":c["time"]+BAR,**values})
     return rows
 
+def event_csv_path(event):
+    folder=OUT/("pump" if event["event_direction"]=="up" else "dump")
+    safe_id="".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in str(event["event_id"]))
+    return folder/(safe_id+".csv")
+
+def load_completed_event(event):
+    path=event_csv_path(event)
+    if not path.is_file():
+        return None
+    try:
+        with path.open(newline="",encoding="utf-8") as handle:
+            rows=list(csv.DictReader(handle))
+        if len(rows)!=2:
+            return None
+        expected=("10h_before_main_move","when_move_reaches_3pct")
+        if [row.get("snapshot") for row in rows]!=list(expected):
+            return None
+        for row in rows:
+            if (row.get("event_id")!=str(event["event_id"])
+                or int(row.get("move_start_ms",0))!=int(event["move_start_ms"])
+                or int(row.get("first_3pct_ms",0))!=int(event["first_3pct_ms"])):
+                return None
+        return rows
+    except (OSError,ValueError,TypeError):
+        return None
+
+def event_delta_from_rows(rows):
+    delta={"event_id":rows[0]["event_id"],"symbol":rows[0]["symbol"],
+           "direction":rows[0]["direction"],"daily_move_pct":rows[0].get("daily_move_pct")}
+    for name in NAMES:
+        for suffix in ("absolute_change_vs_10h","percent_change_vs_10h"):
+            key=name+"_"+suffix
+            value=rows[1].get(key)
+            try:
+                delta[key]=float(value) if value not in (None,"") else None
+            except (TypeError,ValueError):
+                delta[key]=None
+    return delta
+
 def summarize_direction(events, direction):
     selected=[e for e in events if e["direction"]==direction]
     result=[]
@@ -153,11 +192,22 @@ def main():
             and e.get("event_direction") in ("up","down")]
     if not events:
         raise RuntimeError("No complete >15% pump/dump events with verified first-3% timestamps")
+    OUT.mkdir(parents=True,exist_ok=True)
+    counts={"up":0,"down":0}; coverage={}; event_deltas={"up":[],"down":[]}
+    pending=[]
+    for event in events:
+        saved=load_completed_event(event)
+        if saved:
+            direction=event["event_direction"]
+            event_deltas[direction].append(event_delta_from_rows(saved))
+            counts[direction]+=1
+            coverage[str(event["event_id"])]={"status":"complete","source":"event_checkpoint","snapshots":2}
+        else:
+            pending.append(event)
     grouped=defaultdict(list)
-    for e in events:
-        start=int(e["move_start_ms"])
-        # 10h feature history before the first snapshot is temporary warm-up only.
-        grouped[e["symbol"]].append((start-2*PRE,int(e["first_3pct_ms"])))
+    for event in pending:
+        grouped[event["symbol"]].append((int(event["move_start_ms"])-2*PRE,
+                                         int(event["first_3pct_ms"])))
     fetched={}
     def fetch(symbol,windows):
         candles={}; trades=[]; orders=[]; states=[]
@@ -172,20 +222,18 @@ def main():
                   "trade_truncated":ts["truncated"],"order_truncated":os["truncated"]})
                 time.sleep(.05)
         return symbol,sorted(candles.values(),key=lambda x:x["time"]),trades,orders,states
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures=[pool.submit(fetch,s,w) for s,w in grouped.items()]
-        for future in as_completed(futures):
-            symbol,candles,trades,orders,states=future.result()
-            fetched[symbol]=(candles,trades,orders,states)
-    OUT.mkdir(parents=True,exist_ok=True)
-    counts={"up":0,"down":0}; coverage={}; event_deltas={"up":[],"down":[]}
-    for event in events:
+    if grouped:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures=[pool.submit(fetch,s,w) for s,w in grouped.items()]
+            for future in as_completed(futures):
+                symbol,candles,trades,orders,states=future.result()
+                fetched[symbol]=(candles,trades,orders,states)
+    for event in pending:
         symbol=event["symbol"]; direction=event["event_direction"]
         sign=1 if direction=="up" else -1
         move_start=int(event["move_start_ms"]); first3=int(event["first_3pct_ms"])
         baseline_target=move_start-PRE
         candles,trades,orders,states=fetched[symbol]
-        # Feature windows need up to 10h of temporary history before the baseline.
         relevant=[x for x in candles if baseline_target-PRE<=x["time"]<=first3]
         values=features(relevant,trades,orders,sign)
         def nearest(target):
@@ -210,8 +258,8 @@ def main():
             for name in NAMES:
                 row[name]=snapshot.get(name)
             rows.append(row)
-        delta={ "event_id":event_id,"symbol":symbol,"direction":direction,
-                "daily_move_pct":event.get("daily_return_pct") }
+        delta={"event_id":event_id,"symbol":symbol,"direction":direction,
+               "daily_move_pct":event.get("daily_return_pct")}
         for name in NAMES:
             before,after=rows[0][name],rows[1][name]
             absolute=(after-before) if before is not None and after is not None else None
@@ -220,14 +268,14 @@ def main():
             delta[name+"_percent_change_vs_10h"]=relative
             rows[1][name+"_absolute_change_vs_10h"]=absolute
             rows[1][name+"_percent_change_vs_10h"]=relative
-        folder=OUT/("pump" if direction=="up" else "dump")
-        folder.mkdir(parents=True,exist_ok=True)
-        safe_id="".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in event_id)
+        path=event_csv_path(event); path.parent.mkdir(parents=True,exist_ok=True)
         fields=list(rows[0])+[k for k in rows[1] if k not in rows[0]]
-        with (folder/(safe_id+".csv")).open("w",newline="",encoding="utf-8") as handle:
+        temp=path.with_suffix(".csv.tmp")
+        with temp.open("w",newline="",encoding="utf-8") as handle:
             writer=csv.DictWriter(handle,fieldnames=fields); writer.writeheader(); writer.writerows(rows)
+        temp.replace(path)
         event_deltas[direction].append(delta); counts[direction]+=1
-        coverage[event_id]={"status":"complete","symbol":symbol,"snapshots":2,
+        coverage[event_id]={"status":"complete","source":"new_collection","symbol":symbol,"snapshots":2,
           "baseline_actual_timestamp_ms":baseline["timestamp_ms"],
           "three_pct_actual_timestamp_ms":at_three["timestamp_ms"],
           "timestamp_offsets_ms":[rows[0]["timestamp_offset_ms"],rows[1]["timestamp_offset_ms"]],
@@ -236,7 +284,8 @@ def main():
     pump_summary=summarize_direction(event_deltas["up"],"up")
     dump_summary=summarize_direction(event_deltas["down"],"down")
     for direction,rows in (("pump",pump_summary),("dump",dump_summary)):
-        with (OUT/(direction+"_indicator_analysis.csv")).open("w",newline="",encoding="utf-8") as handle:
+        path=OUT/(direction+"_indicator_analysis.csv")
+        with path.open("w",newline="",encoding="utf-8") as handle:
             writer=csv.DictWriter(handle,fieldnames=list(rows[0]) if rows else
               ["direction","indicator","events_total","events_with_absolute_delta"])
             writer.writeheader(); writer.writerows(rows)
@@ -246,6 +295,7 @@ def main():
       "dump_events_over_15pct":sum(e["event_direction"]=="down" for e in events),
       "pump_events_with_two_snapshots":counts["up"],
       "dump_events_with_two_snapshots":counts["down"],
+      "events_reused_from_checkpoint":len(events)-len(pending),
       "snapshots_per_event":2,
       "snapshot_definitions":["exactly 10 hours before main-move start","first 3% directional move from main-move anchor"],
       "indicator_count":10,"raw_trades_or_orders_persisted":False,
