@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 21,
   "events_with_valid_two_snapshot_windows": 21,
   "events_with_two_snapshots_completed": 15,
@@ -8,9 +8,9 @@
   "records_total": 42,
   "records_remaining": 12,
   "persisted_event_files": 15,
-  "last_updated_utc": "2026-12-25T21:32:02.062827+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T21:32:06.735868+00:00",
+  "current_event_id": "2026-11-27|PF_WLFIUSD|down|1795806000000",
+  "current_event_symbol": "PF_WLFIUSD",
   "active_events": [
     {
       "event_id": "2026-11-27|PF_WLFIUSD|down|1795806000000",
@@ -1438,10 +1438,12 @@
       "attempts_used": 1
     },
     "2026-11-27|PF_WLFIUSD|down|1795806000000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_WLFIUSD",
       "direction": "down",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-05|PF_WLDUSD|down|1796421600000": {
       "status": "queued_for_fetch",
