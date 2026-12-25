@@ -86,3 +86,24 @@ def test_study_has_exactly_the_ten_requested_indicators():
         "liquidity_pulling", "buy_sell_volume_ratio", "trade_count_delta",
         "rvol", "open_interest_delta", "vpin", "atr_expansion",
     }
+
+
+def test_spot_hourly_snapshot_uses_only_completed_bars_and_marks_missing_microstructure():
+    from research.run_spot_two_snapshot_comparison import snapshot, BAR, NAMES
+
+    candles = []
+    start = 1_700_000_000_000
+    for i in range(12):
+        candles.append({
+            "time": start + i * BAR, "open": 100+i, "high": 102+i,
+            "low": 99+i, "close": 101+i, "volume": 10+i, "count": 20+i,
+        })
+    target = start + 11 * BAR + 30_000
+    result = snapshot(candles, target)
+    assert result is not None
+    assert result["actual_timestamp_ms"] == start + 11 * BAR
+    assert result["trade_count_delta"] is not None
+    assert result["rvol"] is not None
+    assert result["atr_expansion"] is not None
+    assert all(result[name] is None for name in NAMES if name not in
+               ("trade_count_delta", "rvol", "atr_expansion"))
