@@ -36,12 +36,14 @@ def tehran_iso(timestamp_ms):
     return datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc).astimezone(TEHRAN).isoformat()
 
 GROUPS = {
-    "activity": ("trade-volume", "trade-count", "rolling-volatility"),
+    "activity": ("trade-volume", "trade-count"),
     "order_flow": ("aggressor-differential", "cvd"),
     "liquidity": ("orderbook", "spreads", "liquidity", "slippage"),
     "derivatives": ("open-interest", "funding"),
 }
 ANALYTICS_TYPES = tuple(kind for values in GROUPS.values() for kind in values)
+CORE_ANALYTICS_TYPES = ("orderbook", "spreads", "liquidity", "slippage")
+OPTIONAL_ANALYTICS_TYPES = tuple(kind for kind in ANALYTICS_TYPES if kind not in CORE_ANALYTICS_TYPES)
 
 
 def request_json(client, url, params):
@@ -426,21 +428,29 @@ def main():
     write_csv(OUT / "btc_context_raw_analytics_long.csv", btc_context_rows)
 
     missing_metrics = {}
+    optional_missing_metrics = {}
     for event in events:
         state = coverage.get(event["symbol"], {})
         start_ms = int(event["fetch_start_ms"])
         end_ms = int(event["window_end_ms"])
         symbol_values = series_by_symbol.get(event["symbol"], {})
         absent = [
-            kind for kind in ANALYTICS_TYPES
+            kind for kind in CORE_ANALYTICS_TYPES
             if not isinstance(state.get(kind), dict)
             or state[kind].get("error")
             or state[kind].get("truncated")
             or not any(start_ms <= ts <= end_ms
                        for ts in symbol_values.get(kind, {}))
         ]
+        optional_absent = [
+            kind for kind in OPTIONAL_ANALYTICS_TYPES
+            if not any(start_ms <= ts <= end_ms
+                       for ts in symbol_values.get(kind, {}))
+        ]
         if absent:
             missing_metrics[event["event_id"]] = absent
+        if optional_absent:
+            optional_missing_metrics[event["event_id"]] = optional_absent
 
     btc_missing_metrics = {}
     if btc_symbol:
@@ -449,7 +459,7 @@ def main():
         for event in events:
             left, right = int(event["fetch_start_ms"]), int(event["window_end_ms"])
             absent = [
-                kind for kind in ANALYTICS_TYPES
+                kind for kind in CORE_ANALYTICS_TYPES
                 if not isinstance(btc_state.get(kind), dict)
                 or btc_state[kind].get("error")
                 or btc_state[kind].get("truncated")
@@ -460,6 +470,7 @@ def main():
 
     coverage_report = {
         "collection_status": "complete" if not missing_metrics and not btc_missing_metrics else "incomplete",
+        "optional_analytics_gaps": bool(optional_missing_metrics),
         "study_days": report.get("study_days"),
         "daily_event_threshold_pct": report.get("daily_event_threshold_pct"),
         "event_count": len(events),
@@ -474,8 +485,9 @@ def main():
         "display_timezone": "Asia/Tehran",
         "groups": {key: list(value) for key, value in GROUPS.items()},
         "analytics_coverage": coverage,
-        "events_with_missing_metrics": missing_metrics,
-        "btc_context_missing_metrics": btc_missing_metrics,
+        "events_with_missing_core_metrics": missing_metrics,
+        "events_with_missing_optional_metrics": optional_missing_metrics,
+        "btc_context_missing_core_metrics": btc_missing_metrics,
         "btc_context_symbol": btc_symbol,
         "analysis_performed": False,
         "indicator_weights_or_scores_applied": False,
