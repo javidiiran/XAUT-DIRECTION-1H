@@ -1,5 +1,5 @@
 from research.run_compact_event_indicator_timeline import (
-    NAMES, merge_windows, pct_change, summarize_direction,
+    NAMES, merge_windows, pct_change, summarize_direction, snapshot_window,
 )
 from research.discover_daily_movers import find_early_window
 
@@ -65,3 +65,24 @@ def test_indicator_snapshot_timestamp_is_at_completed_five_minute_bar_close():
     rows = features(candles, [], [], 1)
     assert len(rows) == 1
     assert rows[0]["timestamp_ms"] == candles[-1]["time"] + BAR
+
+
+
+def test_each_event_fetches_only_two_independent_ten_hour_snapshot_windows():
+    from research.run_compact_event_indicator_timeline import BAR
+
+    before = 50 * BAR + 12345
+    left, right = snapshot_window(before)
+    latest_completed_open = (before // BAR) * BAR - BAR
+    assert right == latest_completed_open + BAR
+    assert right - left == 121 * BAR
+    assert left == latest_completed_open - 120 * BAR
+
+
+def test_study_has_exactly_the_ten_requested_indicators():
+    assert len(NAMES) == 10
+    assert set(NAMES) == {
+        "large_trade_volume", "cvd", "order_book_imbalance",
+        "liquidity_pulling", "buy_sell_volume_ratio", "trade_count_delta",
+        "rvol", "open_interest_delta", "vpin", "atr_expansion",
+    }
