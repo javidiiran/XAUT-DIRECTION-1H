@@ -409,8 +409,20 @@ def main():
         for target,(left,right) in zip((baseline_target,three_target),windows):
             candle_rows=sorted((c for ts,c in candles_map.items() if left<=ts<right),
                                key=lambda x:x["time"])
-            trade_rows=[t for t in trades_all if left<=int(t[0])<right]
-            order_rows=[o for o in orders_all if left<=int(o[0])<right]
+            trade_rows=[]
+            for trade in trades_all:
+                try:
+                    if left<=int(trade[0])<right:
+                        trade_rows.append(trade)
+                except (TypeError,ValueError,IndexError):
+                    continue
+            order_rows=[]
+            for order in orders_all:
+                try:
+                    if left<=int(order[0])<right:
+                        order_rows.append(order)
+                except (TypeError,ValueError,IndexError):
+                    continue
             values=features(candle_rows,trade_rows,order_rows,sign)
             eligible_values=[x for x in values if x["timestamp_ms"]<=target]
             snapshot=eligible_values[-1] if eligible_values else None
