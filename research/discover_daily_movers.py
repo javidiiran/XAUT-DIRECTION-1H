@@ -427,6 +427,11 @@ def main():
         })
     if unmatched:
         raise RuntimeError(f"{len(unmatched)} matched controls could not be aligned to case windows")
+    if len(enriched_controls) != len(enriched_cases):
+        raise RuntimeError(
+            f"Matched-control coverage is incomplete: {len(enriched_controls)} controls "
+            f"for {len(enriched_cases)} qualifying cases. No unbalanced discovery package is accepted."
+        )
 
     all_events = enriched_cases + enriched_controls
     report = {
@@ -468,8 +473,10 @@ def main():
             "targeted_5m_failures": len(failures_5m),
             "cases_missing_early_window": len(missing),
             "unmatched_controls": len(unmatched),
+            "case_count": len(enriched_cases),
+            "matched_control_count": len(enriched_controls),
             "all_case_windows_complete": not missing,
-            "all_controls_aligned": not unmatched,
+            "all_controls_aligned": not unmatched and len(enriched_controls) == len(enriched_cases),
         },
     }
     (OUT / "walk_forward_report.json").write_text(
