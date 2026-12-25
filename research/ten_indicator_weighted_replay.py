@@ -283,17 +283,19 @@ def score_row(values):
     return ratios, score_available, (100.0 * weighted), used_weight
 
 
-def fetch_symbol_data(symbol, windows):
+def fetch_symbol_data(symbol, windows, trade_windows=None):
     candles = {}
     trades = []
     orders = []
     status = {"execution_pages": 0, "execution_trades": 0, "execution_truncated": False,
               "order_pages": 0, "order_events": 0, "order_truncated": False}
+    trade_windows = windows if trade_windows is None else trade_windows
     with httpx.Client(timeout=25, headers=HEADERS) as client:
         for left, right in merge_windows(windows):
             rows = core.fetch_candles(client, symbol, left // 1000, right // 1000)
             for row in rows:
                 candles[row["time"]] = row
+        for left, right in merge_windows(trade_windows):
             trows, ts = core.fetch_executions(client, symbol, left, right)
             orows, os = core.fetch_order_events(client, symbol, left, right)
             trades.extend(trows); orders.extend(orows)
