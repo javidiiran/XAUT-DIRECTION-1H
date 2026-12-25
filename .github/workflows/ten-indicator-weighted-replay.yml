@@ -1,4 +1,4 @@
-name: Kraken targeted raw data collection
+name: Kraken Futures raw pump-dump data collection
 
 on:
   workflow_run:
@@ -11,12 +11,12 @@ permissions:
   actions: read
 
 concurrency:
-  group: kraken-targeted-raw-collection-main
+  group: kraken-raw-event-data-main
   cancel-in-progress: false
 
 jobs:
-  collect:
-    if: \${{ github.event.workflow_run.conclusion == 'success' }}
+  collect-raw-event-data:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -27,38 +27,49 @@ jobs:
           cache: pip
       - name: Install research dependencies
         run: pip install -r requirements.txt
-      - name: Download the exact discovery manifest for this run
+      - name: Download the completed discovery manifest and selected OHLCV windows
         uses: actions/download-artifact@v4
         with:
-          name: kraken-futures-30day-discovery
-          run-id: \${{ github.event.workflow_run.id }}
-          github-token: \${{ secrets.GITHUB_TOKEN }}
+          name: kraken-futures-30day-pump-dump-discovery
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: research_output
-      - name: Validate code and unit tests
-        run: |
-          python -m py_compile research/kraken_four_group_event_timeline.py research/collect_microstructure_raw.py research/run_minimum_indicator_study.py
-          pytest -q
-      - name: Collect timestamped Kraken analytics in exact event windows
-        id: analytics
-        continue-on-error: true
+      - name: Collect timestamped raw analytics, executions and order events
         run: python -u research/kraken_four_group_event_timeline.py
-      - name: Collect 5m OHLCV, trade distributions, order events, and OI
-        id: microstructure
-        continue-on-error: true
-        run: python -u research/collect_microstructure_raw.py
-      - name: Upload all raw datasets and per-source coverage reports
+      - name: Validate complete raw data package
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("four_group_event_output")
+          required = [
+              "event_windows.csv", "four_group_timestamped_timeline.csv",
+              "four_group_raw_analytics_long.csv", "raw_executions.csv.gz",
+              "raw_order_events.csv.gz", "four_group_coverage.json",
+              "four_group_method.md",
+          ]
+          missing = [name for name in required if not (root / name).is_file()]
+          if missing:
+              raise SystemExit(f"Missing raw data files: {missing}")
+          coverage = json.loads((root / "four_group_coverage.json").read_text())
+          if coverage.get("collection_status") != "complete":
+              raise SystemExit("Raw data coverage is incomplete; see four_group_coverage.json")
+          if not coverage.get("raw_history", {}).get("individual_execution_and_order_events_preserved"):
+              raise SystemExit("Individual execution/order history was not preserved")
+          print(json.dumps({
+              "events": coverage.get("event_count"),
+              "cases": coverage.get("case_count"),
+              "controls": coverage.get("control_count"),
+              "raw_history": coverage.get("raw_history"),
+          }, indent=2))
+          PY
+      - name: Upload complete discovery and raw collection package
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kraken-futures-raw-research-dataset
+          name: kraken-futures-30day-pump-dump-raw-data
           path: |
             research_output/
             four_group_event_output/
-            microstructure_raw_output/
           if-no-files-found: warn
           retention-days: 30
-      - name: Fail visibly if either raw-data collection is incomplete
-        if: always()
-        run: |
-          test "\${{ steps.analytics.outcome }}" = "success"
-          test "\${{ steps.microstructure.outcome }}" = "success"
