@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import os
 import sys
+import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -44,6 +45,45 @@ def write_csv_gzip(path, rows, fields):
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
+
+
+def fetch_btc_context(btc_symbol, events):
+    windows = core.merge_windows([
+        (int(event["fetch_start_ms"]), int(event["fetch_end_ms"]))
+        for event in events
+    ])
+    candles = {}
+    with httpx.Client(timeout=30, headers=core.HEADERS) as client:
+        for left, right in windows:
+            rows = core.core.fetch_candles(
+                client, btc_symbol, left // 1000, right // 1000
+            )
+            candles.update({int(row["time"]): row for row in rows})
+    output = []
+    coverage = {}
+    for event in events:
+        left, right = int(event["fetch_start_ms"]), int(event["fetch_end_ms"])
+        rows = [candles[ts] for ts in sorted(candles) if left <= ts <= right]
+        gaps = sum(
+            1 for a, b in zip(rows, rows[1:])
+            if int(b["time"]) - int(a["time"]) > core.BAR_MS
+        )
+        coverage[event["event_id"]] = {
+            "candles": len(rows), "gaps_over_5m": gaps,
+            "complete": bool(rows) and gaps == 0,
+        }
+        for bar in rows:
+            output.append({
+                "event_id": event["event_id"],
+                "event_symbol": event["symbol"],
+                "sample_type": event["sample_type"],
+                "event_direction": event.get("event_direction", event.get("matched_case_direction")),
+                "btc_symbol": btc_symbol,
+                "timestamp_ms": int(bar["time"]),
+                "open": bar["open"], "high": bar["high"], "low": bar["low"],
+                "close": bar["close"], "volume": bar["volume"],
+            })
+    return output, coverage
 
 
 def main():
@@ -175,6 +215,9 @@ def main():
 
     # Event IDs are retained so overlapping windows remain independently
     # addressable; identical symbol/timestamp observations may repeat by event.
+    btc_symbol = report.get("btc_contract")
+    btc_rows, btc_coverage = fetch_btc_context(btc_symbol, events) if btc_symbol else ([], {})
+    write_csv(OUT / "btc_context_5m.csv", btc_rows)
     write_csv(OUT / "ohlcv_5m.csv", candle_rows)
     write_csv(OUT / "trades_5m_distributions.csv", trade_rows)
     write_csv(OUT / "order_events_5m.csv", order_rows)
@@ -220,6 +263,7 @@ def main():
             "raw_trade_records_are_grouped_by_5m_bucket": True,
             "trade_records_are_collected_only_until_first_5pct_touch": True,
             "ohlcv_includes_12h_forward_outcome_window": True,
+            "btc_5m_context_collected_for_every_event_window": bool(btc_symbol) and len(btc_coverage) == len(events),
         }, indent=2, allow_nan=False),
         encoding="utf-8",
     )
