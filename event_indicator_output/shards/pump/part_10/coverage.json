@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 12,
   "events_with_valid_two_snapshot_windows": 12,
   "events_with_two_snapshots_completed": 4,
@@ -8,26 +8,10 @@
   "records_total": 24,
   "records_remaining": 16,
   "persisted_event_files": 4,
-  "last_updated_utc": "2026-12-25T20:33:26.618942+00:00",
-  "current_event_id": "2026-11-27|PF_COOKIEUSD|up|1795795200000",
-  "current_event_symbol": "PF_COOKIEUSD",
-  "active_events": [
-    {
-      "event_id": "2026-12-11|PF_PONSUSD|up|1796994000000",
-      "symbol": "PF_PONSUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-12-06|PF_POPCATUSD|up|1796558400000",
-      "symbol": "PF_POPCATUSD",
-      "direction": "up"
-    },
-    {
-      "event_id": "2026-11-27|PF_COOKIEUSD|up|1795795200000",
-      "symbol": "PF_COOKIEUSD",
-      "direction": "up"
-    }
-  ],
+  "last_updated_utc": "2026-12-25T20:33:27.909961+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
   "events_remaining": 8,
   "events_with_windows_downloaded": 4,
   "symbols_total": 10,
@@ -391,7 +375,8 @@
         "vpin": 2,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-11|PF_PONSUSD|up|1796994000000": {
       "status": "queued_for_fetch",
