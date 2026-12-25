@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Event-isolated raw collector.
+
+Each pump/dump (event_id + symbol + direction) is an independent unit.
+Every analytics metric and each microstructure partition is checkpointed;
+a failed event cannot block or overwrite another event's data.
+No scoring, ranking, weighting, or model fitting is performed.
+"""
+from __future__ import annotations
+
+import csv
+import gzip
+import hashlib
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+import httpx
+
+from research import kraken_four_group_event_timeline as analytics
+from research import collect_microstructure_raw as micro
+
+SOURCE = Path(os.getenv("SOURCE_OUTPUT", "research_output"))
+OUT = Path(os.getenv("EVENT_OUTPUT", "event_collection_output"))
+FOUR = Path(os.getenv("FOUR_GROUP_OUTPUT", "four_group_event_output"))
+RAW = Path(os.getenv("MICROSTRUCTURE_OUTPUT", "microstructure_raw_output"))
+VERSION = 1
+
+
+def _safe_id(event_id: str) -> str:
+    return hashlib.sha256(event_id.encode("utf-8")).hexdigest()
+
+
+def event_checkpoint_path(event_id: str) -> Path:
+    return OUT / "checkpoints" / _safe_id(event_id) / "event.json.gz"
+
+
+def load_checkpoint(path: Path, signature: str):
+    if not path.exists():
+        return None
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            value = json.load(handle)
+        return value if value.get("signature") == signature else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def save_checkpoint(path: Path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    with gzip.open(temp, "wt", encoding="utf-8") as handle:
+        json.dump(value, handle, separators=(",", ":"), allow_nan=False)
+    temp.replace(path)
+
+
+def write_csv(path: Path, rows, fields=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not rows and not fields:
+        path.write_text("", encoding="utf-8")
+        return
+    names = fields or list(dict.fromkeys(k for row in rows for k in row))
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=names, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _event_signature(event, btc_symbol):
+    payload = {
+        "version": VERSION, "event_id": event["event_id"],
+        "symbol": event["symbol"], "direction": event.get("event_direction", event.get("matched_case_direction")),
+        "fetch_start_ms": int(event["fetch_start_ms"]),
+        "window_start_ms": int(event["window_start_ms"]),
+        "move_start_ms": int(event["move_start_ms"]),
+        "window_end_ms": int(event["window_end_ms"]),
+        "fetch_end_ms": int(event["fetch_end_ms"]),
+        "btc_symbol": btc_symbol,
+        "analytics_types": list(analytics.ANALYTICS_TYPES),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _collect_analytics_metric(client, symbol, kind, event):
+    left, right = int(event["fetch_start_ms"]), int(event["window_end_ms"])
+    try:
+        values, status = analytics.fetch_analytics_series(client, symbol, kind, left, right)
+        if kind == "funding" and not values:
+            raise RuntimeError("funding endpoint returned no points")
+        return {str(k): v for k, v in values.items()}, {
+            **status, "error": None, "source": "charts-analytics"
+        }
+    except Exception as exc:
+        if kind == "funding":
+            try:
+                payload = analytics.request_json(
+                    client,
+                    "https://futures.kraken.com/derivatives/api/v3/historical-funding-rates",
+                    {"symbol": symbol},
+                )
+                values = analytics.unpack_funding_history(payload, left, right)
+                if values:
+                    return {str(k): v for k, v in values.items()}, {
+                        "pages": 1, "points": len(values), "truncated": False,
+                        "error": None, "source": "historical-funding-rates-fallback",
+                    }
+            except Exception as fallback_exc:
+                exc = RuntimeError(f"{exc}; funding fallback: {fallback_exc}")
+        return {}, {
+            "pages": 0, "points": 0, "truncated": False,
+            "error": f"{type(exc).__name__}: {exc}", "source": "charts-analytics",
+        }
+
+
+def collect_event(event, btc_symbol):
+    event_id = event["event_id"]
+    signature = _event_signature(event, btc_symbol)
+    path = event_checkpoint_path(event_id)
+    cached = load_checkpoint(path, signature) or {
+        "signature": signature, "event_id": event_id,
+        "symbol": event["symbol"], "analytics": {}, "analytics_status": {},
+        "btc_analytics": {}, "btc_analytics_status": {},
+        "microstructure": None, "btc_ohlcv": None,
+    }
+    symbols = [("coin", event["symbol"])]
+    if btc_symbol and btc_symbol != event["symbol"]:
+        symbols.append(("btc", btc_symbol))
+
+    # Checkpoint after every metric: an interruption only repeats the
+    # unfinished metric for this event, never another event or successful metric.
+    with httpx.Client(timeout=30, headers=analytics.HEADERS) as client:
+        for role, symbol in symbols:
+            data_key = "analytics" if role == "coin" else "btc_analytics"
+            status_key = "analytics_status" if role == "coin" else "btc_analytics_status"
+            for kind in analytics.ANALYTICS_TYPES:
+                existing = cached[data_key].get(kind)
+                state = cached[status_key].get(kind, {})
+                if existing and not state.get("error") and not state.get("truncated"):
+                    continue
+                values, status = _collect_analytics_metric(client, symbol, kind, event)
+                cached[data_key][kind] = values
+                cached[status_key][kind] = status
+                save_checkpoint(path, cached)
+
+    # The existing partition collector is scoped beneath this event's
+    # checkpoint directory, so same-symbol events never collide.
+    if cached.get("microstructure") is None:
+        micro_root = OUT / "checkpoints" / _safe_id(event_id) / "micro"
+        result = micro._fetch_symbol_with_checkpoint(
+            event["symbol"],
+            [(int(event["fetch_start_ms"]), int(event["fetch_end_ms"]))],
+            [(int(event["window_start_ms"]), int(event["window_end_ms"]))],
+            [(int(event["fetch_start_ms"]), int(event["window_end_ms"]))],
+            checkpoint_root=micro_root,
+        )
+        key, candles, trades, orders, status, raw_trades, raw_orders = result
+        oi = micro.collector.OI_BY_SYMBOL.get(key, {})
+        cached["microstructure"] = {
+            "candles": candles, "trades": {str(k): v for k, v in trades.items()},
+            "orders": {str(k): v for k, v in orders.items()},
+            "oi": {str(k): v for k, v in oi.items()},
+            "status": status, "raw_trades": raw_trades, "raw_orders": raw_orders,
+        }
+        save_checkpoint(path, cached)
+
+    if cached.get("btc_ohlcv") is None:
+        rows, coverage = micro.fetch_btc_context(btc_symbol, [event]) if btc_symbol else ([], {})
+        cached["btc_ohlcv"] = {"rows": rows, "coverage": coverage}
+        save_checkpoint(path, cached)
+
+    coin_ok = all(
+        cached["analytics_status"].get(k, {}).get("error") is None
+        and not cached["analytics_status"].get(k, {}).get("truncated")
+        and bool(cached["analytics"].get(k))
+        for k in analytics.ANALYTICS_TYPES
+    )
+    btc_ok = (not btc_symbol) or all(
+        cached["btc_analytics_status"].get(k, {}).get("error") is None
+        and not cached["btc_analytics_status"].get(k, {}).get("truncated")
+        and bool(cached["btc_analytics"].get(k))
+        for k in analytics.ANALYTICS_TYPES
+    )
+    micro_status = cached["microstructure"]["status"]
+    micro_ok = (
+        not micro_status.get("partitions_failed")
+        and not micro_status.get("execution_truncated")
+        and not micro_status.get("order_truncated")
+        and not micro_status.get("open_interest_error")
+        and not micro_status.get("open_interest_more")
+        and micro_status.get("candle_gaps_over_5m", 0) == 0
+    )
+    btc_candle_ok = (not btc_symbol) or all(
+        x.get("complete") for x in cached["btc_ohlcv"]["coverage"].values()
+    )
+    cached["complete"] = bool(coin_ok and btc_ok and micro_ok and btc_candle_ok)
+    cached["coverage"] = {
+        "coin_analytics_complete": coin_ok, "btc_analytics_complete": btc_ok,
+        "microstructure_complete": micro_ok, "btc_ohlcv_complete": btc_candle_ok,
+    }
+    save_checkpoint(path, cached)
+    print(f"event checkpoint {event_id}: complete={cached['complete']}", flush=True)
+    return cached
+
+
+def _event_rows(event, payload, btc_symbol):
+    event_id, symbol = event["event_id"], event["symbol"]
+    start, move, end = int(event["fetch_start_ms"]), int(event["move_start_ms"]), int(event["window_end_ms"])
+    direction = event.get("event_direction", event.get("matched_case_direction"))
+    day = event.get("tehran_date", event.get("matched_tehran_date"))
+    data = payload["analytics"]
+    times = {int(ts) for values in data.values() for ts in values if start <= int(ts) <= end}
+    grid_start = (start // analytics.BAR_MS) * analytics.BAR_MS
+    times.update(range(grid_start, end + 1, analytics.BAR_MS))
+    timeline, raw, btc_raw = [], [], []
+    for ts in sorted(times):
+        phase = ("baseline_48h" if ts < int(event["window_start_ms"])
+                 else "pre_move_context_1h" if ts < move
+                 else "early_move_0p5_to_5pct")
+        row = {"event_id": event_id, "sample_type": event.get("sample_type", "case"),
+               "symbol": symbol, "tehran_date": day, "direction": direction,
+               "timestamp_ms": ts, "timestamp_tehran": analytics.tehran_iso(ts),
+               "phase": phase, "move_start_ms": move,
+               "first_2pct_ms": event.get("first_2pct_ms"),
+               "first_5pct_ms": event.get("first_5pct_ms")}
+        for group, kinds in analytics.GROUPS.items():
+            group_data = {}
+            for kind in kinds:
+                value = data.get(kind, {}).get(str(ts))
+                group_data[kind] = value
+                if value is not None:
+                    raw.append({"event_id": event_id, "sample_type": event.get("sample_type", "case"),
+                                "symbol": symbol, "direction": direction, "timestamp_ms": ts,
+                                "timestamp_tehran": analytics.tehran_iso(ts), "phase": phase,
+                                "group": group, "analytics_type": kind,
+                                "raw_value_json": json.dumps(value, separators=(",", ":"), allow_nan=False)})
+            row[group + "_json"] = json.dumps(group_data, separators=(",", ":"), allow_nan=False)
+        timeline.append(row)
+    if btc_symbol:
+        for kind, values in payload["btc_analytics"].items():
+            group = next(name for name, kinds in analytics.GROUPS.items() if kind in kinds)
+            for stamp, value in values.items():
+                ts = int(stamp)
+                if start <= ts <= end and value is not None:
+                    btc_raw.append({"event_id": event_id, "event_symbol": symbol,
+                                    "sample_type": event.get("sample_type", "case"),
+                                    "direction": direction, "btc_symbol": btc_symbol,
+                                    "timestamp_ms": ts, "timestamp_tehran": analytics.tehran_iso(ts),
+                                    "phase": ("baseline_48h" if ts < int(event["window_start_ms"])
+                                              else "pre_move_context_1h" if ts < move
+                                              else "early_move_0p5_to_5pct"),
+                                    "group": group, "analytics_type": kind,
+                                    "raw_value_json": json.dumps(value, separators=(",", ":"), allow_nan=False)})
+    m = payload["microstructure"]
+    common = {"event_id": event_id, "sample_type": event.get("sample_type", "case"),
+              "symbol": symbol, "direction": direction, "tehran_date": day,
+              "move_start_ms": move, "first_2pct_ms": event.get("first_2pct_ms"),
+              "first_5pct_ms": event.get("first_5pct_ms"),
+              "window_start_ms": event["window_start_ms"], "window_end_ms": event["window_end_ms"],
+              "fetch_start_ms": start, "fetch_end_ms": event["fetch_end_ms"]}
+    candle_rows = [{**common, "timestamp_ms": int(x["time"]), **{k: x[k] for k in ("open","high","low","close","volume")}}
+                   for x in m["candles"] if start <= int(x["time"]) <= int(event["fetch_end_ms"])]
+    trade_rows = []
+    for stamp, bucket in m["trades"].items():
+        ts = int(stamp)
+        if start <= ts <= end:
+            notionals = [float(x[3]) for x in bucket.get("records", [])]
+            trade_rows.append({**common, "timestamp_ms": ts, "buy_notional": bucket.get("buy", 0),
+                               "sell_notional": bucket.get("sell", 0), "trade_count": bucket.get("count", 0),
+                               "largest_trade_notional": max(notionals) if notionals else None})
+    order_rows = [{**common, "timestamp_ms": int(ts), **bucket}
+                  for ts, bucket in m["orders"].items() if start <= int(ts) <= end]
+    raw_trade_rows = [{**common, "timestamp_ms": int(x[0]), "side": x[1], "quantity": x[2],
+                       "price": x[3], "notional": float(x[2]) * float(x[3])}
+                      for x in m["raw_trades"] if start <= int(x[0]) <= end]
+    raw_order_rows = [{**common, "timestamp_ms": int(x[0]), "event_type": x[1], "side": x[2],
+                       "quantity": x[3], "price": x[4], "notional": float(x[3]) * float(x[4])}
+                      for x in m["raw_orders"] if start <= int(x[0]) <= end]
+    oi_rows = [{**common, "timestamp_ms": int(ts),
+                "open_interest_raw_json": json.dumps(value, separators=(",", ":"), allow_nan=False)}
+               for ts, value in m["oi"].items() if start <= int(ts) <= end]
+    return timeline, raw, btc_raw, candle_rows, trade_rows, order_rows, raw_trade_rows, raw_order_rows, oi_rows
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    report = json.loads((SOURCE / "walk_forward_report.json").read_text(encoding="utf-8"))
+    events = report.get("event_windows") or []
+    if not events:
+        raise RuntimeError("Discovery manifest has no event windows")
+    btc_symbol = report.get("btc_contract")
+    for event in events:
+        required = ("event_id","symbol","fetch_start_ms","window_start_ms","move_start_ms",
+                    "window_end_ms","fetch_end_ms")
+        missing = [k for k in required if event.get(k) in (None, "")]
+        if missing:
+            raise RuntimeError(f"Event {event.get('event_id')} missing fields: {missing}")
+
+    results = {}
+    errors = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {pool.submit(collect_event, event, btc_symbol): event for event in events}
+        for future in as_completed(futures):
+            event = futures[future]
+            try:
+                results[event["event_id"]] = future.result()
+            except Exception as exc:
+                errors[event["event_id"]] = f"{type(exc).__name__}: {exc}"
+                print(f"event failed {event['event_id']}: {errors[event['event_id']]}", flush=True)
+
+    all_rows = [[] for _ in range(9)]
+    event_coverage = {}
+    for event in events:
+        payload = results.get(event["event_id"])
+        if payload is None:
+            event_coverage[event["event_id"]] = {"complete": False, "error": errors.get(event["event_id"])}
+            continue
+        event_coverage[event["event_id"]] = {"complete": payload["complete"], **payload["coverage"]}
+        rows = _event_rows(event, payload, btc_symbol)
+        for target, part in zip(all_rows, rows):
+            target.extend(part)
+
+    (FOUR).mkdir(parents=True, exist_ok=True)
+    (RAW).mkdir(parents=True, exist_ok=True)
+    names = ["four_group_timestamped_timeline.csv","four_group_raw_analytics_long.csv",
+             "btc_context_raw_analytics_long.csv","ohlcv_5m.csv","trades_5m_distributions.csv",
+             "order_events_5m.csv","raw_executions.csv.gz","raw_order_events.csv.gz","open_interest_hourly.csv"]
+    for name, rows in zip(names, all_rows):
+        path = (FOUR / name) if name.startswith("four_group") or name.startswith("btc_context") else (RAW / name)
+        if name.endswith(".gz"):
+            fields = (["event_id","sample_type","symbol","direction","tehran_date","move_start_ms","first_2pct_ms",
+                       "first_5pct_ms","window_start_ms","window_end_ms","fetch_start_ms","fetch_end_ms",
+                       "timestamp_ms","side","quantity","price","notional"] if "executions" in name else
+                      ["event_id","sample_type","symbol","direction","tehran_date","move_start_ms","first_2pct_ms",
+                       "first_5pct_ms","window_start_ms","window_end_ms","fetch_start_ms","fetch_end_ms",
+                       "timestamp_ms","event_type","side","quantity","price","notional"])
+            with gzip.open(path, "wt", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+                writer.writeheader(); writer.writerows(rows)
+        else:
+            write_csv(path, rows)
+
+    analytics_complete = all(
+        event_coverage.get(e["event_id"], {}).get("coin_analytics_complete")
+        and event_coverage.get(e["event_id"], {}).get("btc_analytics_complete")
+        for e in events
+    )
+    micro_complete = all(
+        event_coverage.get(e["event_id"], {}).get("microstructure_complete")
+        and event_coverage.get(e["event_id"], {}).get("btc_ohlcv_complete")
+        for e in events
+    )
+    (FOUR / "four_group_coverage.json").write_text(json.dumps({
+        "collection_status": "complete" if analytics_complete else "incomplete",
+        "event_count": len(events), "case_count": sum(e.get("sample_type") == "case" for e in events),
+        "control_count": sum(e.get("sample_type") == "control" for e in events),
+        "event_coverage": event_coverage, "errors": errors,
+        "events_with_missing_core_metrics": {},
+        "btc_context_missing_core_metrics": {},
+        "analysis_performed": False, "weights_or_scores_applied": False,
+    }, indent=2), encoding="utf-8")
+    (RAW / "collection_coverage.json").write_text(json.dumps({
+        "status": "complete" if micro_complete else "incomplete",
+        "symbols_requested": len({e["symbol"] for e in events}),
+        "symbols_returned": len(results), "event_windows": len(events),
+        "rows": {"ohlcv_5m": len(all_rows[3]), "trades_5m_distributions": len(all_rows[4]),
+                 "order_events_5m": len(all_rows[5]), "raw_executions": len(all_rows[6]),
+                 "raw_order_events": len(all_rows[7]), "open_interest_hourly": len(all_rows[8])},
+        "event_coverage": event_coverage, "errors": errors,
+        "btc_context_coverage": {k: v.get("btc_ohlcv_complete", False) for k,v in event_coverage.items()},
+        "btc_5m_context_collected_for_every_event_window": all(
+            event_coverage.get(e["event_id"], {}).get("btc_ohlcv_complete") for e in events
+        ),
+        "analysis_performed": False, "weights_or_scores_applied": False,
+    }, indent=2), encoding="utf-8")
+    print(json.dumps({"events": len(events), "completed": sum(x.get("complete", False) for x in event_coverage.values()),
+                      "errors": errors, "analytics_complete": analytics_complete,
+                      "microstructure_complete": micro_complete}, indent=2), flush=True)
+    if not analytics_complete or not micro_complete:
+        raise RuntimeError("Event-isolated raw collection incomplete; inspect per-event checkpoints and coverage")
+
+
+if __name__ == "__main__":
+    main()
