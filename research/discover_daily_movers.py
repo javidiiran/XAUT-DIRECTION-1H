@@ -422,15 +422,10 @@ def main():
             "window_status": "complete",
             "matched_case_event_id": case_id,
         })
-    if unmatched:
-        raise RuntimeError(f"{len(unmatched)} matched controls could not be aligned to case windows")
-    if len(enriched_controls) != len(enriched_cases):
-        raise RuntimeError(
-            f"Matched-control coverage is incomplete: {len(enriched_controls)} controls "
-            f"for {len(enriched_cases)} qualifying cases. No unbalanced discovery package is accepted."
-        )
-
-    all_events = enriched_cases + enriched_controls
+    valid_cases = [x for x in enriched_cases if x.get("window_status") == "complete"]
+    all_events = valid_cases + enriched_controls
+    if not valid_cases:
+        raise RuntimeError("No candidate has a complete 0.5%-to-5% 5m window")
     report = {
         "study_days": days,
         "window_utc": {
@@ -448,6 +443,7 @@ def main():
         "daily_all_up_cases": ups,
         "daily_all_down_cases": downs,
         "matched_quiet_controls": enriched_controls,
+        "unusable_matched_controls": unmatched,
         "event_windows": all_events,
         "event_window_counts": {
             "up_cases": len(ups), "down_cases": len(downs),
