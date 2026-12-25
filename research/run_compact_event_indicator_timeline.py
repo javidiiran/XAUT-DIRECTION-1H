@@ -278,15 +278,33 @@ def main():
 
     fetched={}
     def fetch(symbol,windows):
+        # OHLCV is the anchor source. Optional historical feeds must never
+        # prevent an event checkpoint from being written.
         candles={}; trades=[]; orders=[]; oi_rows=[]; states=[]
         with httpx.Client(timeout=30,headers={"User-Agent":"Kraken-Two-Snapshot-Indicator-Study/3.0"}) as client:
-            for left,right in merge_windows([(a//1000,b//1000) for a,b in windows]):
+            merged_candle_windows=merge_windows([(a//1000,b//1000) for a,b in windows])
+            for left,right in merged_candle_windows:
                 candles.update({x["time"]:x for x in core.fetch_candles(client,symbol,left,right)})
             for left,right in merge_windows(windows):
-                t,ts=core.fetch_executions(client,symbol,left,right)
-                o,os=core.fetch_order_events(client,symbol,left,right)
-                trades.extend(t); orders.extend(o)
-                oi_state="ok"
+                state={"window_start_ms":left,"window_end_ms":right,
+                       "trade_pages":0,"order_pages":0,
+                       "trade_truncated":False,"order_truncated":False,
+                       "trade_status":"not_requested","order_status":"not_requested",
+                       "open_interest_status":"unavailable"}
+                try:
+                    t,ts=core.fetch_executions(client,symbol,left,right)
+                    trades.extend(t)
+                    state.update({"trade_pages":ts["pages"],"trade_truncated":ts["truncated"],
+                                  "trade_status":"ok" if t else "empty_response"})
+                except Exception as exc:
+                    state["trade_status"]=f"{type(exc).__name__}: {exc}"
+                try:
+                    o,os=core.fetch_order_events(client,symbol,left,right)
+                    orders.extend(o)
+                    state.update({"order_pages":os["pages"],"order_truncated":os["truncated"],
+                                  "order_status":"ok" if o else "empty_response"})
+                except Exception as exc:
+                    state["order_status"]=f"{type(exc).__name__}: {exc}"
                 try:
                     url=f"{core.CHARTS}/analytics/{symbol}/open-interest"
                     payload=core.request_json(client,url,{
@@ -303,15 +321,13 @@ def main():
                         except (AttributeError,TypeError,ValueError):
                             continue
                     oi_rows.extend((stamp+60*60*1000,value) for stamp,value in parsed)
-                    if not parsed:
-                        oi_state="empty_response"
+                    state["open_interest_status"]="ok" if parsed else "empty_response"
                 except Exception as exc:
-                    oi_state=f"{type(exc).__name__}: {exc}"
-                states.append({"window_start_ms":left,"window_end_ms":right,
-                  "trade_pages":ts["pages"],"order_pages":os["pages"],
-                  "trade_truncated":ts["truncated"],"order_truncated":os["truncated"],
-                  "open_interest_status":oi_state})
+                    state["open_interest_status"]=f"{type(exc).__name__}: {exc}"
+                states.append(state)
                 time.sleep(.03)
+        if not candles:
+            raise RuntimeError("Kraken returned no 5m OHLCV candles for either required snapshot window")
         return symbol,candles,trades,orders,oi_rows,states
 
     symbols_total=len(grouped)
