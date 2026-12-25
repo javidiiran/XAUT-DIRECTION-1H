@@ -9,7 +9,7 @@ def test_snapshot_collection_windows_merge_without_extra_sampling_points():
 
 
 def test_percent_change_uses_10h_snapshot_as_baseline():
-    assert pct_change(10, 12) == 20
+    assert abs(pct_change(10, 12) - 20) < 1e-9
     assert pct_change(0, 12) is None
     assert pct_change(None, 12) is None
 
