@@ -9,6 +9,7 @@ is used in the collection artifact.
 from __future__ import annotations
 
 import csv
+import gzip
 import json
 import os
 import time
@@ -20,6 +21,7 @@ from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
 import httpx
+from research import kraken_weekly_walkforward as core
 
 SOURCE = Path(os.getenv("SOURCE_OUTPUT", "research_output"))
 OUT = Path(os.getenv("FOUR_GROUP_OUTPUT", "four_group_event_output"))
@@ -256,8 +258,27 @@ def main():
         ))
 
     series_by_symbol = {}
+    raw_by_symbol = {}
     coverage = {}
     symbols = sorted(windows_by_symbol)
+
+    def collect_history_split(fetcher, symbol, left, right, kind):
+        rows, state = fetcher(symbol, left, right)
+        if not state.get("truncated"):
+            return rows, state, []
+        if right - left <= 15 * 60_000:
+            return [], state, [(left, right, kind)]
+        midpoint = (left + right) // 2
+        left_rows, left_state, left_bad = collect_history_split(fetcher, symbol, left, midpoint, kind)
+        right_rows, right_state, right_bad = collect_history_split(fetcher, symbol, midpoint, right, kind)
+        combined = {
+            "pages": left_state.get("pages", 0) + right_state.get("pages", 0),
+            "trades": left_state.get("trades", 0) + right_state.get("trades", 0),
+            "events": left_state.get("events", 0) + right_state.get("events", 0),
+            "truncated": bool(left_bad or right_bad),
+            "split_retries": 1 + left_state.get("split_retries", 0) + right_state.get("split_retries", 0),
+        }
+        return left_rows + right_rows, combined, left_bad + right_bad
 
     def collect_symbol(symbol):
         result = {kind: {} for kind in ANALYTICS_TYPES}
@@ -265,14 +286,18 @@ def main():
             "pages": 0, "points": 0, "truncated": False,
             "error": None, "source": "charts-analytics",
         } for kind in ANALYTICS_TYPES}
+        executions, order_events = [], []
+        raw_status = {
+            "execution_pages": 0, "execution_records": 0, "execution_truncated": False,
+            "order_pages": 0, "order_records": 0, "order_truncated": False,
+            "split_retries": 0, "failed_chunks": [],
+        }
         merged = merge_windows(windows_by_symbol[symbol])
-        with httpx.Client(timeout=30, headers=HEADERS) as client:
+        with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0), headers=HEADERS) as client:
             for left, right in merged:
                 for analytics_type in ANALYTICS_TYPES:
                     try:
-                        values, state = fetch_analytics_series(
-                            client, symbol, analytics_type, left, right,
-                        )
+                        values, state = fetch_analytics_series(client, symbol, analytics_type, left, right)
                         result[analytics_type].update(values)
                         status[analytics_type]["pages"] += state["pages"]
                         status[analytics_type]["points"] = len(result[analytics_type])
@@ -280,19 +305,46 @@ def main():
                     except Exception as exc:
                         previous = status[analytics_type]["error"]
                         message = f"{type(exc).__name__}: {exc}"
-                        status[analytics_type]["error"] = (
-                            f"{previous}; {message}" if previous else message
-                        )
+                        status[analytics_type]["error"] = f"{previous}; {message}" if previous else message
                     time.sleep(0.03)
-        return symbol, result, status
+
+                cursor = left
+                while cursor < right:
+                    chunk_end = min(cursor + 6 * 3_600_000, right)
+                    trade_rows, trade_state, trade_bad = collect_history_split(
+                        lambda sym, a, b: core.fetch_executions(client, sym, a, b),
+                        symbol, cursor, chunk_end, "executions",
+                    )
+                    order_rows, order_state, order_bad = collect_history_split(
+                        lambda sym, a, b: core.fetch_order_events(client, sym, a, b),
+                        symbol, cursor, chunk_end, "orders",
+                    )
+                    executions.extend(trade_rows)
+                    order_events.extend(order_rows)
+                    raw_status["execution_pages"] += trade_state.get("pages", 0)
+                    raw_status["execution_truncated"] |= bool(trade_bad)
+                    raw_status["order_pages"] += order_state.get("pages", 0)
+                    raw_status["order_truncated"] |= bool(order_bad)
+                    raw_status["split_retries"] += trade_state.get("split_retries", 0) + order_state.get("split_retries", 0)
+                    raw_status["failed_chunks"].extend(trade_bad + order_bad)
+                    cursor = chunk_end
+                    time.sleep(0.03)
+
+        executions = list({(x[0], x[1], x[2], x[3]): x for x in executions}.values())
+        order_events = list({(x[0], x[1], x[2], x[3], x[4]): x for x in order_events}.values())
+        raw_status["execution_records"] = len(executions)
+        raw_status["order_records"] = len(order_events)
+        status["raw_history"] = raw_status
+        return symbol, result, status, executions, order_events
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         futures = {pool.submit(collect_symbol, symbol): symbol for symbol in symbols}
         for future in as_completed(futures):
             symbol = futures[future]
             try:
-                key, values, state = future.result()
+                key, values, state, executions, order_events = future.result()
                 series_by_symbol[key] = values
+                raw_by_symbol[key] = (executions, order_events)
                 coverage[key] = state
                 print(f"raw four-group analytics {key}: " + json.dumps({
                     name: {"points": info["points"], "truncated": info["truncated"],
@@ -366,6 +418,31 @@ def main():
     write_csv(OUT / "four_group_timestamped_timeline.csv", event_rows)
     write_csv(OUT / "four_group_raw_analytics_long.csv", raw_rows)
 
+    # Keep individual executions and order placement/cancellation records so
+    # large-trade, CVD, buy/sell, trade-count, VPIN and liquidity hypotheses
+    # can be re-tested without another historical download.
+    trade_path = OUT / "raw_executions.csv.gz"
+    order_path = OUT / "raw_order_events.csv.gz"
+    trade_count = order_count = 0
+    with gzip.open(trade_path, "wt", newline="", encoding="utf-8") as handle:
+        fields = ["symbol", "timestamp_ms", "side", "quantity", "price", "notional"]
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        for symbol, (executions, _) in sorted(raw_by_symbol.items()):
+            for ts, side, quantity, price in executions:
+                writer.writerow({"symbol": symbol, "timestamp_ms": ts, "side": side,
+                    "quantity": quantity, "price": price, "notional": quantity * price})
+                trade_count += 1
+    with gzip.open(order_path, "wt", newline="", encoding="utf-8") as handle:
+        fields = ["symbol", "timestamp_ms", "event_type", "side", "quantity", "price", "notional"]
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        for symbol, (_, order_events) in sorted(raw_by_symbol.items()):
+            for ts, kind, side, quantity, price in order_events:
+                writer.writerow({"symbol": symbol, "timestamp_ms": ts, "event_type": kind,
+                    "side": side, "quantity": quantity, "price": price, "notional": quantity * price})
+                order_count += 1
+
     missing_metrics = {}
     for event in events:
         state = coverage.get(event["symbol"], {})
@@ -379,8 +456,14 @@ def main():
         if absent:
             missing_metrics[event["event_id"]] = absent
 
+    raw_incomplete_symbols = [
+        symbol for symbol, state in coverage.items()
+        if state.get("raw_history", {}).get("execution_truncated")
+        or state.get("raw_history", {}).get("order_truncated")
+        or state.get("raw_history", {}).get("failed_chunks")
+    ]
     coverage_report = {
-        "collection_status": "complete" if not missing_metrics else "incomplete",
+        "collection_status": "complete" if not missing_metrics and not raw_incomplete_symbols else "incomplete",
         "study_days": report.get("study_days"),
         "daily_event_threshold_pct": report.get("daily_event_threshold_pct"),
         "event_count": len(events),
@@ -396,6 +479,14 @@ def main():
         "groups": {key: list(value) for key, value in GROUPS.items()},
         "analytics_coverage": coverage,
         "events_with_missing_metrics": missing_metrics,
+        "raw_history": {
+            "execution_records": trade_count,
+            "order_event_records": order_count,
+            "execution_file": "raw_executions.csv.gz",
+            "order_event_file": "raw_order_events.csv.gz",
+            "symbols_with_truncated_raw_history": raw_incomplete_symbols,
+            "individual_execution_and_order_events_preserved": True,
+        },
         "analysis_performed": False,
         "indicator_weights_or_scores_applied": False,
         "limitations": [
@@ -416,9 +507,11 @@ def main():
         "48h warm-up and 1h pre-move context through the first 5% touch. Predictor "
         "analytics are not fetched after the 5% touch; the separate microstructure "
         "collector retains OHLCV for the 12h forward outcome window.\n\n"
-        "Raw values are preserved per timestamp and Kraken analytics type. "
-        "Inspect four_group_coverage.json; missing or unavailable series are "
-        "reported explicitly and never converted to zero.\n",
+        "Raw values are preserved per timestamp and Kraken analytics type. Individual "
+        "public executions and order placement/cancellation records are also stored "
+        "in compressed files. No scoring, weighting, ranking or pattern analysis is "
+        "performed in this stage. Inspect four_group_coverage.json; missing or "
+        "unavailable series are reported explicitly and never converted to zero.\n",
         encoding="utf-8",
     )
     print(json.dumps({
