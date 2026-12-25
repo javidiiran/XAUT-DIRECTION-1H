@@ -71,9 +71,14 @@ def _intersections(windows, left, right):
             if max(int(a), left) < min(int(b), right)]
 
 def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_windows):
+    # Normalize all windows before signing so equivalent list/tuple inputs
+    # always reuse the same checkpoints across workflow retries.
+    candle_windows = core.merge_windows(candle_windows)
+    trade_windows = core.merge_windows(trade_windows)
+    oi_windows = core.merge_windows(oi_windows)
     signature_payload = {'symbol': symbol, 'candle_windows': candle_windows,
                          'trade_windows': trade_windows, 'oi_windows': oi_windows,
-                         'partition_ms': 6 * 3_600_000, 'version': 2}
+                         'partition_ms': 6 * 3_600_000, 'version': 3}
     signature = hashlib.sha256(json.dumps(signature_payload, sort_keys=True,
         separators=(',', ':')).encode()).hexdigest()
     all_windows = candle_windows + trade_windows + oi_windows
@@ -91,6 +96,7 @@ def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_wind
                     candidate = json.load(handle)
                 if candidate.get('signature') == part_signature and candidate.get('complete'):
                     cached = candidate
+                    checkpoint_hits += 1
             except (OSError, ValueError, KeyError, TypeError):
                 cached = None
         if cached is None:
@@ -114,7 +120,9 @@ def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_wind
                         'raw_trades': raw_t, 'raw_orders': raw_o,
                         'oi': {str(k): v for k, v in oi.items()}, 'status': status}
                     if complete:
-                        temp = path.with_suffix('.tmp')
+                        # Keep the temporary file beside the final checkpoint;
+                        # atomic replace prevents partially-written cache entries.
+                        temp = path.with_name(path.name + '.tmp.gz')
                         with gzip.open(temp, 'wt', encoding='utf-8') as handle:
                             json.dump(cached, handle, separators=(',', ':'), allow_nan=False)
                         temp.replace(path)
@@ -142,6 +150,8 @@ def _fetch_symbol_with_checkpoint(symbol, candle_windows, trade_windows, oi_wind
     collector.OI_BY_SYMBOL[symbol] = oi_by_time
     failed = [p for p in partition_status if not p['complete']]
     status = {'partitions_total': len(chunks), 'partitions_complete': len(chunks)-len(failed),
+        'checkpoint_hits': checkpoint_hits,
+        'resumed_from_checkpoint': checkpoint_hits > 0,
         'partitions_failed': len(failed), 'partition_status': partition_status,
         'candle_gaps_over_5m': sum(p['status'].get('candle_gaps_over_5m', 0) for p in partition_status),
         'execution_truncated': any(p['status'].get('execution_truncated') for p in partition_status),
