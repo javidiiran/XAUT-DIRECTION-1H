@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compact event-centred 10-indicator timeline. Raw Kraken records stay in memory only."""
 from __future__ import annotations
-import csv, json, math, os, statistics, time, sys
+import csv, json, math, os, statistics, time, sys, subprocess
 from collections import defaultdict
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -324,6 +324,34 @@ def main():
         (OUT/"coverage.json").write_text(json.dumps(progress,indent=2),encoding="utf-8")
 
     write_progress()
+
+    def publish_live_checkpoint(reason):
+        # Publish compact event CSVs and current coverage manifest to main.
+        try:
+            subprocess.run(["git","config","user.name","github-actions[bot]"],check=True,
+                           stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+            subprocess.run(["git","config","user.email","41898282+github-actions[bot]@users.noreply.github.com"],
+                           check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+            paths=[str(OUT/"pump"),str(OUT/"dump"),str(OUT/"coverage.json"),
+                   str(OUT/"pump_indicator_analysis.csv"),str(OUT/"dump_indicator_analysis.csv")]
+            subprocess.run(["git","add","-f","--",*paths],check=True,
+                           stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+            changed=subprocess.run(["git","diff","--cached","--quiet"])
+            if changed.returncode==0:
+                print(f"LIVE_PUBLISH unchanged reason={reason}",flush=True)
+                return True
+            if changed.returncode!=1:
+                raise RuntimeError("git diff --cached failed")
+            subprocess.run(["git","commit","-m",f"Live research checkpoint: {reason}"],
+                           check=True,capture_output=True,text=True)
+            subprocess.run(["git","push","origin","HEAD:main"],check=True,
+                           capture_output=True,text=True)
+            print(f"LIVE_PUBLISH success reason={reason} files=event_csv+coverage",flush=True)
+            return True
+        except Exception as exc:
+            print(f"LIVE_PUBLISH_ERROR reason={reason} error={type(exc).__name__}: {exc}",flush=True)
+            return False
+
     grouped=defaultdict(list)
     targets={}
     for event in pending:
@@ -485,6 +513,7 @@ def main():
           "indicators_with_missing_values":{name:sum(1 for row in rows if row.get(name) in (None,"")) for name in NAMES},
           "open_interest_delta":"historical_hourly_percent_change" if rows[0]["open_interest_delta"] is not None and rows[1]["open_interest_delta"] is not None else "missing_from_kraken_analytics_endpoint"}
         write_progress("writing_event_checkpoints")
+        publish_live_checkpoint(f"event-{event_id}")
         completed_now=counts["up"]+counts["down"]
         pct=round((completed_now*2)/(len(events)*2)*100,2) if events else 100
         print(f"RECORD_PROGRESS records={completed_now*2}/{len(events)*2} ({pct}%) events={completed_now}/{len(events)} pump_events={counts['up']} dump_events={counts['down']} skipped={sum(1 for x in coverage.values() if x.get('status')=='skipped_after_5_attempts')}",flush=True)
@@ -540,6 +569,7 @@ def main():
                       "symbol":symbol,"direction":event["event_direction"],"snapshots":0,
                       "attempts":5,"reason":last_error or "snapshot extraction incomplete after five attempts"}
                     write_progress("event_skipped_after_5_attempts")
+                    publish_live_checkpoint(f"skipped-{event_id}")
                     print(f"EVENT_SKIPPED event={event_id} attempts=5 reason={coverage[event_id]['reason']}",flush=True)
                 fetch_pct=round(done/len(pending)*100,1) if pending else 100
                 completed_events=counts["up"]+counts["down"]
@@ -573,6 +603,7 @@ def main():
       "pump_analysis_rows":len(pump_summary),"dump_analysis_rows":len(dump_summary),
       "open_interest_available_events":sum(1 for item in coverage.values() if item.get("status")=="complete" and item.get("open_interest_delta")=="historical_hourly_percent_change"),"coverage":coverage}
     (OUT/"coverage.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
+    publish_live_checkpoint("final-summary")
     print(json.dumps({k:v for k,v in summary.items() if k!="coverage"},indent=2),flush=True)
     if summary["status"]!="complete":
         print("PARTIAL COVERAGE: incomplete events are retained in coverage.json for retry.",flush=True)
