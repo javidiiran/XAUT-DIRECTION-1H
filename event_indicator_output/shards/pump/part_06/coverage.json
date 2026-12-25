@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "collecting_indicator_windows",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 13,
   "events_with_valid_two_snapshot_windows": 13,
   "events_with_two_snapshots_completed": 0,
@@ -8,13 +8,29 @@
   "records_total": 26,
   "records_remaining": 26,
   "persisted_event_files": 0,
-  "last_updated_utc": "2026-12-25T20:06:59.068086+00:00",
+  "last_updated_utc": "2026-12-25T20:07:30.321449+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-17|PF_COOKIEUSD|up|1797472800000",
+      "symbol": "PF_COOKIEUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-16|PF_CFXUSD|up|1797426000000",
+      "symbol": "PF_CFXUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-10|PF_APEUSD|up|1796914800000",
+      "symbol": "PF_APEUSD",
+      "direction": "up"
+    }
+  ],
   "events_remaining": 13,
   "events_with_windows_downloaded": 0,
-  "symbols_total": 0,
+  "symbols_total": 13,
   "symbols_fetched": 0,
   "progress_percent": 0.0,
   "pump_events_over_15pct": 13,
