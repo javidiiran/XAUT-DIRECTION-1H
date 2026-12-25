@@ -89,6 +89,7 @@ def load_events(report):
                 "daily_return_pct": case.get("daily_return_pct"),
                 "daily_open": case.get("daily_open"),
                 "day_start_ms": case.get("day_start_ms"),
+                "day_end_ms": case.get("day_end_ms"),
             })
     for control in report.get("matched_quiet_controls", []):
         direction = control.get("matched_case_direction")
