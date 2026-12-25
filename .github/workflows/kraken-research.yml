@@ -16,7 +16,7 @@ on:
     - cron: "25 2 * * *"
 
 concurrency:
-  group: kraken-raw-collection-v3-main
+  group: kraken-raw-collection-v4-main
   cancel-in-progress: false
 
 permissions:
@@ -47,6 +47,12 @@ jobs:
         continue-on-error: true
         timeout-minutes: 30
         run: python -u research/kraken_four_group_event_timeline.py
+      - name: Retry missing timestamped analytics after first pass
+        id: analytics_attempt2
+        if: steps.discovery.outcome == 'success' && steps.analytics.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 30
+        run: python -u research/kraken_four_group_event_timeline.py
       - name: Collect 5m OHLCV, trades, order events, and OI (attempt 1)
         id: microstructure_attempt1
         if: steps.discovery.outcome == 'success'
@@ -59,9 +65,15 @@ jobs:
         continue-on-error: true
         timeout-minutes: 120
         run: python -u research/collect_microstructure_raw.py
-      - name: Validate and index the complete raw dataset package
+      - name: Build a complete-or-partial raw dataset manifest
         id: package
-        if: steps.discovery.outcome == 'success' && steps.analytics.outcome == 'success' && (steps.microstructure_attempt1.outcome == 'success' || steps.microstructure_attempt2.outcome == 'success')
+        if: always() && steps.discovery.outcome == 'success'
+        env:
+          DISCOVERY_OUTCOME: ${{ steps.discovery.outcome }}
+          ANALYTICS_OUTCOME: ${{ steps.analytics.outcome }}
+          ANALYTICS_RETRY_OUTCOME: ${{ steps.analytics_attempt2.outcome }}
+          MICRO_ATTEMPT1_OUTCOME: ${{ steps.microstructure_attempt1.outcome }}
+          MICRO_ATTEMPT2_OUTCOME: ${{ steps.microstructure_attempt2.outcome }}
         run: |
           python - <<'PY'
           import hashlib, json, os
@@ -88,23 +100,27 @@ jobs:
               "microstructure_raw_output/raw_order_events.csv.gz",
               "microstructure_raw_output/collection_coverage.json",
           ]
-          missing = [name for name in required if not Path(name).is_file() or Path(name).stat().st_size == 0]
-          if missing:
-              raise SystemExit(f"Raw dataset package is missing required files: {missing}")
-          discovery = json.loads(Path(required[0]).read_text())
-          analytics = json.loads(Path("four_group_event_output/four_group_coverage.json").read_text())
-          micro = json.loads(Path("microstructure_raw_output/collection_coverage.json").read_text())
-          if analytics.get("collection_status") != "complete":
-              raise SystemExit("Four-group analytics coverage is incomplete")
-          if micro.get("status") != "complete":
-              raise SystemExit("Microstructure coverage is incomplete")
-          if not micro.get("btc_5m_context_collected_for_every_event_window"):
-              raise SystemExit("BTC context is incomplete")
+          missing_files = [name for name in required if not Path(name).is_file() or Path(name).stat().st_size == 0]
+          def read_json(path):
+              p = Path(path)
+              return json.loads(p.read_text(encoding="utf-8")) if p.is_file() and p.stat().st_size else {}
+          discovery = read_json("research_output/walk_forward_report.json")
+          analytics = read_json("four_group_event_output/four_group_coverage.json")
+          micro = read_json("microstructure_raw_output/collection_coverage.json")
           events = discovery.get("event_windows") or []
-          if len(events) != analytics.get("event_count") or len(events) != micro.get("event_windows"):
-              raise SystemExit("Discovery, analytics and microstructure event counts do not match")
-          if micro.get("rows", {}).get("raw_executions", 0) <= 0 or micro.get("rows", {}).get("raw_order_events", 0) <= 0:
-              raise SystemExit("Individual trade or order-event history is empty")
+          analytics_complete = analytics.get("collection_status") == "complete"
+          micro_complete = micro.get("status") == "complete"
+          event_counts_match = (
+              len(events) == analytics.get("event_count") == micro.get("event_windows")
+              if events and analytics and micro else False
+          )
+          trade_rows = micro.get("rows", {}).get("raw_executions", 0)
+          order_rows = micro.get("rows", {}).get("raw_order_events", 0)
+          core_complete = (
+              not missing_files and analytics_complete and micro_complete
+              and micro.get("btc_5m_context_collected_for_every_event_window", False)
+              and event_counts_match and trade_rows > 0 and order_rows > 0
+          )
           def sha256_file(path):
               digest = hashlib.sha256()
               with path.open("rb") as handle:
@@ -113,24 +129,51 @@ jobs:
               return digest.hexdigest()
           files = []
           for root in roots:
-              for item in sorted(root.rglob("*")):
-                  if item.is_file() and item.name != "raw_dataset_manifest.json":
-                      files.append({"path": str(item), "bytes": item.stat().st_size,
-                                    "sha256": sha256_file(item)})
+              if root.exists():
+                  for item in sorted(root.rglob("*")):
+                      if item.is_file() and item.name != "raw_dataset_manifest.json":
+                          files.append({"path": str(item), "bytes": item.stat().st_size,
+                                        "sha256": sha256_file(item)})
           manifest = {
-              "schema_version": 1, "github_run_id": os.getenv("GITHUB_RUN_ID"),
+              "schema_version": 2, "github_run_id": os.getenv("GITHUB_RUN_ID"),
               "git_commit": os.getenv("GITHUB_SHA"), "timezone": "Asia/Tehran",
+              "collection_status": "complete" if core_complete else "partial",
               "daily_event_threshold_pct": discovery.get("daily_event_threshold_pct"),
-              "event_count": len(events), "case_count": analytics.get("case_count"),
+              "event_count": len(events),
+              "case_count": analytics.get("case_count"),
               "control_count": analytics.get("control_count"),
+              "stage_outcomes": {
+                  "discovery": os.getenv("DISCOVERY_OUTCOME"),
+                  "analytics_attempt_1": os.getenv("ANALYTICS_OUTCOME"),
+                  "analytics_attempt_2": os.getenv("ANALYTICS_RETRY_OUTCOME"),
+                  "microstructure_attempt_1": os.getenv("MICRO_ATTEMPT1_OUTCOME"),
+                  "microstructure_attempt_2": os.getenv("MICRO_ATTEMPT2_OUTCOME"),
+              },
+              "missing_required_files": missing_files,
+              "analytics_coverage_status": analytics.get("collection_status"),
+              "microstructure_coverage_status": micro.get("status"),
+              "events_with_missing_core_metrics": analytics.get("events_with_missing_core_metrics", {}),
+              "btc_context_missing_core_metrics": analytics.get("btc_context_missing_core_metrics", {}),
+              "microstructure_symbol_errors": {
+                  k: v for k, v in (micro.get("symbol_coverage") or {}).items()
+                  if v.get("error") or v.get("failed_chunks") or v.get("execution_truncated")
+                  or v.get("order_truncated") or v.get("open_interest_error")
+              },
               "predictor_window": "48h warm-up + 1h pre-move context + 0.5%-to-5% move",
               "forward_outcome_window": "12h 5m OHLCV after first 5% touch",
               "analysis_performed": False, "weights_or_scores_applied": False,
               "files": files,
           }
-          Path("research_output/raw_dataset_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-          print(json.dumps({"events": len(events), "cases": manifest["case_count"],
-                            "controls": manifest["control_count"], "files": len(files)}, indent=2))
+          Path("research_output").mkdir(parents=True, exist_ok=True)
+          Path("research_output/raw_dataset_manifest.json").write_text(
+              json.dumps(manifest, indent=2), encoding="utf-8"
+          )
+          print(json.dumps({
+              "collection_status": manifest["collection_status"],
+              "events": len(events), "missing_files": missing_files,
+              "analytics_complete": analytics_complete, "microstructure_complete": micro_complete,
+              "file_count": len(files)
+          }, indent=2))
           PY
       - name: Upload discovery manifest, raw datasets, and coverage reports
         if: always()
@@ -147,9 +190,16 @@ jobs:
         if: always()
         run: |
           test "${{ steps.discovery.outcome }}" = "success"
-          test "${{ steps.analytics.outcome }}" = "success"
+          test "${{ steps.analytics.outcome == 'success' || steps.analytics_attempt2.outcome == 'success' }}" = "true"
           test "${{ steps.microstructure_attempt1.outcome == 'success' || steps.microstructure_attempt2.outcome == 'success' }}" = "true"
           test "${{ steps.package.outcome }}" = "success"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          manifest = json.loads(Path("research_output/raw_dataset_manifest.json").read_text())
+          if manifest.get("collection_status") != "complete":
+              raise SystemExit("Raw collection remains partial; see raw_dataset_manifest.json and coverage files")
+          PY
           python - <<'PY'
           import json
           from pathlib import Path
