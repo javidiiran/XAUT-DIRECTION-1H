@@ -95,3 +95,40 @@ def test_live_progress_snapshot_is_written_and_logged(monkeypatch, tmp_path, cap
     assert stored["updated_at_utc"]
     assert "LIVE_PROGRESS" in output
     assert snapshot == stored
+
+
+def test_execution_validator_checks_checkpoint_coverage_and_event_timestamps(monkeypatch, tmp_path):
+    import json
+
+    monkeypatch.setattr(events, "OUT", tmp_path)
+    event = {
+        "event_id": "audit-event", "symbol": "PF_A", "fetch_start_ms": 100,
+        "window_start_ms": 110, "move_start_ms": 120,
+        "window_end_ms": 190, "fetch_end_ms": 200,
+    }
+    signature = events._event_signature(event, None)
+    payload = {
+        "signature": signature,
+        "complete": True,
+        "coverage": {
+            "coin_analytics_complete": True,
+            "btc_analytics_complete": True,
+            "microstructure_complete": True,
+            "btc_ohlcv_complete": True,
+        },
+        "analytics": {kind: {"150": {"value": 1}} for kind in events.analytics.ANALYTICS_TYPES},
+        "btc_analytics": {},
+        "microstructure": {"raw_trades": [[150]], "raw_orders": [[160]]},
+        "btc_ohlcv": {"rows": []},
+    }
+    events.save_checkpoint(events.event_checkpoint_path(event["event_id"]), payload)
+
+    valid = events.validate_event_collection([event], {event["event_id"]: payload}, {}, None)
+    assert valid["passed"] is True
+    assert valid["events_passed"] == 1
+
+    payload["analytics"][events.analytics.ANALYTICS_TYPES[0]] = {"250": {"value": 1}}
+    invalid = events.validate_event_collection([event], {event["event_id"]: payload}, {}, None)
+    assert invalid["passed"] is False
+    assert any("timestamp_out_of_event_window" in issue
+               for issue in invalid["events"][event["event_id"]]["issues"])
