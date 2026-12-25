@@ -771,7 +771,8 @@ def compare_pre_move_features(cases,controls,replay):
                         "effect_not_estimable" if effect is None else "research_candidate"}
                 stage_rows.append(row)
             ranked=sorted([x for x in stage_rows if x["research_status"] in
-                          ("research_candidate","exploratory_small_sample")],
+                          ("research_candidate","exploratory_small_sample")
+                          and isinstance(x["robust_effect_size"],(int,float))],
                           key=lambda x:abs(x["robust_effect_size"]),reverse=True)
             for rank,row in enumerate(ranked,1):row["candidate_rank"]=rank
             output.extend(stage_rows)
