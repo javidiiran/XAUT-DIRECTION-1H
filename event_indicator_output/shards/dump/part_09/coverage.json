@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 20,
   "events_with_valid_two_snapshot_windows": 20,
   "events_with_two_snapshots_completed": 1,
@@ -8,26 +8,10 @@
   "records_total": 40,
   "records_remaining": 38,
   "persisted_event_files": 1,
-  "last_updated_utc": "2026-12-25T22:13:26.707142+00:00",
-  "current_event_id": "2026-12-05|PF_BICOUSD|down|1796421600000",
-  "current_event_symbol": "PF_BICOUSD",
-  "active_events": [
-    {
-      "event_id": "2026-12-05|PF_CATIUSD|down|1796425200000",
-      "symbol": "PF_CATIUSD",
-      "direction": "down"
-    },
-    {
-      "event_id": "2026-12-05|PF_BOMEUSD|down|1796421600000",
-      "symbol": "PF_BOMEUSD",
-      "direction": "down"
-    },
-    {
-      "event_id": "2026-12-05|PF_BICOUSD|down|1796421600000",
-      "symbol": "PF_BICOUSD",
-      "direction": "down"
-    }
-  ],
+  "last_updated_utc": "2026-12-25T22:13:27.997346+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
   "events_remaining": 19,
   "events_with_windows_downloaded": 1,
   "symbols_total": 20,
@@ -146,7 +130,8 @@
         "vpin": 2,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     },
     "2026-12-05|PF_BOMEUSD|down|1796421600000": {
       "status": "queued_for_fetch",
