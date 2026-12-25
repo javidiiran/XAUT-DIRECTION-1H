@@ -327,18 +327,20 @@ def main():
 
     # Pass 2: 5m candles are fetched only for candidate and matched-control
     # symbol-days, with enough lead-in to guarantee a 48h warm-up.
-    selected_days = set()
-    for row in cases:
-        selected_days.add((row["symbol"], row["tehran_date"]))
-    for row in controls:
-        selected_days.add((row["symbol"], row["tehran_date"]))
+    selected_days = {(row["symbol"], row["tehran_date"]) for row in cases}
     windows_by_symbol = defaultdict(list)
-    for symbol, day in selected_days:
-        day_start, day_end = tehran_day_bounds(day)
-        windows_by_symbol[symbol].append((day_start - 74 * HOUR_MS, day_end + POST_MOVE_MS))
+    for case in cases:
+        day_start, _ = tehran_day_bounds(case["tehran_date"])
+        # The 1h threshold-crossing candle is already >=15%; therefore the
+        # first 0.5%, 2%, and 5% touches must occur no later than its close.
+        # Fetch only through that hour, plus a conservative 50h lead-in.
+        windows_by_symbol[case["symbol"]].append((
+            day_start - 50 * HOUR_MS,
+            int(case["event_time_ms"]) + HOUR_MS,
+        ))
     print(
-        f"Pass 2/2: targeted 5m windows for {len(selected_days)} symbol-days "
-        f"across {len(windows_by_symbol)} symbols",
+        f"Pass 2/2: targeted 5m windows for {len(selected_days)} case symbol-days "
+        f"across {len(windows_by_symbol)} case symbols; controls need no discovery candles",
         flush=True,
     )
 
@@ -439,7 +441,7 @@ def main():
             "tradeable_contracts": len(contracts),
             "hourly_histories_downloaded": len(hourly),
             "targeted_5m_symbols": len(five_minute),
-            "targeted_5m_symbol_days": len(selected_days),
+            "targeted_5m_case_symbol_days": len(selected_days),
         },
         "daily_all_up_cases": ups,
         "daily_all_down_cases": downs,
