@@ -1,26 +1,26 @@
 {
   "status": "running",
-  "phase": "event_fetch_completed_processing",
+  "phase": "writing_event_checkpoints",
   "qualifying_events_total": 27,
   "events_with_valid_two_snapshot_windows": 27,
-  "events_with_two_snapshots_completed": 12,
-  "records_completed": 24,
+  "events_with_two_snapshots_completed": 13,
+  "records_completed": 26,
   "records_total": 54,
-  "records_remaining": 30,
-  "persisted_event_files": 12,
-  "last_updated_utc": "2026-12-25T22:02:03.761135+00:00",
+  "records_remaining": 28,
+  "persisted_event_files": 13,
+  "last_updated_utc": "2026-12-25T22:02:05.039652+00:00",
   "current_event_id": "2026-12-11|PF_IOTXUSD|down|1797001200000",
   "current_event_symbol": "PF_IOTXUSD",
   "active_events": [],
-  "events_remaining": 15,
-  "events_with_windows_downloaded": 12,
+  "events_remaining": 14,
+  "events_with_windows_downloaded": 13,
   "symbols_total": 23,
-  "symbols_fetched": 12,
-  "progress_percent": 44.44,
+  "symbols_fetched": 13,
+  "progress_percent": 48.15,
   "pump_events_over_15pct": 0,
   "dump_events_over_15pct": 27,
   "pump_events_with_two_snapshots": 0,
-  "dump_events_with_two_snapshots": 12,
+  "dump_events_with_two_snapshots": 13,
   "snapshots_per_event": 2,
   "indicator_count": 10,
   "indicator_names": [
@@ -1084,12 +1084,64 @@
       "attempts_used": 1
     },
     "2026-12-11|PF_IOTXUSD|down|1797001200000": {
-      "status": "fetch_completed_processing",
+      "status": "complete",
+      "source": "new_collection",
       "symbol": "PF_IOTXUSD",
-      "direction": "down",
-      "snapshots": 0,
-      "attempt": 0,
-      "attempts_limit": 5
+      "snapshots": 2,
+      "baseline_actual_timestamp_ms": 1796911800000,
+      "three_pct_actual_timestamp_ms": 1796947800000,
+      "timestamp_offsets_ms": [
+        0,
+        0
+      ],
+      "fetch_pages": [
+        {
+          "window_start_ms": 1796875500000,
+          "window_end_ms": 1796947800000,
+          "candle_status": "ok",
+          "candle_fetch_details": [
+            {
+              "window_start_ms": 1796875500000,
+              "window_end_ms": 1796947800000,
+              "status": "ok"
+            }
+          ],
+          "trade_pages": 1,
+          "order_pages": 100,
+          "trade_truncated": false,
+          "order_truncated": true,
+          "trade_status": "ok",
+          "order_status": "ok",
+          "trade_seconds": 0.28,
+          "order_seconds": 60.84,
+          "open_interest_status": "empty_response"
+        }
+      ],
+      "indicator_names": [
+        "large_trade_volume",
+        "cvd",
+        "order_book_imbalance",
+        "liquidity_pulling",
+        "buy_sell_volume_ratio",
+        "trade_count_delta",
+        "rvol",
+        "open_interest_delta",
+        "vpin",
+        "atr_expansion"
+      ],
+      "indicators_with_missing_values": {
+        "large_trade_volume": 2,
+        "cvd": 2,
+        "order_book_imbalance": 2,
+        "liquidity_pulling": 2,
+        "buy_sell_volume_ratio": 2,
+        "trade_count_delta": 2,
+        "rvol": 0,
+        "open_interest_delta": 2,
+        "vpin": 2,
+        "atr_expansion": 0
+      },
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
     },
     "2026-12-05|PF_MOVRUSD|down|1796421600000": {
       "status": "queued_for_fetch",
