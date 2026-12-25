@@ -377,28 +377,58 @@ def main():
                 except Exception as exc:
                     candle_states.append({"window_start_ms":left*1000,"window_end_ms":right*1000,
                                           "status":f"{type(exc).__name__}: {exc}"})
+            def fetch_trade_feed(left,right):
+                started=time.monotonic()
+                result,meta=core.fetch_executions(client,symbol,left,right)
+                return "trades",left,right,result,meta,round(time.monotonic()-started,2)
+
+            def fetch_order_feed(left,right):
+                started=time.monotonic()
+                result,meta=core.fetch_order_events(client,symbol,left,right)
+                return "orders",left,right,result,meta,round(time.monotonic()-started,2)
+
+            # The two measurement windows are the only windows requested.
+            # Within each window, executions and order events are independent
+            # endpoints: fetch them concurrently without increasing the
+            # repository-wide request concurrency.
             for left,right in merge_windows(windows):
                 state={"window_start_ms":left,"window_end_ms":right,
-                       "candle_status":"ok" if candles else "unavailable", 
+                       "candle_status":"ok" if candles else "unavailable",
                        "candle_fetch_details":candle_states,
                        "trade_pages":0,"order_pages":0,
                        "trade_truncated":False,"order_truncated":False,
                        "trade_status":"not_requested","order_status":"not_requested",
+                       "trade_seconds":None,"order_seconds":None,
                        "open_interest_status":"unavailable"}
-                try:
-                    t,ts=core.fetch_executions(client,symbol,left,right)
-                    trades.extend(t)
-                    state.update({"trade_pages":ts["pages"],"trade_truncated":ts["truncated"],
-                                  "trade_status":"ok" if t else "empty_response"})
-                except Exception as exc:
-                    state["trade_status"]=f"{type(exc).__name__}: {exc}"
-                try:
-                    o,os=core.fetch_order_events(client,symbol,left,right)
-                    orders.extend(o)
-                    state.update({"order_pages":os["pages"],"order_truncated":os["truncated"],
-                                  "order_status":"ok" if o else "empty_response"})
-                except Exception as exc:
-                    state["order_status"]=f"{type(exc).__name__}: {exc}"
+                with ThreadPoolExecutor(max_workers=2) as feed_pool:
+                    futures=[feed_pool.submit(fetch_trade_feed,left,right),
+                             feed_pool.submit(fetch_order_feed,left,right)]
+                    for future in as_completed(futures):
+                        try:
+                            kind,feed_left,feed_right,result,meta,elapsed=future.result()
+                            if kind=="trades":
+                                trades.extend(result)
+                                state.update({"trade_pages":meta["pages"],
+                                  "trade_truncated":meta["truncated"],
+                                  "trade_status":"ok" if result else "empty_response",
+                                  "trade_seconds":elapsed})
+                            else:
+                                orders.extend(result)
+                                state.update({"order_pages":meta["pages"],
+                                  "order_truncated":meta["truncated"],
+                                  "order_status":"ok" if result else "empty_response",
+                                  "order_seconds":elapsed})
+                            print(f"FEED_PROGRESS symbol={symbol} window_start_ms={feed_left} "
+                                  f"feed={kind} pages={meta['pages']} records={len(result)} "
+                                  f"seconds={elapsed} truncated={meta['truncated']}",flush=True)
+                        except Exception as exc:
+                            # A failed feed is isolated: the other feed and all
+                            # candle-derived indicators remain available.
+                            failed_kind="trades" if future is futures[0] else "orders"
+                            state[f"{'trade' if failed_kind=='trades' else 'order'}_status"]=(
+                                f"{type(exc).__name__}: {exc}")
+                            print(f"FEED_ERROR symbol={symbol} window_start_ms={left} "
+                                  f"feed={failed_kind} error={type(exc).__name__}: {exc}",flush=True)
                 try:
                     url=f"{core.CHARTS}/analytics/{symbol}/open-interest"
                     payload=core.request_json(client,url,{
@@ -419,6 +449,7 @@ def main():
                 except Exception as exc:
                     state["open_interest_status"]=f"{type(exc).__name__}: {exc}"
                 states.append(state)
+                time.sleep(.03)
                 time.sleep(.03)
         # Empty candle history is a missing source for candle-derived indicators,
         # not a reason to discard the coin or the other independently fetched feeds.
@@ -524,7 +555,7 @@ def main():
     if pending:
         # Retry each failed event independently up to five times.
         # Successful event checkpoints are retained while other events retry.
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             future_events={pool.submit(fetch,e["symbol"],targets[str(e["event_id"])][2]):e
                            for e in pending}
             done=0
