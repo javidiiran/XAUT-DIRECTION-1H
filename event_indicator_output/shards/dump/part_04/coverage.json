@@ -1,14 +1,14 @@
 {
   "status": "running",
-  "phase": "event_fetch_completed_processing",
+  "phase": "writing_event_checkpoints",
   "qualifying_events_total": 15,
   "events_with_valid_two_snapshot_windows": 15,
-  "events_with_two_snapshots_completed": 6,
-  "records_completed": 12,
+  "events_with_two_snapshots_completed": 7,
+  "records_completed": 14,
   "records_total": 30,
-  "records_remaining": 18,
-  "persisted_event_files": 6,
-  "last_updated_utc": "2026-12-25T21:19:33.081670+00:00",
+  "records_remaining": 16,
+  "persisted_event_files": 7,
+  "last_updated_utc": "2026-12-25T21:19:34.524925+00:00",
   "current_event_id": "2026-12-14|PF_MOVRUSD|down|1797206400000",
   "current_event_symbol": "PF_MOVRUSD",
   "active_events": [
@@ -28,15 +28,15 @@
       "direction": "down"
     }
   ],
-  "events_remaining": 9,
-  "events_with_windows_downloaded": 6,
+  "events_remaining": 8,
+  "events_with_windows_downloaded": 7,
   "symbols_total": 12,
-  "symbols_fetched": 6,
-  "progress_percent": 40.0,
+  "symbols_fetched": 7,
+  "progress_percent": 46.67,
   "pump_events_over_15pct": 0,
   "dump_events_over_15pct": 15,
   "pump_events_with_two_snapshots": 0,
-  "dump_events_with_two_snapshots": 6,
+  "dump_events_with_two_snapshots": 7,
   "snapshots_per_event": 2,
   "indicator_count": 10,
   "indicator_names": [
@@ -579,12 +579,95 @@
       "attempts_used": 1
     },
     "2026-12-14|PF_MOVRUSD|down|1797206400000": {
-      "status": "fetch_completed_processing",
+      "status": "complete",
+      "source": "new_collection",
       "symbol": "PF_MOVRUSD",
-      "direction": "down",
-      "snapshots": 0,
-      "attempt": 0,
-      "attempts_limit": 5
+      "snapshots": 2,
+      "baseline_actual_timestamp_ms": 1797160500000,
+      "three_pct_actual_timestamp_ms": 1797199200000,
+      "timestamp_offsets_ms": [
+        0,
+        0
+      ],
+      "fetch_pages": [
+        {
+          "window_start_ms": 1797124200000,
+          "window_end_ms": 1797160500000,
+          "candle_status": "ok",
+          "candle_fetch_details": [
+            {
+              "window_start_ms": 1797124200000,
+              "window_end_ms": 1797160500000,
+              "status": "ok"
+            },
+            {
+              "window_start_ms": 1797162900000,
+              "window_end_ms": 1797199200000,
+              "status": "ok"
+            }
+          ],
+          "trade_pages": 1,
+          "order_pages": 100,
+          "trade_truncated": false,
+          "order_truncated": true,
+          "trade_status": "ok",
+          "order_status": "ok",
+          "trade_seconds": 0.19,
+          "order_seconds": 133.45,
+          "open_interest_status": "empty_response"
+        },
+        {
+          "window_start_ms": 1797162900000,
+          "window_end_ms": 1797199200000,
+          "candle_status": "ok",
+          "candle_fetch_details": [
+            {
+              "window_start_ms": 1797124200000,
+              "window_end_ms": 1797160500000,
+              "status": "ok"
+            },
+            {
+              "window_start_ms": 1797162900000,
+              "window_end_ms": 1797199200000,
+              "status": "ok"
+            }
+          ],
+          "trade_pages": 1,
+          "order_pages": 100,
+          "trade_truncated": false,
+          "order_truncated": true,
+          "trade_status": "ok",
+          "order_status": "ok",
+          "trade_seconds": 0.35,
+          "order_seconds": 129.1,
+          "open_interest_status": "empty_response"
+        }
+      ],
+      "indicator_names": [
+        "large_trade_volume",
+        "cvd",
+        "order_book_imbalance",
+        "liquidity_pulling",
+        "buy_sell_volume_ratio",
+        "trade_count_delta",
+        "rvol",
+        "open_interest_delta",
+        "vpin",
+        "atr_expansion"
+      ],
+      "indicators_with_missing_values": {
+        "large_trade_volume": 0,
+        "cvd": 0,
+        "order_book_imbalance": 2,
+        "liquidity_pulling": 2,
+        "buy_sell_volume_ratio": 0,
+        "trade_count_delta": 0,
+        "rvol": 0,
+        "open_interest_delta": 2,
+        "vpin": 0,
+        "atr_expansion": 0
+      },
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
     },
     "2026-12-07|PF_SNDKUSD|down|1796652000000": {
       "status": "queued_for_fetch",
