@@ -582,6 +582,247 @@ def prepare_shared_btc_checkpoints(events, btc_symbol):
         ),
     }
 
+
+def _shared_metric_path(symbol, kind, left, right):
+    safe = _safe_id(symbol)
+    return OUT / "checkpoints" / "shared_coin" / safe / kind / f"{left}_{right}.json.gz"
+
+
+def _load_shared_metric(path, signature):
+    return load_checkpoint(path, signature)
+
+
+def _save_shared_metric(path, signature, symbol, kind, left, right, values, status):
+    save_checkpoint(path, {
+        "signature": signature, "symbol": symbol, "metric": kind,
+        "start_ms": left, "end_ms": right,
+        "values": {str(ts): value for ts, value in values.items()},
+        "status": status,
+    })
+
+
+def prepare_shared_coin_and_micro_checkpoints(events, btc_symbol, max_workers=4):
+    """Collect coin analytics and microstructure once per symbol over merged windows.
+
+    Source observations are checkpointed at shared symbol/range level, then
+    fanned into the existing event-isolated checkpoints with exact event bounds.
+    """
+    by_symbol = {}
+    for event in events:
+        by_symbol.setdefault(event["symbol"], []).append(event)
+
+    summary = {
+        "symbols": len(by_symbol), "analytics_ranges_fetched": 0,
+        "analytics_ranges_reused": 0, "analytics_pages": 0,
+        "microstructure_symbols_collected": 0, "microstructure_partition_hits": 0,
+        "microstructure_partitions": 0, "errors": [],
+    }
+
+    def process_symbol(symbol, symbol_events):
+        local = {
+            "symbol": symbol, "analytics_ranges_fetched": 0,
+            "analytics_ranges_reused": 0, "analytics_pages": 0,
+            "microstructure_symbols_collected": 0,
+            "microstructure_partition_hits": 0, "microstructure_partitions": 0,
+            "errors": [],
+        }
+        prepared = {}
+        for event in symbol_events:
+            sig = _event_signature(event, btc_symbol)
+            cached = load_checkpoint(event_checkpoint_path(event["event_id"]), sig) or {
+                "signature": sig, "event_id": event["event_id"], "symbol": symbol,
+                "analytics": {}, "analytics_status": {}, "btc_analytics": {},
+                "btc_analytics_status": {}, "microstructure": None, "btc_ohlcv": None,
+            }
+            prepared[event["event_id"]] = cached
+
+        # A given symbol/metric/range is fetched once, regardless of how many
+        # event windows overlap it. Existing event checkpoints are never overwritten.
+        with httpx.Client(timeout=30, headers=analytics.HEADERS) as client:
+            for kind in analytics.ANALYTICS_TYPES:
+                missing = [
+                    event for event in symbol_events
+                    if not (
+                        prepared[event["event_id"]].get("analytics", {}).get(kind)
+                        and prepared[event["event_id"]].get("analytics_status", {}).get(kind, {}).get("error") is None
+                        and not prepared[event["event_id"]].get("analytics_status", {}).get(kind, {}).get("truncated")
+                    )
+                ]
+                ranges = analytics.merge_windows([
+                    (int(event["fetch_start_ms"]), int(event["window_end_ms"]))
+                    for event in missing
+                ])
+                range_values = {}
+                for left, right in ranges:
+                    signature = hashlib.sha256(json.dumps({
+                        "version": 1, "symbol": symbol, "metric": kind,
+                        "start_ms": left, "end_ms": right,
+                    }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                    path = _shared_metric_path(symbol, kind, left, right)
+                    checkpoint = _load_shared_metric(path, signature)
+                    if checkpoint and checkpoint.get("status", {}).get("error") is None and not checkpoint.get("status", {}).get("truncated"):
+                        values = {int(ts): value for ts, value in checkpoint.get("values", {}).items()}
+                        status = checkpoint["status"]
+                        local["analytics_ranges_reused"] += 1
+                    else:
+                        try:
+                            values, status = analytics.fetch_analytics_series(
+                                client, symbol, kind, left, right
+                            )
+                            if kind == "funding" and not values:
+                                raise RuntimeError("funding endpoint returned no points")
+                            status = {**status, "error": None, "source": "charts-analytics"}
+                        except Exception as exc:
+                            if kind == "funding":
+                                try:
+                                    payload = analytics.request_json(
+                                        client,
+                                        "https://futures.kraken.com/derivatives/api/v3/historical-funding-rates",
+                                        {"symbol": symbol},
+                                    )
+                                    values = analytics.unpack_funding_history(payload, left, right)
+                                    if values:
+                                        status = {"pages": 1, "points": len(values),
+                                                  "truncated": False, "error": None,
+                                                  "source": "historical-funding-rates-fallback"}
+                                    else:
+                                        raise RuntimeError("funding fallback returned no points")
+                                except Exception as fallback_exc:
+                                    exc = RuntimeError(f"{exc}; funding fallback: {fallback_exc}")
+                                    values = {}
+                                    status = {"pages": 0, "points": 0, "truncated": False,
+                                              "error": f"{type(exc).__name__}: {exc}",
+                                              "source": "charts-analytics"}
+                            else:
+                                values = {}
+                                status = {"pages": 0, "points": 0, "truncated": False,
+                                          "error": f"{type(exc).__name__}: {exc}",
+                                          "source": "charts-analytics"}
+                        _save_shared_metric(path, signature, symbol, kind, left, right, values, status)
+                        local["analytics_ranges_fetched"] += 1
+                    local["analytics_pages"] += int(status.get("pages", 0))
+                    range_values.update({int(ts): value for ts, value in values.items()})
+                for event in missing:
+                    left, right = int(event["fetch_start_ms"]), int(event["window_end_ms"])
+                    selected = {str(ts): value for ts, value in range_values.items() if left <= ts <= right}
+                    # If the shared fetch had an error, retain it on each dependent event.
+                    event_errors = []
+                    for a, b in ranges:
+                        if max(a, left) < min(b, right):
+                            p = _shared_metric_path(symbol, kind, a, b)
+                            cached_range = None
+                            try:
+                                with gzip.open(p, "rt", encoding="utf-8") as handle:
+                                    cached_range = json.load(handle)
+                            except (OSError, ValueError, TypeError):
+                                pass
+                            if cached_range and cached_range.get("status", {}).get("error"):
+                                event_errors.append(cached_range["status"]["error"])
+                    status = {
+                        "pages": sum(1 for _ in selected), "points": len(selected),
+                        "truncated": False, "error": "; ".join(event_errors) if event_errors else None,
+                        "source": "shared-symbol-range",
+                    }
+                    item = prepared[event["event_id"]]
+                    item.setdefault("analytics", {})[kind] = selected
+                    item.setdefault("analytics_status", {})[kind] = status
+                    save_checkpoint(event_checkpoint_path(event["event_id"]), item)
+
+        # One grouped microstructure collection per coin; its internal 24h
+        # partition checkpoints support restart and retry without full recollection.
+        needing_micro = [
+            event for event in symbol_events
+            if prepared[event["event_id"]].get("microstructure") is None
+            or prepared[event["event_id"]]["microstructure"].get("status", {}).get("partitions_failed", 0) > 0
+        ]
+        if needing_micro:
+            candle_windows = analytics.merge_windows([
+                (int(e["fetch_start_ms"]), int(e["fetch_end_ms"])) for e in needing_micro
+            ])
+            trade_windows = analytics.merge_windows([
+                (int(e["window_start_ms"]), int(e["window_end_ms"])) for e in needing_micro
+            ])
+            oi_windows = analytics.merge_windows([
+                (int(e["fetch_start_ms"]), int(e["window_end_ms"])) for e in needing_micro
+            ])
+            shared_root = OUT / "checkpoints" / "shared_micro"
+            try:
+                result = micro._fetch_symbol_with_checkpoint(
+                    symbol, candle_windows, trade_windows, oi_windows,
+                    checkpoint_root=shared_root,
+                )
+                _, candles, trades, orders, shared_status, raw_trades, raw_orders = result
+                oi = shared_status.get("_oi_series", {})
+                local["microstructure_symbols_collected"] += 1
+                local["microstructure_partition_hits"] += int(shared_status.get("checkpoint_hits", 0))
+                local["microstructure_partitions"] += int(shared_status.get("partitions_total", 0))
+                for event in needing_micro:
+                    eid = event["event_id"]
+                    left, right = int(event["fetch_start_ms"]), int(event["fetch_end_ms"])
+                    trade_left, trade_right = int(event["window_start_ms"]), int(event["window_end_ms"])
+                    event_candles = [row for row in candles if left <= int(row["time"]) <= right]
+                    event_trades = {str(ts): value for ts, value in trades.items()
+                                    if trade_left <= int(ts) <= trade_right}
+                    event_orders = {str(ts): value for ts, value in orders.items()
+                                    if trade_left <= int(ts) <= trade_right}
+                    event_oi = {str(ts): value for ts, value in oi.items()
+                                if left <= int(ts) <= trade_right}
+                    event_raw_trades = [row for row in raw_trades
+                                        if trade_left <= int(row[0]) <= trade_right]
+                    event_raw_orders = [row for row in raw_orders
+                                        if trade_left <= int(row[0]) <= trade_right]
+                    gaps = sum(1 for a, b in zip(event_candles, event_candles[1:])
+                               if int(b["time"]) - int(a["time"]) > micro.BAR_MS)
+                    event_status = {
+                        **{k: v for k, v in shared_status.items() if k != "_oi_series"},
+                        "candle_gaps_over_5m": gaps,
+                        "partitions_failed": int(shared_status.get("partitions_failed", 0)),
+                        "open_interest_error": shared_status.get("open_interest_error"),
+                        "open_interest_more": shared_status.get("open_interest_more", False),
+                        "execution_truncated": shared_status.get("execution_truncated", False),
+                        "order_truncated": shared_status.get("order_truncated", False),
+                    }
+                    item = prepared[eid]
+                    item["microstructure"] = {
+                        "candles": event_candles, "trades": event_trades,
+                        "orders": event_orders, "oi": event_oi,
+                        "status": event_status, "raw_trades": event_raw_trades,
+                        "raw_orders": event_raw_orders,
+                    }
+                    save_checkpoint(event_checkpoint_path(eid), item)
+            except Exception as exc:
+                local["errors"].append(f"microstructure: {type(exc).__name__}: {exc}")
+                for event in needing_micro:
+                    item = prepared[event["event_id"]]
+                    item["microstructure"] = {
+                        "candles": [], "trades": {}, "orders": {}, "oi": {},
+                        "raw_trades": [], "raw_orders": [],
+                        "status": {"partitions_failed": 1, "error": f"{type(exc).__name__}: {exc}"},
+                    }
+                    save_checkpoint(event_checkpoint_path(event["event_id"]), item)
+
+        print("SHARED_SYMBOL_SUMMARY " + json.dumps(local, separators=(",", ":")), flush=True)
+        return local
+
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, 4))) as pool:
+        futures = [pool.submit(process_symbol, symbol, items) for symbol, items in by_symbol.items()]
+        for future in as_completed(futures):
+            try:
+                item = future.result()
+                for key in ("analytics_ranges_fetched", "analytics_ranges_reused",
+                            "analytics_pages", "microstructure_symbols_collected",
+                            "microstructure_partition_hits", "microstructure_partitions"):
+                    summary[key] += item[key]
+                summary["errors"].extend(item["errors"])
+            except Exception as exc:
+                summary["errors"].append(f"{type(exc).__name__}: {exc}")
+    summary["analytics_requests_avoided"] = max(
+        0, len(events) * len(analytics.ANALYTICS_TYPES) - summary["analytics_ranges_fetched"]
+    )
+    print("SHARED_COLLECTION_SUMMARY " + json.dumps(summary, separators=(",", ":")), flush=True)
+    return summary
+
+
 def collect_events_two_pass(events, btc_symbol, max_workers=4, collector_fn=None):
     """Finish a first attempt for every event before retrying incomplete events.
 
@@ -654,6 +895,8 @@ def main():
         if missing:
             raise RuntimeError(f"Event {event.get('event_id')} missing fields: {missing}")
 
+    shared_symbol_summary = prepare_shared_coin_and_micro_checkpoints(events, btc_symbol)
+    print("SHARED_SYMBOL_COLLECTION " + json.dumps(shared_symbol_summary, separators=(",", ":")), flush=True)
     shared_btc_summary = prepare_shared_btc_checkpoints(events, btc_symbol)
     print("SHARED_BTC_SUMMARY " + json.dumps(shared_btc_summary, separators=(",", ":")), flush=True)
     results, errors, deferred = collect_events_two_pass(events, btc_symbol)
