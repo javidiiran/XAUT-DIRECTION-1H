@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 12,
   "events_with_valid_two_snapshot_windows": 12,
   "events_with_two_snapshots_completed": 3,
@@ -8,10 +8,26 @@
   "records_total": 24,
   "records_remaining": 18,
   "persisted_event_files": 3,
-  "last_updated_utc": "2026-12-25T20:44:49.481645+00:00",
+  "last_updated_utc": "2026-12-25T20:45:20.761289+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-05|PF_COOKIEUSD|down|1796421600000",
+      "symbol": "PF_COOKIEUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_LTCUSD|down|1796421600000",
+      "symbol": "PF_LTCUSD",
+      "direction": "down"
+    },
+    {
+      "event_id": "2026-12-05|PF_GALAUSD|down|1796421600000",
+      "symbol": "PF_GALAUSD",
+      "direction": "down"
+    }
+  ],
   "events_remaining": 9,
   "events_with_windows_downloaded": 3,
   "symbols_total": 11,
