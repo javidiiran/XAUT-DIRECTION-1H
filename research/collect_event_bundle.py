@@ -339,6 +339,8 @@ def collect_events_two_pass(events, btc_symbol, max_workers=4, collector_fn=None
     deferred = []
 
     def run_pass(batch, pass_name):
+        pass_finished = 0
+        pass_complete = 0
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             futures = {pool.submit(worker, event, btc_symbol): event for event in batch}
             for future in as_completed(futures):
@@ -348,6 +350,8 @@ def collect_events_two_pass(events, btc_symbol, max_workers=4, collector_fn=None
                     payload = future.result()
                     results[event_id] = payload
                     errors.pop(event_id, None)
+                    pass_finished += 1
+                    pass_complete += int(bool(payload.get("complete")))
                     if not payload.get("complete", False):
                         deferred.append(event)
                     print(
@@ -357,6 +361,7 @@ def collect_events_two_pass(events, btc_symbol, max_workers=4, collector_fn=None
                     )
                 except Exception as exc:
                     errors[event_id] = f"{type(exc).__name__}: {exc}"
+                    pass_finished += 1
                     deferred.append(event)
                     print(f"{pass_name} event failed {event_id}: {errors[event_id]}", flush=True)
 
