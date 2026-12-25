@@ -275,7 +275,7 @@ def validate_event_collection(events, results, errors, btc_symbol):
             coverage = payload.get("coverage", {})
             for key in ("coin_analytics_complete", "btc_analytics_complete",
                         "microstructure_complete", "btc_ohlcv_complete"):
-                required = bool(btc_symbol) or key != "btc_analytics_complete"
+                required = bool(btc_symbol) or key not in ("btc_analytics_complete", "btc_ohlcv_complete")
                 if required:
                     checks[key] = coverage.get(key) is True
                     if not checks[key]:
