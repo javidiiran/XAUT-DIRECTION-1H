@@ -406,6 +406,182 @@ def _event_rows(event, payload, btc_symbol):
     return timeline, raw, btc_raw, candle_rows, trade_rows, order_rows, raw_trade_rows, raw_order_rows, oi_rows, btc_candle_rows
 
 
+
+def _shared_btc_checkpoint_path():
+    return OUT / "checkpoints" / "shared_btc" / "bundle.json.gz"
+
+
+def _save_json_gzip_atomic(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    with gzip.open(temp, "wt", encoding="utf-8") as handle:
+        json.dump(payload, handle, separators=(",", ":"), allow_nan=False)
+    temp.replace(path)
+
+
+def prepare_shared_btc_checkpoints(events, btc_symbol):
+    """Fetch BTC analytics/candles once for merged event windows, then fan out.
+
+    Event checkpoints remain the public unit of work. Shared source data is
+    cached separately so a restart does not repeat completed BTC requests.
+    """
+    if not btc_symbol or not events:
+        return {"enabled": False, "shared_windows": 0, "api_metric_requests": 0}
+
+    windows = analytics.merge_windows([
+        (int(event["fetch_start_ms"]), int(event["window_end_ms"]))
+        for event in events
+    ])
+    signature_data = {
+        "version": 1, "symbol": btc_symbol,
+        "windows": windows, "analytics_types": list(analytics.ANALYTICS_TYPES),
+        "candle_windows": analytics.merge_windows([
+            (int(event["fetch_start_ms"]), int(event["fetch_end_ms"]))
+            for event in events
+        ]),
+    }
+    signature = hashlib.sha256(json.dumps(
+        signature_data, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    shared_path = _shared_btc_checkpoint_path()
+    shared = None
+    if shared_path.exists():
+        try:
+            with gzip.open(shared_path, "rt", encoding="utf-8") as handle:
+                candidate = json.load(handle)
+            if candidate.get("signature") == signature:
+                shared = candidate
+        except (OSError, ValueError, TypeError):
+            shared = None
+    if shared is None:
+        shared = {
+            "signature": signature, "symbol": btc_symbol,
+            "analytics": {}, "analytics_status": {},
+            "btc_ohlcv": None,
+        }
+
+    metric_requests = 0
+    with httpx.Client(timeout=30, headers=analytics.HEADERS) as client:
+        for kind in analytics.ANALYTICS_TYPES:
+            current = shared["analytics"].get(kind, {})
+            state = shared["analytics_status"].get(kind, {})
+            if current and not state.get("error") and not state.get("truncated"):
+                continue
+            values = {}
+            pages = 0
+            errors = []
+            truncated = False
+            source = "charts-analytics"
+            for left, right in windows:
+                try:
+                    points, status = analytics.fetch_analytics_series(
+                        client, btc_symbol, kind, left, right
+                    )
+                    metric_requests += int(status.get("pages", 0))
+                    pages += int(status.get("pages", 0))
+                    values.update(points)
+                    truncated = truncated or bool(status.get("truncated"))
+                    if kind == "funding" and not points:
+                        raise RuntimeError("funding endpoint returned no points")
+                except Exception as exc:
+                    if kind == "funding":
+                        try:
+                            payload = analytics.request_json(
+                                client,
+                                "https://futures.kraken.com/derivatives/api/v3/historical-funding-rates",
+                                {"symbol": btc_symbol},
+                            )
+                            fallback = analytics.unpack_funding_history(payload, left, right)
+                            if fallback:
+                                values.update(fallback)
+                                pages += 1
+                                source = "historical-funding-rates-fallback"
+                                continue
+                        except Exception as fallback_exc:
+                            exc = RuntimeError(f"{exc}; funding fallback: {fallback_exc}")
+                    errors.append(f"{type(exc).__name__}: {exc}")
+            shared["analytics"][kind] = {str(ts): value for ts, value in values.items()}
+            shared["analytics_status"][kind] = {
+                "pages": pages, "points": len(values), "truncated": truncated,
+                "error": "; ".join(errors) if errors else None, "source": source,
+            }
+            _save_json_gzip_atomic(shared_path, shared)
+            print("SHARED_BTC_METRIC " + json.dumps({
+                "symbol": btc_symbol, "metric": kind, "points": len(values),
+                "pages": pages, "error": shared["analytics_status"][kind]["error"],
+            }, separators=(",", ":")), flush=True)
+
+    candle_complete = (
+        shared.get("btc_ohlcv") is not None
+        and len(shared["btc_ohlcv"].get("coverage", {})) == len(events)
+        and all(x.get("complete") for x in shared["btc_ohlcv"]["coverage"].values())
+    )
+    if not candle_complete:
+        try:
+            rows, coverage = micro.fetch_btc_context(btc_symbol, events)
+            shared["btc_ohlcv"] = {"rows": rows, "coverage": coverage}
+        except Exception as exc:
+            shared["btc_ohlcv"] = {
+                "rows": [], "coverage": {
+                    event["event_id"]: {
+                        "candles": 0, "gaps_over_5m": None, "complete": False,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    } for event in events
+                },
+            }
+        _save_json_gzip_atomic(shared_path, shared)
+
+    # Fan shared BTC observations into the existing per-event durable format.
+    for event in events:
+        event_id = event["event_id"]
+        path = event_checkpoint_path(event_id)
+        cached = load_checkpoint(path, _event_signature(event, btc_symbol)) or {
+            "signature": _event_signature(event, btc_symbol), "event_id": event_id,
+            "symbol": event["symbol"], "analytics": {}, "analytics_status": {},
+            "btc_analytics": {}, "btc_analytics_status": {},
+            "microstructure": None, "btc_ohlcv": None,
+        }
+        left, right = int(event["fetch_start_ms"]), int(event["window_end_ms"])
+        for kind in analytics.ANALYTICS_TYPES:
+            existing = cached.get("btc_analytics", {}).get(kind, {})
+            state = cached.get("btc_analytics_status", {}).get(kind, {})
+            if existing and not state.get("error") and not state.get("truncated"):
+                continue
+            source_values = shared.get("analytics", {}).get(kind, {})
+            selected = {
+                str(ts): value for ts, value in source_values.items()
+                if left <= int(ts) <= right
+            }
+            source_state = shared.get("analytics_status", {}).get(kind, {})
+            cached.setdefault("btc_analytics", {})[kind] = selected
+            cached.setdefault("btc_analytics_status", {})[kind] = {
+                **source_state, "points": len(selected),
+            }
+        if cached.get("btc_ohlcv") is None or not all(
+            x.get("complete") for x in cached["btc_ohlcv"].get("coverage", {}).values()
+        ):
+            btc_rows = shared.get("btc_ohlcv", {}).get("rows", [])
+            cached["btc_ohlcv"] = {
+                "rows": [row for row in btc_rows if row.get("event_id") == event_id],
+                "coverage": {
+                    event_id: shared.get("btc_ohlcv", {}).get("coverage", {}).get(
+                        event_id, {"complete": False, "candles": 0, "gaps_over_5m": None}
+                    )
+                },
+            }
+        save_checkpoint(path, cached)
+
+    return {
+        "enabled": True, "shared_windows": len(windows),
+        "api_metric_requests": metric_requests,
+        "btc_candle_events": len(shared.get("btc_ohlcv", {}).get("coverage", {})),
+        "metrics_complete": sum(
+            bool(shared.get("analytics_status", {}).get(k, {}).get("error") is None)
+            and not shared.get("analytics_status", {}).get(k, {}).get("truncated")
+            for k in analytics.ANALYTICS_TYPES
+        ),
+    }
+
 def collect_events_two_pass(events, btc_symbol, max_workers=4, collector_fn=None):
     """Finish a first attempt for every event before retrying incomplete events.
 
@@ -478,6 +654,8 @@ def main():
         if missing:
             raise RuntimeError(f"Event {event.get('event_id')} missing fields: {missing}")
 
+    shared_btc_summary = prepare_shared_btc_checkpoints(events, btc_symbol)
+    print("SHARED_BTC_SUMMARY " + json.dumps(shared_btc_summary, separators=(",", ":")), flush=True)
     results, errors, deferred = collect_events_two_pass(events, btc_symbol)
     execution_validation = validate_event_collection(events, results, errors, btc_symbol)
     (OUT / "execution_validation.json").write_text(json.dumps(execution_validation, indent=2), encoding="utf-8")
