@@ -1,0 +1,59 @@
+name: Two-snapshot pump and dump indicator study
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "45 2 * * *"
+
+concurrency:
+  group: two-snapshot-indicator-study-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      RESEARCH_DAYS: "30"
+      RESEARCH_OUTPUT: research_output
+      SOURCE_OUTPUT: research_output
+      INDICATOR_OUTPUT: event_indicator_output
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install research dependencies
+        run: pip install -r requirements.txt
+      - name: Validate the focused research modules
+        run: python -m py_compile research/discover_daily_movers.py research/run_compact_event_indicator_timeline.py research/kraken_weekly_walkforward.py
+      - name: Discover all daily movers above 15 percent and locate each main-move 3 percent point
+        run: python -u research/discover_daily_movers.py
+      - name: Collect exactly two indicator snapshots per pump or dump event
+        run: python -u research/run_compact_event_indicator_timeline.py
+      - name: Validate per-event snapshot count and separate direction analysis
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path("event_indicator_output")
+          report = json.loads((root / "coverage.json").read_text())
+          assert report["status"] == "complete", report
+          assert report["snapshots_per_event"] == 2, report
+          assert report["pump_events_over_15pct"] == report["pump_events_with_two_snapshots"]
+          assert report["dump_events_over_15pct"] == report["dump_events_with_two_snapshots"]
+          assert (root / "pump_indicator_analysis.csv").is_file()
+          assert (root / "dump_indicator_analysis.csv").is_file()
+          print(json.dumps({k: v for k, v in report.items() if k != "coverage"}, indent=2))
+          PY
+      - name: Upload compact per-event snapshots and direction-separated analyses
+        uses: actions/upload-artifact@v4
+        with:
+          name: pump-dump-two-snapshot-indicator-study
+          path: event_indicator_output/
+          if-no-files-found: error
+          retention-days: 30
