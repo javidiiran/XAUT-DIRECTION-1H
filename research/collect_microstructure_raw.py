@@ -227,6 +227,10 @@ def main():
         forward_count = sum(trade_right < int(bar["time"]) <= right for bar in event_candles)
         candle_gaps = sum(1 for x, y in zip(event_candles, event_candles[1:])
                           if int(y["time"]) - int(x["time"]) > core.BAR_MS)
+        first_candle_ms = min((int(x["time"]) for x in event_candles), default=None)
+        last_candle_ms = max((int(x["time"]) for x in event_candles), default=None)
+        start_edge_gap_ms = first_candle_ms - left if first_candle_ms is not None else None
+        end_edge_gap_ms = right - last_candle_ms if last_candle_ms is not None else None
         oi = collector.OI_BY_SYMBOL.get(symbol, {})
         oi_count = sum(left <= int(ts) <= trade_right for ts in oi)
         raw_trade_count = sum(left <= int(row[0]) <= trade_right for row in raw_trades)
@@ -235,10 +239,13 @@ def main():
             "symbol": symbol, "baseline_48h_candles": baseline_count,
             "pre_move_1h_candles": context_count, "early_move_candles": move_count,
             "forward_12h_candles": forward_count, "candle_gaps_over_5m": candle_gaps,
+            "start_edge_gap_ms": start_edge_gap_ms, "end_edge_gap_ms": end_edge_gap_ms,
             "open_interest_points": oi_count, "raw_trade_records": raw_trade_count,
             "raw_order_events": raw_order_count,
             "complete": all((baseline_count, context_count, move_count, forward_count, oi_count))
-                        and candle_gaps == 0,
+                        and candle_gaps == 0
+                        and start_edge_gap_ms is not None and start_edge_gap_ms <= core.BAR_MS
+                        and end_edge_gap_ms is not None and end_edge_gap_ms <= core.BAR_MS,
         }
         common = {
             "event_id": event["event_id"], "sample_type": event["sample_type"],
