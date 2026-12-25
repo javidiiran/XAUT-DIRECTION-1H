@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "fetching_market_data",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 19,
   "events_with_valid_two_snapshot_windows": 19,
   "events_with_two_snapshots_completed": 3,
@@ -8,9 +8,9 @@
   "records_total": 38,
   "records_remaining": 32,
   "persisted_event_files": 3,
-  "last_updated_utc": "2026-12-25T19:27:36.116548+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T19:27:43.791243+00:00",
+  "current_event_id": "2026-11-27|PF_CFGUSD|up|1795770000000",
+  "current_event_symbol": "PF_CFGUSD",
   "active_events": [
     {
       "event_id": "2026-11-29|PF_MELANIAUSD|up|1795957200000",
@@ -334,10 +334,12 @@
       "attempts_used": 1
     },
     "2026-11-27|PF_CFGUSD|up|1795770000000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_CFGUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-11-29|PF_MELANIAUSD|up|1795957200000": {
       "status": "queued_for_fetch",
