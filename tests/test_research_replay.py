@@ -1,3 +1,5 @@
+import pytest
+
 from research.kraken_weekly_walkforward import (
     aggregate_executions, aggregate_order_events, future_label, beta_corr, metric, is_crypto_contract, select_case_control, daily_top_five_leadup, compare_pre_move_features, classify_market_regime, build_transition_patterns, build_indicator_effect_database, write_pattern_database, top_five_daily_cases, build_full_day_event_timeline
 )
@@ -334,3 +336,15 @@ def test_research_checkpoint_round_trip_and_window_signature(tmp_path):
     windows=[{"start_ms":100,"end_ms":200},{"start_ms":300,"end_ms":400}]
     assert _windows_signature(windows)==_windows_signature(list(reversed(windows)))
     assert _windows_signature(windows)!=_windows_signature([{"start_ms":100,"end_ms":201}])
+
+
+def test_rolling_beta_correlation_matches_reference_window():
+    from research.kraken_weekly_walkforward import beta_corr, rolling_beta_corr
+    asset={i:0.001*((i%11)-5)+0.00003*i for i in range(1,260)}
+    btc={i:0.0007*((i%7)-3)+0.00001*i for i in range(1,260)}
+    rolling=rolling_beta_corr(asset,btc)
+    for ts in (24,80,144,145,200,259):
+        expected=beta_corr(asset,btc,ts)
+        actual=rolling[ts]
+        assert expected[0] == pytest.approx(actual[0],abs=1e-8)
+        assert expected[1] == pytest.approx(actual[1],abs=1e-8)
