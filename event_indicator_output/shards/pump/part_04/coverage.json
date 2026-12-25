@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "collecting_indicator_windows",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 19,
   "events_with_valid_two_snapshot_windows": 19,
   "events_with_two_snapshots_completed": 0,
@@ -8,13 +8,29 @@
   "records_total": 38,
   "records_remaining": 38,
   "persisted_event_files": 0,
-  "last_updated_utc": "2026-12-25T19:24:55.007420+00:00",
+  "last_updated_utc": "2026-12-25T19:25:26.256094+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-16|PF_CATIUSD|up|1797404400000",
+      "symbol": "PF_CATIUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-03|PF_ALGOUSD|up|1796284800000",
+      "symbol": "PF_ALGOUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-17|PF_BIOUSD|up|1797530400000",
+      "symbol": "PF_BIOUSD",
+      "direction": "up"
+    }
+  ],
   "events_remaining": 19,
   "events_with_windows_downloaded": 0,
-  "symbols_total": 0,
+  "symbols_total": 17,
   "symbols_fetched": 0,
   "progress_percent": 0.0,
   "pump_events_over_15pct": 19,
