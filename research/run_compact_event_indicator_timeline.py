@@ -119,7 +119,7 @@ def features(candles,trades,orders,direction):
           "vpin":vpin,
           "atr_expansion":atr/base_atr if atr is not None and base_atr and base_atr>0 else None,
         }
-        rows.append({"timestamp_ms":c["time"],**values})
+        rows.append({"timestamp_ms":c["time"]+BAR,**values})
     return rows
 
 def summarize_direction(events, direction):
