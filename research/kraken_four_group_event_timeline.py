@@ -207,34 +207,52 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
+def merge_windows(windows):
+    merged = []
+    for left, right in sorted(windows):
+        if not merged or left > merged[-1][1]:
+            merged.append([left, right])
+        else:
+            merged[-1][1] = max(merged[-1][1], right)
+    return [(x[0], x[1]) for x in merged]
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     report_path = SOURCE / "walk_forward_report.json"
-    cases_path = SOURCE / "daily_all_cases.csv"
-    timeline_path = SOURCE / "daily_event_timeline.csv"
-    for path in (report_path, cases_path, timeline_path):
-        if not path.exists():
-            raise FileNotFoundError(f"Required discovery artifact missing: {path}")
-
+    if not report_path.exists():
+        raise FileNotFoundError(f"Required discovery manifest missing: {report_path}")
     report = json.loads(report_path.read_text(encoding="utf-8"))
-    cases = load_csv(cases_path)
-    timeline = load_csv(timeline_path)
-    events = find_event_windows(cases, timeline)
-    event_keys = {(event["symbol"], event["tehran_date"], event["direction"]) for event in events}
-    missing_event_windows = [
-        {"symbol": case.get("symbol"), "tehran_date": case.get("tehran_date"),
-         "direction": case.get("event_direction", case.get("direction"))}
-        for case in cases
-        if (case.get("symbol"), case.get("tehran_date"),
-            case.get("event_direction", case.get("direction"))) not in event_keys
-    ]
-    if not events:
-        raise RuntimeError("No complete >=15% event windows reached both the 0.5% start and first 5% threshold")
+    source_events = report.get("event_windows") or []
+    if not source_events:
+        raise RuntimeError("Discovery manifest has no selected case/control windows")
+
+    events = []
+    for source in source_events:
+        direction = source.get("event_direction", source.get("matched_case_direction"))
+        day = source.get("tehran_date", source.get("matched_tehran_date"))
+        required = (
+            "event_id", "symbol", "move_start_ms", "first_5pct_ms",
+            "window_start_ms", "window_end_ms", "fetch_start_ms", "fetch_end_ms",
+        )
+        missing = [key for key in required if source.get(key) in (None, "")]
+        if missing:
+            raise RuntimeError(f"Event {source.get('event_id')} lacks window fields: {missing}")
+        events.append({
+            **source,
+            "direction": direction,
+            "tehran_date": day,
+            "baseline_start_ms": int(source["fetch_start_ms"]),
+            "baseline_end_ms": int(source["window_start_ms"]),
+            "move_start_ms": int(source["move_start_ms"]),
+            "first_5pct_ms": int(source["first_5pct_ms"]),
+            "window_end_ms": int(source["window_end_ms"]),
+        })
 
     windows_by_symbol = defaultdict(list)
     for event in events:
         windows_by_symbol[event["symbol"]].append((
-            event["baseline_start_ms"], event["window_end_ms"] + BAR_MS,
+            int(event["fetch_start_ms"]), int(event["fetch_end_ms"]),
         ))
 
     series_by_symbol = {}
@@ -242,53 +260,30 @@ def main():
     symbols = sorted(windows_by_symbol)
 
     def collect_symbol(symbol):
-        left = min(x[0] for x in windows_by_symbol[symbol])
-        right = max(x[1] for x in windows_by_symbol[symbol])
-        result = {}
-        status = {}
+        result = {kind: {} for kind in ANALYTICS_TYPES}
+        status = {kind: {
+            "pages": 0, "points": 0, "truncated": False,
+            "error": None, "source": "charts-analytics",
+        } for kind in ANALYTICS_TYPES}
+        merged = merge_windows(windows_by_symbol[symbol])
         with httpx.Client(timeout=30, headers=HEADERS) as client:
-            for analytics_type in ANALYTICS_TYPES:
-                try:
-                    values, state = fetch_analytics_series(
-                        client, symbol, analytics_type, left, right,
-                    )
-                    state["source"] = "charts-analytics"
-                    if analytics_type == "funding" and not values:
-                        funding_payload = request_json(
-                            client,
-                            "https://futures.kraken.com/derivatives/api/v3/historical-funding-rates",
-                            {"symbol": symbol},
+            for left, right in merged:
+                for analytics_type in ANALYTICS_TYPES:
+                    try:
+                        values, state = fetch_analytics_series(
+                            client, symbol, analytics_type, left, right,
                         )
-                        values = unpack_funding_history(funding_payload, left, right)
-                        state["source"] = "historical-funding-rates-fallback"
-                        state["points"] = len(values)
-                    result[analytics_type] = values
-                    status[analytics_type] = state
-                except Exception as exc:
-                    if analytics_type == "funding":
-                        try:
-                            funding_payload = request_json(
-                                client,
-                                "https://futures.kraken.com/derivatives/api/v3/historical-funding-rates",
-                                {"symbol": symbol},
-                            )
-                            values = unpack_funding_history(funding_payload, left, right)
-                            result[analytics_type] = values
-                            status[analytics_type] = {
-                                "pages": 1, "points": len(values), "truncated": False,
-                                "error": None, "source": "historical-funding-rates-fallback",
-                            }
-                            continue
-                        except Exception as fallback_exc:
-                            exc = RuntimeError(
-                                f"charts funding failed ({exc}); historical fallback failed ({fallback_exc})"
-                            )
-                    result[analytics_type] = {}
-                    status[analytics_type] = {
-                        "pages": 0, "points": 0, "truncated": False,
-                        "error": f"{type(exc).__name__}: {exc}",
-                        "source": "charts-analytics",
-                    }
+                        result[analytics_type].update(values)
+                        status[analytics_type]["pages"] += state["pages"]
+                        status[analytics_type]["points"] = len(result[analytics_type])
+                        status[analytics_type]["truncated"] |= state["truncated"]
+                    except Exception as exc:
+                        previous = status[analytics_type]["error"]
+                        message = f"{type(exc).__name__}: {exc}"
+                        status[analytics_type]["error"] = (
+                            f"{previous}; {message}" if previous else message
+                        )
+                    time.sleep(0.03)
         return symbol, result, status
 
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -299,8 +294,9 @@ def main():
                 key, values, state = future.result()
                 series_by_symbol[key] = values
                 coverage[key] = state
-                print(f"four-group analytics {key}: " + json.dumps({
-                    name: {"points": info["points"], "truncated": info["truncated"], "error": info["error"]}
+                print(f"raw four-group analytics {key}: " + json.dumps({
+                    name: {"points": info["points"], "truncated": info["truncated"],
+                           "error": info["error"]}
                     for name, info in state.items()
                 }), flush=True)
             except Exception as exc:
@@ -312,57 +308,47 @@ def main():
     for event in events:
         symbol = event["symbol"]
         data = series_by_symbol.get(symbol, {})
-        start_ms = event["move_start_ms"]
-        baseline_start = event["baseline_start_ms"]
-        end_ms = event["first_5pct_ms"]
-        bars = [
-            row for row in timeline
-            if row.get("symbol") == symbol and row.get("tehran_date") == event["tehran_date"]
-            and start_ms <= int(row["time"]) <= end_ms
-        ]
-        bars_by_time = {int(row["time"]): row for row in bars}
+        start_ms = int(event["fetch_start_ms"])
+        move_start_ms = int(event["move_start_ms"])
+        end_ms = int(event["window_end_ms"])
         analytics_times = {
             ts for values in data.values() for ts in values
-            if baseline_start <= ts <= end_ms
+            if start_ms <= ts <= end_ms
         }
-        timeline_times = set(bars_by_time)
-        grid_start = (baseline_start // BAR_MS) * BAR_MS
-        expected_5m_grid = set(range(grid_start, end_ms + 1, BAR_MS))
-        all_times = sorted(analytics_times | timeline_times | expected_5m_grid)
+        grid_start = (start_ms // BAR_MS) * BAR_MS
+        expected_grid = set(range(grid_start, end_ms + 1, BAR_MS))
+        all_times = sorted(analytics_times | expected_grid)
         for ts in all_times:
-            bar = bars_by_time.get(ts, {})
-            sign = 1 if event["direction"] in ("up", "pump") else -1
-            excursion = None
-            if ts >= start_ms and bar:
-                extreme = float(bar["high"] if sign > 0 else bar["low"])
-                excursion = sign * (extreme / event["daily_open"] - 1.0) * 100.0
-            phase = "baseline_24h" if ts < start_ms else "early_move_0p5_to_5pct"
-            row = {
-                "event_id": event["event_id"], "symbol": symbol,
-                "tehran_date": event["tehran_date"], "direction": event["direction"],
-                "timestamp_ms": ts, "timestamp_tehran": tehran_iso(ts),
-                "minutes_from_move_start": round((ts - start_ms) / 60_000, 2),
-                "phase": phase, "open": bar.get("open"), "high": bar.get("high"),
-                "low": bar.get("low"), "close": bar.get("close"), "volume": bar.get("volume"),
-                "directional_excursion_from_tehran_day_open_pct": round(excursion, 6) if excursion is not None else None,
-                "at_or_after_first_5pct": ts >= end_ms,
-            }
+            phase = (
+                "baseline_48h" if ts < int(event["window_start_ms"])
+                else "early_move_0p5_to_5pct"
+            )
             group_values = {}
-            for group, types in GROUPS.items():
+            row = {
+                "event_id": event["event_id"], "sample_type": event.get("sample_type", "case"),
+                "symbol": symbol, "tehran_date": event["tehran_date"],
+                "direction": event["direction"], "timestamp_ms": ts,
+                "timestamp_tehran": tehran_iso(ts), "phase": phase,
+                "move_start_ms": move_start_ms, "first_2pct_ms": event.get("first_2pct_ms"),
+                "first_5pct_ms": int(event["first_5pct_ms"]),
+            }
+            for group, analytics_types in GROUPS.items():
                 group_values[group] = {}
-                for analytics_type in types:
+                for analytics_type in analytics_types:
                     value = data.get(analytics_type, {}).get(ts)
                     group_values[group][analytics_type] = value
                     if value is not None:
                         raw_rows.append({
-                            "event_id": event["event_id"], "symbol": symbol,
-                            "direction": event["direction"], "timestamp_ms": ts,
-                            "timestamp_tehran": tehran_iso(ts), "phase": phase, "group": group,
+                            "event_id": event["event_id"], "sample_type": event.get("sample_type", "case"),
+                            "symbol": symbol, "direction": event["direction"],
+                            "timestamp_ms": ts, "timestamp_tehran": tehran_iso(ts),
+                            "phase": phase, "group": group,
                             "analytics_type": analytics_type,
                             "raw_value_json": json.dumps(value, separators=(",", ":"), allow_nan=False),
                         })
-            for group, value in group_values.items():
-                row[group + "_json"] = json.dumps(value, separators=(",", ":"), allow_nan=False)
+                row[group + "_json"] = json.dumps(
+                    group_values[group], separators=(",", ":"), allow_nan=False
+                )
             event_rows.append(row)
 
     event_summary = []
@@ -371,66 +357,82 @@ def main():
             **event,
             "move_start_tehran": tehran_iso(event["move_start_ms"]),
             "first_5pct_tehran": tehran_iso(event["first_5pct_ms"]),
-            "move_duration_minutes": round((event["first_5pct_ms"] - event["move_start_ms"]) / 60_000, 2),
+            "move_duration_minutes": round(
+                (event["first_5pct_ms"] - event["move_start_ms"]) / 60_000, 2
+            ),
         })
 
     write_csv(OUT / "event_windows.csv", event_summary)
     write_csv(OUT / "four_group_timestamped_timeline.csv", event_rows)
     write_csv(OUT / "four_group_raw_analytics_long.csv", raw_rows)
-    incomplete_analytics_events = [
-        event["event_id"] for event in events
-        if any(
-            coverage.get(event["symbol"], {}).get(kind, {}).get("truncated")
-            or coverage.get(event["symbol"], {}).get(kind, {}).get("error")
-            or coverage.get(event["symbol"], {}).get(kind, {}).get("points", 0) == 0
-            for kind in ANALYTICS_TYPES
-        )
-    ]
+
+    missing_metrics = {}
+    for event in events:
+        state = coverage.get(event["symbol"], {})
+        absent = [
+            kind for kind in ANALYTICS_TYPES
+            if not isinstance(state.get(kind), dict)
+            or state[kind].get("error")
+            or state[kind].get("truncated")
+            or state[kind].get("points", 0) == 0
+        ]
+        if absent:
+            missing_metrics[event["event_id"]] = absent
+
     coverage_report = {
-        "collection_status": "complete" if not missing_event_windows and not incomplete_analytics_events else "incomplete",
-        "input_daily_case_count": len(cases),
-        "cases_with_timestamped_windows": len(events),
-        "cases_missing_timestamped_windows": missing_event_windows,
+        "collection_status": "complete" if not missing_metrics else "incomplete",
         "study_days": report.get("study_days"),
         "daily_event_threshold_pct": report.get("daily_event_threshold_pct"),
         "event_count": len(events),
+        "case_count": sum(x.get("sample_type") == "case" for x in events),
+        "control_count": sum(x.get("sample_type") == "control" for x in events),
         "symbols": len(symbols),
-        "movement_start_definition": "first 5m candle whose directional high/low from Tehran-day open reaches 0.5%",
-        "movement_end_definition": "first 5m candle at or after start whose directional high/low from Tehran-day open reaches 5%",
-        "baseline_definition": "up to 24h of preceding 5m analytics buckets, bounded by the available Tehran-day timeline",
+        "movement_start_definition": "first 5m directional high/low excursion >=0.5% from Tehran-day open",
+        "movement_end_definition": "first 5m directional high/low excursion >=5% from Tehran-day open",
+        "collection_window": "48h feature warm-up + 1h pre-move context + 0.5%-to-5% move",
+        "forward_outcome_window": "12h OHLCV only; no predictor analytics fetched after 5% touch",
         "interval_seconds": INTERVAL_SECONDS,
         "display_timezone": "Asia/Tehran",
         "groups": {key: list(value) for key, value in GROUPS.items()},
         "analytics_coverage": coverage,
-        "events_without_complete_analytics": incomplete_analytics_events,
+        "events_with_missing_metrics": missing_metrics,
+        "analysis_performed": False,
+        "indicator_weights_or_scores_applied": False,
         "limitations": [
-            "The orderbook analytics endpoint supplies time-bucketed order-book/liquidity metrics, not a replay of every individual L2 update.",
-            "Funding and some derivatives analytics may update less frequently than the requested 5m bucket; original timestamps and nulls are preserved.",
-            "Only contracts present in the current Kraken Futures instrument universe can be discovered retrospectively by the preceding discovery job.",
-            "The 0.5% movement-start anchor is an explicit operational definition relative to Tehran-day open; it is not a claim that the market's true local swing began exactly there.",
+            "The orderbook analytics endpoint is a time-bucketed order-book/liquidity measure, not a complete historical L2 message replay.",
+            "Funding and some derivatives analytics may update less frequently than 5m; original timestamps and nulls are preserved.",
+            "Only contracts present in the current Kraken Futures instrument universe can be discovered retrospectively.",
+            "The 0.5% start is an operational anchor relative to Tehran-day open, not a claim about the true local swing origin.",
         ],
     }
     (OUT / "four_group_coverage.json").write_text(
         json.dumps(coverage_report, indent=2, allow_nan=False), encoding="utf-8",
     )
     (OUT / "four_group_method.md").write_text(
-        "# Four-group timestamped event study\n\n"
-        "The collection preserves each 5-minute observation from the first 0.5% "
-        "directional excursion to the first 5% excursion for every qualifying "
-        "daily +/-15% event, plus up to 24 hours of pre-move baseline. No averaging "
-        "is performed in the collection files. Raw analytics values are retained "
-        "per timestamp and per Kraken analytics type.\n\n"
-        "The 5-minute analytics types are grouped into activity, order flow, "
-        "liquidity and derivatives. Inspect four_group_coverage.json before "
-        "pattern mining; incomplete series must not be silently treated as zero.\n",
+        "# Raw timestamped four-group dataset\n\n"
+        "This stage only collects and preserves data. It does not rank indicators, "
+        "fit a model, calculate indicator weights, or select a winning pattern. "
+        "For each selected pump, dump, and matched quiet control, it retains the "
+        "48h warm-up and 1h pre-move context through the first 5% touch. Predictor "
+        "analytics are not fetched after the 5% touch; the separate microstructure "
+        "collector retains OHLCV for the 12h forward outcome window.\n\n"
+        "Raw values are preserved per timestamp and Kraken analytics type. "
+        "Inspect four_group_coverage.json; missing or unavailable series are "
+        "reported explicitly and never converted to zero.\n",
         encoding="utf-8",
     )
     print(json.dumps({
         "events": len(events), "symbols": len(symbols),
         "timeline_rows": len(event_rows), "raw_analytics_rows": len(raw_rows),
-        "incomplete_events": len(coverage_report["events_without_complete_analytics"]),
+        "events_with_missing_metrics": len(missing_metrics),
         "output": str(OUT),
     }, indent=2), flush=True)
+
+    if missing_metrics:
+        raise RuntimeError(
+            "Four-group raw analytics coverage is incomplete. Partial files were "
+            "preserved; inspect four_group_coverage.json before analysis."
+        )
 
 
 if __name__ == "__main__":
