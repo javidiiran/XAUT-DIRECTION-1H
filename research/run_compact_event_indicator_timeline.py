@@ -181,6 +181,38 @@ def features(candles,trades,orders,direction):
                      "indicator_errors":json.dumps(errors,ensure_ascii=False,sort_keys=True)})
     return rows
 
+def apply_feed_quality(snapshot, feed_state):
+    """Exclude metrics whose source window was truncated or unavailable."""
+    errors=json.loads(snapshot.get("indicator_errors","{}") or "{}")
+    trade_metrics=("large_trade_volume","cvd","buy_sell_volume_ratio","trade_count_delta","vpin")
+    order_metrics=("order_book_imbalance","liquidity_pulling")
+    if feed_state.get("trade_truncated"):
+        reason="Kraken trades feed truncated at its page limit; partial values excluded"
+        for name in trade_metrics:
+            snapshot[name]=None
+            errors[name]=reason
+    elif feed_state.get("trade_status") not in ("ok",):
+        reason=f"Kraken trades feed unavailable: {feed_state.get('trade_status','unknown')}"
+        for name in trade_metrics:
+            snapshot[name]=None
+            errors[name]=reason
+    if feed_state.get("order_truncated"):
+        reason="Kraken order-events feed truncated at its page limit; partial values excluded"
+        for name in order_metrics:
+            snapshot[name]=None
+            errors[name]=reason
+    elif feed_state.get("order_status") not in ("ok",):
+        reason=f"Kraken order-events feed unavailable: {feed_state.get('order_status','unknown')}"
+        for name in order_metrics:
+            snapshot[name]=None
+            errors[name]=reason
+    if feed_state.get("open_interest_status")!="ok":
+        snapshot["open_interest_delta"]=None
+        errors["open_interest_delta"]=(f"Kraken historical open-interest feed unavailable: "
+            f"{feed_state.get('open_interest_status','unknown')}")
+    snapshot["indicator_errors"]=json.dumps(errors,ensure_ascii=False,sort_keys=True)
+    return snapshot
+
 def event_csv_path(event):
     folder=OUT/("pump" if event["event_direction"]=="up" else "dump")
     safe_id="".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in str(event["event_id"]))
@@ -569,6 +601,10 @@ def main():
                 oi_now=[value for ts,value in oi_sorted if ts<=snapshot["timestamp_ms"]]
                 oi_prev=[value for ts,value in oi_sorted if ts<=snapshot["timestamp_ms"]-60*60*1000]
                 snapshot["open_interest_delta"]=pct_change(oi_prev[-1],oi_now[-1]) if oi_prev and oi_now else None
+                feed_state=next((state for state in states
+                    if int(state.get("window_start_ms",-1))==left
+                    and int(state.get("window_end_ms",-1))==right),{})
+                apply_feed_quality(snapshot,feed_state)
             snapshots.append(snapshot)
         baseline,at_three=snapshots
         event_id=str(event["event_id"])
@@ -584,8 +620,9 @@ def main():
             for name in NAMES:
                 row[name]=snapshot.get(name)
             row["indicator_errors"]=snapshot.get("indicator_errors","{}")
+            error_reasons=json.loads(snapshot.get("indicator_errors","{}") or "{}")
             row["indicator_missing_reasons"]=json.dumps(
-                {name:("indicator calculation/source unavailable" if snapshot.get(name) is None else "")
+                {name:error_reasons.get(name,"insufficient source records or baseline for calculation")
                  for name in NAMES if snapshot.get(name) is None},
                 ensure_ascii=False,sort_keys=True)
             rows.append(row)
