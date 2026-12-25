@@ -154,6 +154,9 @@ def main():
                       and all(not x.get("error") and not x.get("failed_chunks")
                               and not x.get("execution_truncated")
                               and not x.get("order_truncated")
+                              and not x.get("open_interest_error")
+                              and not x.get("open_interest_more")
+                              and x.get("candle_gaps_over_5m", 0) == 0
                               for x in coverage.values()) else "incomplete",
             "symbols_requested": len(symbols),
             "symbols_returned": len(collected),
@@ -183,6 +186,8 @@ def main():
     if len(collected) != len(symbols) or any(
         x.get("error") or x.get("failed_chunks")
         or x.get("execution_truncated") or x.get("order_truncated")
+        or x.get("open_interest_error") or x.get("open_interest_more")
+        or x.get("candle_gaps_over_5m", 0) > 0
         for x in coverage.values()
     ):
         raise RuntimeError(
