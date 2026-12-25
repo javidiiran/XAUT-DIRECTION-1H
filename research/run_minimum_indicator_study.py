@@ -199,14 +199,16 @@ def _collect_with_split(fetcher, start_ms, end_ms, symbol, kind):
     return left_rows + right_rows, combined, left_bad + right_bad
 
 
-def fetch_symbol_data_complete(symbol, windows, trade_windows=None, include_raw_records=False):
+def fetch_symbol_data_complete(symbol, windows, trade_windows=None, oi_windows=None, include_raw_records=False):
     candles = {}
     trades = []
     orders = []
     trade_windows = windows if trade_windows is None else trade_windows
+    oi_windows = trade_windows if oi_windows is None else oi_windows
     status = {
         "candle_windows": len(base.merge_windows(windows)),
         "trade_order_windows": len(base.merge_windows(trade_windows)),
+        "open_interest_windows": len(base.merge_windows(oi_windows)),
         "execution_pages": 0, "execution_trades": 0, "execution_truncated": False,
         "order_pages": 0, "order_events": 0, "order_truncated": False,
         "candle_points": 0, "candle_gaps_over_5m": 0,
@@ -252,7 +254,7 @@ def fetch_symbol_data_complete(symbol, windows, trade_windows=None, include_raw_
                 cursor = chunk_end
                 time.sleep(0.02)
 
-        oi_series, oi_status = fetch_open_interest_series(client, symbol, trade_windows)
+        oi_series, oi_status = fetch_open_interest_series(client, symbol, oi_windows)
         OI_BY_SYMBOL[symbol] = oi_series
         status["open_interest_points"] = len(oi_series)
         status["open_interest_more"] = oi_status.get("more", False)
