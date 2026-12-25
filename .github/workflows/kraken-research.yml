@@ -47,18 +47,18 @@ jobs:
         continue-on-error: true
         timeout-minutes: 30
         run: python -u research/kraken_four_group_event_timeline.py
-      - name: Retry missing timestamped analytics after first pass
-        id: analytics_attempt2
-        if: steps.discovery.outcome == 'success' && steps.analytics.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 30
-        run: python -u research/kraken_four_group_event_timeline.py
       - name: Collect 5m OHLCV, trades, order events, and OI (attempt 1)
         id: microstructure_attempt1
         if: steps.discovery.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 45
         run: python -u research/collect_microstructure_raw.py
+      - name: Retry missing timestamped analytics after first pass
+        id: analytics_attempt2
+        if: steps.discovery.outcome == 'success' && steps.analytics.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 30
+        run: python -u research/kraken_four_group_event_timeline.py
       - name: Resume incomplete symbols from checkpoints (attempt 2)
         id: microstructure_attempt2
         if: steps.discovery.outcome == 'success' && steps.microstructure_attempt1.outcome != 'success'
