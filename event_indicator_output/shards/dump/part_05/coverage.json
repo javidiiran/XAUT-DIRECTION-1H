@@ -1,14 +1,14 @@
 {
   "status": "running",
-  "phase": "event_fetch_completed_processing",
+  "phase": "writing_event_checkpoints",
   "qualifying_events_total": 21,
   "events_with_valid_two_snapshot_windows": 21,
-  "events_with_two_snapshots_completed": 19,
-  "records_completed": 38,
+  "events_with_two_snapshots_completed": 20,
+  "records_completed": 40,
   "records_total": 42,
-  "records_remaining": 4,
-  "persisted_event_files": 19,
-  "last_updated_utc": "2026-12-25T21:34:35.054511+00:00",
+  "records_remaining": 2,
+  "persisted_event_files": 20,
+  "last_updated_utc": "2026-12-25T21:34:36.287613+00:00",
   "current_event_id": "2026-12-05|PF_ZENUSD|down|1796425200000",
   "current_event_symbol": "PF_ZENUSD",
   "active_events": [
@@ -23,15 +23,15 @@
       "direction": "down"
     }
   ],
-  "events_remaining": 2,
-  "events_with_windows_downloaded": 19,
+  "events_remaining": 1,
+  "events_with_windows_downloaded": 20,
   "symbols_total": 21,
-  "symbols_fetched": 19,
-  "progress_percent": 90.48,
+  "symbols_fetched": 20,
+  "progress_percent": 95.24,
   "pump_events_over_15pct": 0,
   "dump_events_over_15pct": 21,
   "pump_events_with_two_snapshots": 0,
-  "dump_events_with_two_snapshots": 19,
+  "dump_events_with_two_snapshots": 20,
   "snapshots_per_event": 2,
   "indicator_count": 10,
   "indicator_names": [
@@ -1807,12 +1807,64 @@
       "attempts_used": 1
     },
     "2026-12-05|PF_ZENUSD|down|1796425200000": {
-      "status": "fetch_completed_processing",
+      "status": "complete",
+      "source": "new_collection",
       "symbol": "PF_ZENUSD",
-      "direction": "down",
-      "snapshots": 0,
-      "attempt": 0,
-      "attempts_limit": 5
+      "snapshots": 2,
+      "baseline_actual_timestamp_ms": 1796388000000,
+      "three_pct_actual_timestamp_ms": 1796424300000,
+      "timestamp_offsets_ms": [
+        0,
+        0
+      ],
+      "fetch_pages": [
+        {
+          "window_start_ms": 1796351700000,
+          "window_end_ms": 1796424300000,
+          "candle_status": "ok",
+          "candle_fetch_details": [
+            {
+              "window_start_ms": 1796351700000,
+              "window_end_ms": 1796424300000,
+              "status": "ok"
+            }
+          ],
+          "trade_pages": 1,
+          "order_pages": 100,
+          "trade_truncated": false,
+          "order_truncated": true,
+          "trade_status": "ok",
+          "order_status": "ok",
+          "trade_seconds": 0.26,
+          "order_seconds": 59.81,
+          "open_interest_status": "empty_response"
+        }
+      ],
+      "indicator_names": [
+        "large_trade_volume",
+        "cvd",
+        "order_book_imbalance",
+        "liquidity_pulling",
+        "buy_sell_volume_ratio",
+        "trade_count_delta",
+        "rvol",
+        "open_interest_delta",
+        "vpin",
+        "atr_expansion"
+      ],
+      "indicators_with_missing_values": {
+        "large_trade_volume": 2,
+        "cvd": 2,
+        "order_book_imbalance": 2,
+        "liquidity_pulling": 2,
+        "buy_sell_volume_ratio": 2,
+        "trade_count_delta": 2,
+        "rvol": 0,
+        "open_interest_delta": 2,
+        "vpin": 2,
+        "atr_expansion": 0
+      },
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
     }
   }
 }
