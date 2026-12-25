@@ -1,0 +1,11 @@
+direction,indicator,events_total,events_with_absolute_delta,events_with_percent_delta,median_absolute_change,mean_absolute_change,median_percent_change,mean_percent_change,events_increased,events_decreased,events_unchanged
+up,large_trade_volume,0,0,0,,,,,0,0,0
+up,cvd,0,0,0,,,,,0,0,0
+up,order_book_imbalance,0,0,0,,,,,0,0,0
+up,liquidity_pulling,0,0,0,,,,,0,0,0
+up,buy_sell_volume_ratio,0,0,0,,,,,0,0,0
+up,trade_count_delta,0,0,0,,,,,0,0,0
+up,rvol,0,0,0,,,,,0,0,0
+up,open_interest_delta,0,0,0,,,,,0,0,0
+up,vpin,0,0,0,,,,,0,0,0
+up,atr_expansion,0,0,0,,,,,0,0,0
