@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 15,
   "events_with_valid_two_snapshot_windows": 15,
   "events_with_two_snapshots_completed": 2,
@@ -8,10 +8,26 @@
   "records_total": 30,
   "records_remaining": 26,
   "persisted_event_files": 2,
-  "last_updated_utc": "2026-12-25T19:06:32.380222+00:00",
+  "last_updated_utc": "2026-12-25T19:07:03.645986+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-05|PF_ALGOUSD|up|1796479200000",
+      "symbol": "PF_ALGOUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-08|PF_LPTUSD|up|1796727600000",
+      "symbol": "PF_LPTUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-08|PF_ENAUSD|up|1796752800000",
+      "symbol": "PF_ENAUSD",
+      "direction": "up"
+    }
+  ],
   "events_remaining": 13,
   "events_with_windows_downloaded": 2,
   "symbols_total": 14,
