@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Collect-only microstructure dataset for the selected +/-15% event windows.
+
+No ranking, score, indicator weights, pattern mining, or model fitting occurs
+here. The artifact preserves timestamped 5m OHLCV, compact trade distributions,
+order-event aggregates, and hourly OI so those can be re-analysed repeatedly.
+"""
+from __future__ import annotations
+
+import csv
+import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+import os
+
+from research import ten_indicator_weighted_replay as core
+from research import run_minimum_indicator_study as collector
+
+SOURCE = Path(os.getenv("SOURCE_OUTPUT", "research_output"))
+OUT = Path(os.getenv("MICROSTRUCTURE_OUTPUT", "microstructure_raw_output"))
+
+
+def write_csv(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not rows:
+        path.write_text("", encoding="utf-8")
+        return
+    fields = list(dict.fromkeys(k for row in rows for k in row))
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main():
+    report_path = SOURCE / "walk_forward_report.json"
+    if not report_path.exists():
+        raise FileNotFoundError(f"Missing discovery manifest: {report_path}")
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    events = report.get("event_windows") or []
+    if not events:
+        raise RuntimeError("Discovery manifest contains no event/control windows")
+
+    candle_windows = {}
+    trade_windows = {}
+    for event in events:
+        symbol = event["symbol"]
+        left = int(event["fetch_start_ms"])
+        move_end = int(event["window_end_ms"])
+        right = int(event["fetch_end_ms"])
+        candle_windows.setdefault(symbol, []).append((left, right))
+        trade_windows.setdefault(symbol, []).append((left, move_end))
+
+    symbols = sorted(candle_windows)
+    collected = {}
+    coverage = {}
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {
+            pool.submit(
+                collector.fetch_symbol_data_complete,
+                symbol,
+                core.merge_windows(candle_windows[symbol]),
+                core.merge_windows(trade_windows[symbol]),
+            ): symbol
+            for symbol in symbols
+        }
+        for future in as_completed(futures):
+            symbol = futures[future]
+            try:
+                key, candles, trades, orders, status = future.result()
+                collected[key] = (candles, trades, orders)
+                coverage[key] = status
+                print(
+                    f"raw microstructure {key}: "
+                    + json.dumps(status, separators=(",", ":")),
+                    flush=True,
+                )
+            except Exception as exc:
+                coverage[symbol] = {"error": f"{type(exc).__name__}: {exc}"}
+                print(f"raw microstructure failed {symbol}: {exc}", flush=True)
+
+    candle_rows = []
+    trade_rows = []
+    order_rows = []
+    oi_rows = []
+    for event in events:
+        symbol = event["symbol"]
+        if symbol not in collected:
+            continue
+        candles, trades, orders = collected[symbol]
+        left, right = int(event["fetch_start_ms"]), int(event["fetch_end_ms"])
+        trade_right = int(event["window_end_ms"])
+        common = {
+            "event_id": event["event_id"], "sample_type": event["sample_type"],
+            "symbol": symbol,
+            "direction": event.get("event_direction", event.get("matched_case_direction")),
+            "tehran_date": event.get("tehran_date", event.get("matched_tehran_date")),
+            "move_start_ms": event["move_start_ms"],
+            "first_2pct_ms": event["first_2pct_ms"],
+            "first_5pct_ms": event["first_5pct_ms"],
+            "window_start_ms": event["window_start_ms"],
+            "window_end_ms": event["window_end_ms"],
+            "fetch_start_ms": left, "fetch_end_ms": right,
+        }
+        for bar in candles:
+            ts = int(bar["time"])
+            if left <= ts <= right:
+                candle_rows.append({
+                    **common, "timestamp_ms": ts,
+                    "open": bar["open"], "high": bar["high"], "low": bar["low"],
+                    "close": bar["close"], "volume": bar["volume"],
+                })
+        for ts, bucket in trades.items():
+            if left <= int(ts) <= trade_right:
+                records = bucket.get("records", [])
+                notionals = sorted(float(x[3]) for x in records)
+                trade_rows.append({
+                    **common, "timestamp_ms": int(ts),
+                    "buy_notional": bucket.get("buy", 0.0),
+                    "sell_notional": bucket.get("sell", 0.0),
+                    "trade_count": bucket.get("count", len(records)),
+                    "largest_trade_notional": max(notionals) if notionals else None,
+                    "trade_notional_distribution_json": json.dumps(
+                        notionals, separators=(",", ":"), allow_nan=False
+                    ),
+                    "trade_records_json": json.dumps(
+                        records, separators=(",", ":"), allow_nan=False
+                    ),
+                })
+        for ts, bucket in orders.items():
+            if left <= int(ts) <= trade_right:
+                order_rows.append({
+                    **common, "timestamp_ms": int(ts), **bucket,
+                })
+        oi = collector.OI_BY_SYMBOL.get(symbol, {})
+        for ts, value in oi.items():
+            if left <= int(ts) <= trade_right:
+                oi_rows.append({
+                    **common, "timestamp_ms": int(ts),
+                    "open_interest_raw_json": json.dumps(
+                        value, separators=(",", ":"), allow_nan=False
+                    ),
+                })
+
+    # Event IDs are retained so overlapping windows remain independently
+    # addressable; identical symbol/timestamp observations may repeat by event.
+    write_csv(OUT / "ohlcv_5m.csv", candle_rows)
+    write_csv(OUT / "trades_5m_distributions.csv", trade_rows)
+    write_csv(OUT / "order_events_5m.csv", order_rows)
+    write_csv(OUT / "open_interest_hourly.csv", oi_rows)
+    (OUT / "collection_coverage.json").write_text(
+        json.dumps({
+            "status": "complete" if len(coverage) == len(symbols)
+                      and all(not x.get("error") and not x.get("failed_chunks")
+                              and not x.get("execution_truncated")
+                              and not x.get("order_truncated")
+                              for x in coverage.values()) else "incomplete",
+            "symbols_requested": len(symbols),
+            "symbols_returned": len(collected),
+            "event_windows": len(events),
+            "rows": {
+                "ohlcv_5m": len(candle_rows),
+                "trades_5m_distributions": len(trade_rows),
+                "order_events_5m": len(order_rows),
+                "open_interest_hourly": len(oi_rows),
+            },
+            "coverage_by_symbol": coverage,
+            "analysis_performed": False,
+            "weights_or_scores_applied": False,
+            "raw_trade_records_are_grouped_by_5m_bucket": True,
+            "trade_records_are_collected_only_until_first_5pct_touch": True,
+            "ohlcv_includes_12h_forward_outcome_window": True,
+        }, indent=2, allow_nan=False),
+        encoding="utf-8",
+    )
+    print(json.dumps({
+        "symbols": len(symbols), "events": len(events),
+        "ohlcv_rows": len(candle_rows), "trade_buckets": len(trade_rows),
+        "order_buckets": len(order_rows), "oi_rows": len(oi_rows),
+        "output": str(OUT),
+    }, indent=2), flush=True)
+
+    if len(collected) != len(symbols) or any(
+        x.get("error") or x.get("failed_chunks")
+        or x.get("execution_truncated") or x.get("order_truncated")
+        for x in coverage.values()
+    ):
+        raise RuntimeError(
+            "Microstructure collection is incomplete; inspect collection_coverage.json. "
+            "Partial output is preserved for diagnosis, not marked as a complete dataset."
+        )
+
+
+if __name__ == "__main__":
+    main()
