@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "event_finished",
+  "phase": "event_fetch_completed_processing",
   "qualifying_events_total": 15,
   "events_with_valid_two_snapshot_windows": 15,
   "events_with_two_snapshots_completed": 4,
@@ -8,9 +8,9 @@
   "records_total": 30,
   "records_remaining": 22,
   "persisted_event_files": 4,
-  "last_updated_utc": "2026-12-25T19:09:36.888212+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
+  "last_updated_utc": "2026-12-25T19:09:41.393841+00:00",
+  "current_event_id": "2026-12-08|PF_LPTUSD|up|1796727600000",
+  "current_event_symbol": "PF_LPTUSD",
   "active_events": [],
   "events_remaining": 11,
   "events_with_windows_downloaded": 4,
@@ -379,10 +379,12 @@
       "attempts_used": 1
     },
     "2026-12-08|PF_LPTUSD|up|1796727600000": {
-      "status": "queued_for_fetch",
+      "status": "fetch_completed_processing",
       "symbol": "PF_LPTUSD",
       "direction": "up",
-      "snapshots": 0
+      "snapshots": 0,
+      "attempt": 0,
+      "attempts_limit": 5
     },
     "2026-12-01|PF_MELANIAUSD|up|1796137200000": {
       "status": "queued_for_fetch",
