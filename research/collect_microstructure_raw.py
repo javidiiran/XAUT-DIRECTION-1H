@@ -254,6 +254,7 @@ def main():
                 "order_events": "raw_order_events.csv.gz",
             },
             "coverage_by_symbol": coverage,
+            "btc_context_coverage": btc_coverage,
             "analysis_performed": False,
             "weights_or_scores_applied": False,
             "raw_trade_records_are_grouped_by_5m_bucket": True,
