@@ -361,12 +361,9 @@ def main():
             done = len(five_minute) + len(failures_5m)
             if done % 10 == 0 or done == len(windows_by_symbol):
                 print(f"Targeted 5m {done}/{len(windows_by_symbol)}; failures={len(failures_5m)}", flush=True)
-    if failures_5m or len(five_minute) != len(windows_by_symbol):
-        raise RuntimeError(
-            f"Targeted 5m collection incomplete: {len(failures_5m)} symbol failures. "
-            f"{failures_5m}"
-        )
-
+    # Keep every discovered case in the manifest. If Kraken has no 5m
+    # history for a candidate, mark it explicitly and continue collecting
+    # every other event instead of discarding the whole research run.
     enriched_cases, missing = [], []
     cases_by_id = {}
     for case in cases:
@@ -377,6 +374,10 @@ def main():
         )
         if window is None:
             missing.append(event_id)
+            enriched_cases.append({
+                **case, "event_id": event_id, "sample_type": "case",
+                "window_status": "missing_5m_history",
+            })
             continue
         enriched = {
             **case, **window, "event_id": event_id,
@@ -384,10 +385,6 @@ def main():
         }
         enriched_cases.append(enriched)
         cases_by_id[event_id] = enriched
-    if missing:
-        raise RuntimeError(
-            f"{len(missing)} qualifying daily movers lack a complete 0.5%-to-5% path: {missing}"
-        )
 
     enriched_controls, unmatched = [], []
     for control in controls:
