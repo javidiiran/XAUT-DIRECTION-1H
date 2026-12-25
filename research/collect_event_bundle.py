@@ -760,7 +760,7 @@ def prepare_shared_coin_and_micro_checkpoints(events, btc_symbol, max_workers=4)
                     eid = event["event_id"]
                     left, right = int(event["fetch_start_ms"]), int(event["fetch_end_ms"])
                     trade_left, trade_right = int(event["window_start_ms"]), int(event["window_end_ms"])
-                    event_candles = [row for row in candles if left <= int(row["time"]) <= right]
+                    event_candles = [row for row in candles if left <= int(row["time"]) < right]
                     event_trades = {str(ts): value for ts, value in trades.items()
                                     if trade_left <= int(ts) <= trade_right}
                     event_orders = {str(ts): value for ts, value in orders.items()
