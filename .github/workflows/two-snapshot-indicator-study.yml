@@ -13,7 +13,7 @@ on:
 
 concurrency:
   group: two-snapshot-indicator-study-main
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
