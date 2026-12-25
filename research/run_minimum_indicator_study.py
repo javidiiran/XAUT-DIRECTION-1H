@@ -199,7 +199,7 @@ def _collect_with_split(fetcher, start_ms, end_ms, symbol, kind):
     return left_rows + right_rows, combined, left_bad + right_bad
 
 
-def fetch_symbol_data_complete(symbol, windows, trade_windows=None):
+def fetch_symbol_data_complete(symbol, windows, trade_windows=None, include_raw_records=False):
     candles = {}
     trades = []
     orders = []
@@ -270,16 +270,23 @@ def fetch_symbol_data_complete(symbol, windows, trade_windows=None):
         )
     if status["failed_chunks"]:
         status["excluded_reason"] = "historical executions/order events remained truncated after 15-minute splitting"
+        if include_raw_records:
+            return symbol, [], {}, {}, status, [], []
         return symbol, [], {}, {}, status
 
     trade_dedup = {(x[0], x[1], x[2], x[3]): x for x in trades}
     order_dedup = {(x[0], x[1], x[2], x[3], x[4]): x for x in orders}
-    return (
+    raw_trades = list(trade_dedup.values())
+    raw_orders = list(order_dedup.values())
+    result = (
         symbol, ordered_candles,
-        base.aggregate_trades(list(trade_dedup.values())),
-        base.aggregate_orders(list(order_dedup.values())),
+        base.aggregate_trades(raw_trades),
+        base.aggregate_orders(raw_orders),
         status,
     )
+    if include_raw_records:
+        return (*result, raw_trades, raw_orders)
+    return result
 
 def early_row(row):
     stage = row.get("initial_move_stage")
