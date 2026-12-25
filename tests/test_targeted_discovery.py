@@ -1,9 +1,11 @@
-from datetime import datetime
+import gzip
+
 
 from research.discover_daily_movers import (
     HOUR_MS,
     discover_daily_cohorts,
     find_early_window,
+    write_gzip_csv,
     tehran_day_bounds,
 )
 
@@ -68,3 +70,19 @@ def test_hourly_discovery_separates_pumps_dumps_and_matches_quiet_controls():
     assert len(controls) == 1
     assert controls[0]["symbol"] == "PF_QUIETUSD"
     assert controls[0]["matched_case_direction"] in {"up", "down"}
+
+
+
+def test_universe_hourly_archive_is_compressed_and_reusable(tmp_path):
+    path = tmp_path / "universe_1h_ohlcv.csv.gz"
+    write_gzip_csv(path, [
+        {"symbol": "PF_TESTUSD", "time": 1, "open": 10, "high": 11,
+         "low": 9, "close": 10.5, "volume": 100},
+    ])
+
+    with gzip.open(path, "rt", encoding="utf-8") as handle:
+        content = handle.read()
+
+    assert content.startswith("symbol,time,open,high,low,close,volume")
+    assert "PF_TESTUSD" in content
+    assert "100" in content
