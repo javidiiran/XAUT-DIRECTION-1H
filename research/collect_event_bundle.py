@@ -366,7 +366,14 @@ def main():
         if payload is None:
             event_coverage[event["event_id"]] = {"complete": False, "error": errors.get(event["event_id"])}
             continue
-        event_coverage[event["event_id"]] = {"complete": payload["complete"], **payload["coverage"]}
+        event_id = event["event_id"]
+        event_coverage[event_id] = {
+            "complete": payload["complete"], **payload["coverage"],
+            "deferred_to_final_retry": event_id in deferred,
+            "final_retry_attempted": event_id in deferred,
+            "final_retry_complete": bool(payload["complete"]) if event_id in deferred else None,
+            "first_pass_error": errors.get(event_id),
+        }
         rows = _event_rows(event, payload, btc_symbol)
         for target, part in zip(all_rows, rows):
             target.extend(part)
