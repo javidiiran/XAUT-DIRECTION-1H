@@ -457,6 +457,7 @@ def main():
         "universe": {
             "tradeable_contracts": len(contracts),
             "hourly_histories_downloaded": len(hourly),
+            "hourly_candle_rows_saved": len(hourly_archive_rows),
             "targeted_5m_symbols": len(five_minute),
             "targeted_5m_case_symbol_days": len(selected_days),
         },
