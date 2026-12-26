@@ -183,6 +183,12 @@ class RiskClassificationEngine:
         imbalance = values.get("notional_imbalance")
         if isinstance(imbalance, (int, float)):
             confirmations["notional_imbalance"] = float(imbalance) * direction >= 0.20
+        # OrderFlowEngine emits OFI only after checksum-valid incremental L2 updates,
+        # so a directional OFI reading is a legitimate independent confirmation.
+        # It is optional: sparse L2 coverage must never be a universal hard gate.
+        ofi = values.get("ofi")
+        if isinstance(ofi, (int, float)):
+            confirmations["checksum_valid_ofi"] = float(ofi) * direction > 0
         return sum(confirmations.values()), confirmations
 
     @classmethod
@@ -415,16 +421,15 @@ class RiskClassificationEngine:
                 if flow_score is None or flow_score < 0.70: failed.append("directional_flow_below_0.70")
                 rejection_diagnostics.append({"direction": label, "reason": "core_confirmation_failed", "failed": failed})
                 continue
-            # Require at least activity + signed order-flow as two independent
-            # coin-specific families. A third corroborator is accepted from OI
-            # context or directionally aligned checksum-valid L2 OFI. VPIN is
-            # direction-neutral toxicity context and cannot confirm a direction.
+            # Require at least two distinct directional flow observations in addition
+            # to the separate activity-anomaly gate. OFI is accepted only when present;
+            # OrderFlowEngine emits it after checksum-valid L2 updates. VPIN is neutral.
             flow_confirmation_count, flow_confirmation_details = (
                 self._directional_flow_confirmations(fv, direction)
             )
-            # Require abnormal participation plus at least two agreeing trade-flow
-            # measurements. OI and L2 OFI strengthen ranking when present, but their
-            # historically sparse coverage must not suppress otherwise complete signals.
+            # Require two agreeing flow observations among CVD, buy/sell notional,
+            # taker imbalance and checksum-valid OFI. OI remains corroborative only;
+            # missing OI or L2 data alone cannot veto a candidate.
             if confirmations < 2 or flow_confirmation_count < 2:
                 rejection_diagnostics.append({"direction": label, "reason": "independent_support_missing",
                     "confirmation_families": confirmations,
