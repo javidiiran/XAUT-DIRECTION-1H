@@ -165,27 +165,35 @@ class RiskClassificationEngine:
 
     @classmethod
     def _directional_flow_confirmations(cls, values, direction):
-        """Count distinct directional trade-flow measurements; unavailable OI/L2 is not mandatory."""
-        confirmations = {}
+        """Count independent families, not correlated fields from the same trade stream."""
+        trade_votes = []
         buy_qty, sell_qty = values.get("aggressive_buy_qty"), values.get("aggressive_sell_qty")
         if all(isinstance(x, (int, float)) and x >= 0 for x in (buy_qty, sell_qty)):
             total = float(buy_qty) + float(sell_qty)
             if total > 0:
                 aligned_cvd = direction * (float(buy_qty) - float(sell_qty)) / total
-                confirmations["cvd"] = aligned_cvd >= 0.20
+                trade_votes.append(aligned_cvd >= 0.20)
         buy_notional, sell_notional = values.get("buy_notional"), values.get("sell_notional")
         if all(isinstance(x, (int, float)) and x >= 0 for x in (buy_notional, sell_notional)):
             aligned_buy = float(buy_notional) if direction > 0 else float(sell_notional)
             aligned_sell = float(sell_notional) if direction > 0 else float(buy_notional)
             total = aligned_buy + aligned_sell
             if total > 0:
-                confirmations["buy_sell_ratio"] = aligned_buy / total >= 0.60
+                trade_votes.append(aligned_buy / total >= 0.60)
         imbalance = values.get("notional_imbalance")
         if isinstance(imbalance, (int, float)):
-            confirmations["notional_imbalance"] = float(imbalance) * direction >= 0.20
-        # OrderFlowEngine emits OFI only after checksum-valid incremental L2 updates,
-        # so a directional OFI reading is a legitimate independent confirmation.
-        # It is optional: sparse L2 coverage must never be a universal hard gate.
+            trade_votes.append(float(imbalance) * direction >= 0.20)
+
+        confirmations = {}
+        if trade_votes:
+            # CVD, buy/sell notional and notional imbalance are all derived from
+            # the same taker-trade stream. They form one majority-vote family.
+            confirmations["taker_trade_flow"] = (
+                sum(trade_votes) > len(trade_votes) / 2
+            )
+
+        # OFI is a separate L2 family and is emitted only after checksum-valid
+        # incremental book updates. It is optional because historical coverage is sparse.
         ofi = values.get("ofi")
         if isinstance(ofi, (int, float)):
             confirmations["checksum_valid_ofi"] = float(ofi) * direction > 0
@@ -427,10 +435,10 @@ class RiskClassificationEngine:
             flow_confirmation_count, flow_confirmation_details = (
                 self._directional_flow_confirmations(fv, direction)
             )
-            # Require two agreeing flow observations among CVD, buy/sell notional,
-            # taker imbalance and checksum-valid OFI. OI remains corroborative only;
-            # missing OI or L2 data alone cannot veto a candidate.
-            if confirmations < 2 or flow_confirmation_count < 2:
+            # Activity and directional trade flow are separate core families.
+            # CVD, buy/sell notional and taker imbalance are one correlated family;
+            # checksum-valid OFI can add an independent second flow confirmation.
+            if confirmations < 2 or flow_confirmation_count < 1:
                 rejection_diagnostics.append({"direction": label, "reason": "independent_support_missing",
                     "confirmation_families": confirmations,
                     "directional_flow_confirmations": flow_confirmation_count,
@@ -481,7 +489,7 @@ class RiskClassificationEngine:
                 "extreme_participation_gate": anomaly_details,
                 "pre_main_move_only": initial_move <= 0.05,
                 "move_already_started": initial_move > 0.0,
-                "directional_confirmation_policy": "activity_and_taker_flow_plus_OI_or_directional_checksum_valid_OFI",
+                "directional_confirmation_policy": "activity_plus_directional_taker_trade_flow; checksum_valid_OFI_is_optional_independent_corroboration",
                 "family_scores": {k: round(v, 4) if v is not None else None for k, v in families.items()},
                 "missing_families": [k for k, v in families.items() if v is None],
                 "bitcoin_context": btc_details,
