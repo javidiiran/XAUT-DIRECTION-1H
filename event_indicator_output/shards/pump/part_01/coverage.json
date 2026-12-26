@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "collecting_indicator_windows",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 22,
   "events_with_valid_two_snapshot_windows": 22,
   "events_with_two_snapshots_completed": 20,
@@ -8,13 +8,24 @@
   "records_total": 44,
   "records_remaining": 4,
   "persisted_event_files": 20,
-  "last_updated_utc": "2026-12-26T09:04:03.554411+00:00",
+  "last_updated_utc": "2026-12-26T09:04:33.841615+00:00",
   "current_event_id": null,
   "current_event_symbol": null,
-  "active_events": [],
+  "active_events": [
+    {
+      "event_id": "2026-12-25|PF_SPKUSD|up|1798192800000",
+      "symbol": "PF_SPKUSD",
+      "direction": "up"
+    },
+    {
+      "event_id": "2026-12-25|PF_CATIUSD|up|1798185600000",
+      "symbol": "PF_CATIUSD",
+      "direction": "up"
+    }
+  ],
   "events_remaining": 2,
   "events_with_windows_downloaded": 0,
-  "symbols_total": 0,
+  "symbols_total": 2,
   "symbols_fetched": 0,
   "progress_percent": 90.91,
   "pump_events_over_15pct": 22,
