@@ -405,6 +405,9 @@ def main():
     write_progress()
 
     def publish_live_checkpoint(reason):
+        # In shard mode the parent publishes the merged bundle once, after all shards finish.
+        if shard_direction:
+            return True
         # Publish compact event CSVs and current coverage manifest to main.
         try:
             subprocess.run(["git","config","user.name","github-actions[bot]"],check=True,

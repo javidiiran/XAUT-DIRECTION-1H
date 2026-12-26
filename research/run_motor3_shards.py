@@ -21,6 +21,12 @@ def number(value):
     except (TypeError,ValueError):
         return None
 
+def completed_event_count(report,direction):
+    """Read the direction-specific completed-event counter from a shard report."""
+    field = "pump_events_with_two_snapshots" if direction == "up" else "dump_events_with_two_snapshots"
+    return int(report.get(field, report.get("events_with_two_snapshots_completed", 0)) or 0)
+
+
 def valid_checkpoint_rows(rows,event_id,direction):
     if len(rows)!=2:
         return False
@@ -34,6 +40,43 @@ def valid_checkpoint_rows(rows,event_id,direction):
         if any(name not in row for name in NAMES):
             return False
     return True
+
+def publish_merged_outputs():
+    """Persist the merged shard bundle once, after all workers have stopped."""
+    if os.getenv("GITHUB_ACTIONS") != "true":
+        return None
+    try:
+        subprocess.run(["git","config","user.name","github-actions[bot]"],check=True,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+        subprocess.run(["git","config","user.email","41898282+github-actions[bot]@users.noreply.github.com"],
+                       check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+        subprocess.run(["git","add","-f","-A","--",str(BASE)],check=True,
+                       capture_output=True,text=True)
+        changed=subprocess.run(["git","diff","--cached","--quiet"])
+        if changed.returncode==0:
+            print("MOTOR3_PUBLISH unchanged",flush=True)
+            return True
+        if changed.returncode!=1:
+            raise RuntimeError("git diff --cached failed")
+        subprocess.run(["git","commit","-m","Persist merged pump-dump event snapshots"],
+                       check=True,capture_output=True,text=True)
+        subprocess.run(["git","fetch","origin","main"],check=True,capture_output=True,text=True)
+        subprocess.run(["git","rebase","origin/main"],check=True,capture_output=True,text=True)
+        subprocess.run(["git","push","origin","HEAD:main"],check=True,capture_output=True,text=True)
+        return True
+    except subprocess.CalledProcessError as exc:
+        detail=(exc.stderr or exc.stdout or str(exc))[-2000:]
+        print(f"MOTOR3_PUBLISH_ERROR command={exc.cmd!r} detail={detail}",flush=True)
+        try:
+            subprocess.run(["git","rebase","--abort"],check=False,
+                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        return False
+    except Exception as exc:
+        print(f"MOTOR3_PUBLISH_ERROR {type(exc).__name__}: {exc}",flush=True)
+        return False
+
 
 def main():
     if not (SOURCE/"walk_forward_report.json").is_file():
@@ -86,8 +129,8 @@ def main():
             shard_results.append({"direction":label,"part":index+1,"status":report.get("status","unknown"),
                                   "events_total":report.get("qualifying_events_total",0),
                                   "records_completed":report.get("records_completed",0),
-                                  "events_completed":report.get("events_with_two_snapshots_completed",0),
-                                  "events_remaining":report.get("events_remaining",0),
+                                  "events_completed":completed_event_count(report,direction),
+                                  "events_remaining":max(0, int(report.get("qualifying_events_total",0)) - completed_event_count(report,direction)),
                                   "coverage_file":str(coverage_path)})
             print("MOTOR3_SHARD_PROGRESS "+json.dumps(shard_results[-1],ensure_ascii=False),flush=True)
 
@@ -108,7 +151,7 @@ def main():
                 report=json.loads(report_path.read_text(encoding="utf-8"))
                 event_totals[direction]+=int(report.get("qualifying_events_total",0))
                 eligible_totals[direction]+=int(report.get("events_with_valid_two_snapshot_windows",0))
-                completed_totals[direction]+=int(report.get("events_with_two_snapshots_completed",0))
+                completed_totals[direction]+=completed_event_count(report,direction)
                 skipped_totals[direction]+=int(report.get("events_skipped_after_5_attempts",0))
                 for event_id,item in report.get("coverage",{}).items():
                     if event_id in coverage:
@@ -182,6 +225,11 @@ def main():
       "pump_analysis_rows":len(pump_analysis),"dump_analysis_rows":len(dump_analysis),
       "coverage":coverage}
     (BASE/"coverage.json").write_text(json.dumps(summary,indent=2,ensure_ascii=False),encoding="utf-8")
+
+    # Shard workers do not publish independently: their parent owns the only
+    # Git commit, avoiding rebase conflicts from the parent's restored checkpoints.
+    publication = publish_merged_outputs()
+    print("MOTOR3_PUBLISH "+json.dumps({"success":publication},ensure_ascii=False),flush=True)
     print("MOTOR3_FINAL "+json.dumps({k:v for k,v in summary.items() if k!="coverage"},ensure_ascii=False),flush=True)
     if summary["status"]!="complete":
         raise SystemExit(1)

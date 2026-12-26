@@ -188,3 +188,17 @@ def test_truncated_kraken_feeds_are_excluded_and_get_specific_missing_reasons():
     errors = json.loads(result["indicator_errors"])
     assert "truncated" in errors["order_book_imbalance"]
     assert "empty_response" in errors["open_interest_delta"]
+
+
+
+def test_motor3_merge_reads_direction_specific_completed_event_counts():
+    from research.run_motor3_shards import completed_event_count
+
+    report = {
+        "pump_events_with_two_snapshots": 154,
+        "dump_events_with_two_snapshots": 195,
+        "events_with_two_snapshots_completed": 349,
+    }
+    assert completed_event_count(report, "up") == 154
+    assert completed_event_count(report, "down") == 195
+    assert completed_event_count({"events_with_two_snapshots_completed": 7}, "up") == 7
