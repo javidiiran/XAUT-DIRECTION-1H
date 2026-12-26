@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "collecting_indicator_windows",
+  "phase": "fetching_market_data",
   "qualifying_events_total": 25,
   "events_with_valid_two_snapshot_windows": 25,
   "events_with_two_snapshots_completed": 24,
@@ -8,13 +8,19 @@
   "records_total": 50,
   "records_remaining": 2,
   "persisted_event_files": 24,
-  "last_updated_utc": "2026-12-26T09:05:08.560937+00:00",
-  "current_event_id": null,
-  "current_event_symbol": null,
-  "active_events": [],
+  "last_updated_utc": "2026-12-26T09:05:38.766199+00:00",
+  "current_event_id": "2026-12-25|PF_JTOUSD|up|1798192800000",
+  "current_event_symbol": "PF_JTOUSD",
+  "active_events": [
+    {
+      "event_id": "2026-12-25|PF_JTOUSD|up|1798192800000",
+      "symbol": "PF_JTOUSD",
+      "direction": "up"
+    }
+  ],
   "events_remaining": 1,
   "events_with_windows_downloaded": 0,
-  "symbols_total": 0,
+  "symbols_total": 1,
   "symbols_fetched": 0,
   "progress_percent": 96.0,
   "pump_events_over_15pct": 25,
