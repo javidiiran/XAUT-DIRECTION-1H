@@ -122,33 +122,41 @@ class RiskClassificationEngine:
 
     @classmethod
     def _flow_family(cls, values, direction):
-        # Taker imbalance is primary; liquidation-side flow is a separate,
-        # lower-weight forced-flow feature; checksum-valid L2 OFI complements both.
+        # Directional flow weights reflect the archived study: CVD 30%,
+        # buy/sell notional ratio 25%, taker notional imbalance 25%,
+        # checksum-valid OFI 15%, liquidation flow 5%.
+        components = []
+        buy_qty, sell_qty = values.get("aggressive_buy_qty"), values.get("aggressive_sell_qty")
+        if all(isinstance(x, (int, float)) and x >= 0 for x in (buy_qty, sell_qty)):
+            total_qty = float(buy_qty) + float(sell_qty)
+            if total_qty > 0:
+                cvd_aligned = direction * (float(buy_qty) - float(sell_qty)) / total_qty
+                components.append((cls._clamp((cvd_aligned + 0.10) / 0.70), 0.30))
+        buy_notional, sell_notional = values.get("buy_notional"), values.get("sell_notional")
+        if all(isinstance(x, (int, float)) and x >= 0 for x in (buy_notional, sell_notional)):
+            aligned_buy = float(buy_notional) if direction > 0 else float(sell_notional)
+            aligned_sell = float(sell_notional) if direction > 0 else float(buy_notional)
+            if aligned_buy + aligned_sell > 0:
+                ratio = aligned_buy / max(aligned_sell, 1e-12)
+                ratio_score = cls._clamp((log2(max(ratio, 1e-12)) + 0.25) / 1.75)
+                components.append((ratio_score, 0.25))
         imbalance = values.get("notional_imbalance")
-        trade_score = None
         if isinstance(imbalance, (int, float)):
             aligned = float(imbalance) * direction
-            trade_score = cls._clamp((aligned + 0.10) / 0.70)
-        liq_buy = values.get("liquidation_buy_notional")
-        liq_sell = values.get("liquidation_sell_notional")
-        buy_notional = values.get("buy_notional")
-        sell_notional = values.get("sell_notional")
-        liq_score = None
+            components.append((cls._clamp((aligned + 0.10) / 0.70), 0.25))
+        ofi = values.get("ofi")
+        if isinstance(ofi, (int, float)):
+            components.append((1.0 if float(ofi) * direction > 0 else 0.0, 0.15))
+        liq_buy, liq_sell = values.get("liquidation_buy_notional"), values.get("liquidation_sell_notional")
         if all(isinstance(x, (int, float)) and x >= 0 for x in (liq_buy, liq_sell)):
             liq_total = float(liq_buy) + float(liq_sell)
             traded_total = (float(buy_notional) + float(sell_notional)
                             if isinstance(buy_notional, (int, float))
                             and isinstance(sell_notional, (int, float)) else 0.0)
-            # Ignore tiny liquidation prints; require >=5% of observed traded notional.
             if liq_total > 0 and traded_total > 0 and liq_total / traded_total >= 0.05:
-                liq_imbalance = (float(liq_buy) - float(liq_sell)) / liq_total
-                liq_score = cls._clamp((liq_imbalance * direction + 0.10) / 0.70)
-        ofi = values.get("ofi")
-        book_score = (1.0 if ofi * direction > 0 else 0.0) if isinstance(ofi, (int, float)) else None
-        components = []
-        if trade_score is not None: components.append((trade_score, 0.60))
-        if liq_score is not None: components.append((liq_score, 0.15))
-        if book_score is not None: components.append((book_score, 0.25))
+                aligned_liq = float(liq_buy) if direction > 0 else float(liq_sell)
+                liq_score = cls._clamp((aligned_liq / liq_total + 0.10) / 0.70)
+                components.append((liq_score, 0.05))
         if not components:
             return None
         return sum(score * weight for score, weight in components) / sum(
