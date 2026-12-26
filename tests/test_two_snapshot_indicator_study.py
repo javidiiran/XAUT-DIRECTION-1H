@@ -247,3 +247,28 @@ def test_percent_change_is_not_calculated_for_signed_indicators():
     assert delta["buy_sell_volume_ratio_percent_change_vs_10h"] == 100.0
     assert indicator_percent_change("cvd", -10.0, -5.0) is None
     assert indicator_percent_change("rvol", 2.0, 3.0) == 50.0
+
+
+
+def test_motor3_accepts_explicit_discovery_exclusions_but_rejects_collection_gaps():
+    from research.run_motor3_shards import shard_collection_execution_complete
+
+    partial_but_accounted = {
+        "status": "partial",
+        "qualifying_events_total": 350,
+        "events_with_valid_two_snapshot_windows": 349,
+        "events_with_two_snapshots_completed": 349,
+        "records_completed": 698,
+        "motor3_shard_failures": [],
+        "coverage": {str(i): {} for i in range(350)},
+    }
+    assert shard_collection_execution_complete(partial_but_accounted)
+
+    collection_gap = dict(partial_but_accounted)
+    collection_gap["events_with_two_snapshots_completed"] = 348
+    collection_gap["records_completed"] = 696
+    assert not shard_collection_execution_complete(collection_gap)
+
+    missing_event_manifest = dict(partial_but_accounted)
+    missing_event_manifest["coverage"] = {str(i): {} for i in range(349)}
+    assert not shard_collection_execution_complete(missing_event_manifest)

@@ -55,6 +55,22 @@ def valid_checkpoint_rows(rows,event_id,direction):
             return False
     return True
 
+def shard_collection_execution_complete(summary):
+    """True when every event with a valid discovery window has two saved snapshots.
+
+    Discovery events lacking historical 5m candles remain explicit exclusions in
+    the partial coverage manifest; they are not misreported as a Motor 3 failure.
+    """
+    return (
+        not summary.get("motor3_shard_failures")
+        and int(summary.get("events_with_two_snapshots_completed", 0))
+            == int(summary.get("events_with_valid_two_snapshot_windows", 0))
+        and len(summary.get("coverage", {})) == int(summary.get("qualifying_events_total", 0))
+        and int(summary.get("records_completed", 0))
+            == 2 * int(summary.get("events_with_two_snapshots_completed", 0))
+    )
+
+
 def publish_merged_outputs():
     """Persist the merged shard bundle once, after all workers have stopped."""
     if os.getenv("GITHUB_ACTIONS") != "true":
@@ -247,7 +263,7 @@ def main():
     publication = publish_merged_outputs()
     print("MOTOR3_PUBLISH "+json.dumps({"success":publication},ensure_ascii=False),flush=True)
     print("MOTOR3_FINAL "+json.dumps({k:v for k,v in summary.items() if k!="coverage"},ensure_ascii=False),flush=True)
-    if summary["status"]!="complete":
+    if not shard_collection_execution_complete(summary):
         raise SystemExit(1)
 
 if __name__=="__main__":
