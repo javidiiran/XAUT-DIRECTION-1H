@@ -1,0 +1,5 @@
+direction,snapshot,joint_valid_events,both_cvd_positive_and_ratio_gt_1,pct
+pump,10h_before_main_move,101,52,51.5
+pump,when_move_reaches_3pct,97,50,51.5
+dump,10h_before_main_move,132,52,39.4
+dump,when_move_reaches_3pct,132,85,64.4
