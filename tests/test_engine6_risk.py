@@ -169,13 +169,17 @@ def test_rejects_counter_move_worse_than_two_percent():
     assert engine._continuation_candidate(event) is None
 
 
-def test_two_core_families_need_directional_ofi_when_oi_is_unavailable():
+def test_activity_and_taker_flow_are_core_families_when_oi_and_ofi_are_unavailable():
     engine = RiskClassificationEngine()
     event = _event("PF_TWO_FAMILIES", 0.003, 1, activity_ratio=3.0, flow=0.65, retrace=0.0, oi=None)
+    event.evidence["order_flow"]["values"]["ofi"] = None
     candidate = engine._continuation_candidate(event)
     assert candidate is not None
     assert candidate["independent_confirmation_families"] == 2
-    assert candidate["directional_confirmation_policy"].endswith("directional_checksum_valid_OFI")
+    assert candidate["directional_confirmation_policy"] == (
+        "activity_plus_directional_taker_trade_flow; "
+        "checksum_valid_OFI_is_optional_independent_corroboration"
+    )
 
 
 def test_counter_move_is_not_a_started_early_candidate():
