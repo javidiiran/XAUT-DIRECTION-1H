@@ -141,9 +141,13 @@ def test_event_delta_is_derived_in_memory_from_only_two_values_per_indicator():
              **{name: 4.0 for name in NAMES}}
     delta = event_delta_from_rows([before, after])
     assert len([key for key in before if key in NAMES]) == 10
+    percent_names = {
+        "large_trade_volume", "buy_sell_volume_ratio", "rvol", "vpin", "atr_expansion",
+    }
     for name in NAMES:
         assert delta[name + "_absolute_change_vs_10h"] == 2.0
-        assert delta[name + "_percent_change_vs_10h"] == 100.0
+        expected = 100.0 if name in percent_names else None
+        assert delta[name + "_percent_change_vs_10h"] == expected
     assert not any(key.endswith(("_absolute_change_vs_10h", "_percent_change_vs_10h"))
                    for key in before)
 
