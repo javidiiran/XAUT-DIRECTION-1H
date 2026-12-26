@@ -413,11 +413,11 @@ class RiskClassificationEngine:
             # unusual participation and directionally aligned taker/book flow.
             # Derivatives may be unavailable on a live feed and are not forced
             # into the confirmation count; when present they remain corroborative.
-            if (not extreme_participation or activity_score is None or activity_score < 0.40
+            if (not extreme_participation or activity_score is None or activity_score < 0.35
                     or flow_score is None or flow_score < 0.70):
                 failed = []
                 if not extreme_participation: failed.append("extreme_participation_not_met")
-                if activity_score is None or activity_score < 0.40: failed.append("activity_score_below_0.40")
+                if activity_score is None or activity_score < 0.40: failed.append("activity_score_below_0.35")
                 if flow_score is None or flow_score < 0.70: failed.append("directional_flow_below_0.70")
                 rejection_diagnostics.append({"direction": label, "reason": "core_confirmation_failed", "failed": failed})
                 continue
