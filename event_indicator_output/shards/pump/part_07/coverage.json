@@ -1,6 +1,6 @@
 {
   "status": "running",
-  "phase": "writing_event_checkpoints",
+  "phase": "event_finished",
   "qualifying_events_total": 6,
   "events_with_valid_two_snapshot_windows": 5,
   "events_with_two_snapshots_completed": 5,
@@ -8,16 +8,10 @@
   "records_total": 12,
   "records_remaining": 2,
   "persisted_event_files": 5,
-  "last_updated_utc": "2026-12-26T09:07:23.148162+00:00",
-  "current_event_id": "2026-12-25|PF_BATUSD|up|1798160400000",
-  "current_event_symbol": "PF_BATUSD",
-  "active_events": [
-    {
-      "event_id": "2026-12-25|PF_BATUSD|up|1798160400000",
-      "symbol": "PF_BATUSD",
-      "direction": "up"
-    }
-  ],
+  "last_updated_utc": "2026-12-26T09:07:23.337407+00:00",
+  "current_event_id": null,
+  "current_event_symbol": null,
+  "active_events": [],
   "events_remaining": 1,
   "events_with_windows_downloaded": 1,
   "symbols_total": 1,
@@ -163,7 +157,8 @@
         "vpin": 1,
         "atr_expansion": 0
       },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint"
+      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
+      "attempts_used": 1
     }
   }
 }
