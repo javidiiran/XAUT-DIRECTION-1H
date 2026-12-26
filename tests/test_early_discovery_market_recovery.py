@@ -71,15 +71,15 @@ def test_two_directional_flow_confirmations_do_not_require_oi_or_l2():
         "buy_notional": 80000.0, "sell_notional": 20000.0,
     }
     count, details = RiskClassificationEngine._directional_flow_confirmations(values, 1)
-    assert count == 2
-    assert details == {"cvd": True, "buy_sell_ratio": True}
+    assert count == 1
+    assert details == {"taker_trade_flow": True}
 
 
 def test_single_directional_flow_measurement_is_not_enough():
     values = {"aggressive_buy_qty": 900.0, "aggressive_sell_qty": 100.0}
     count, details = RiskClassificationEngine._directional_flow_confirmations(values, 1)
     assert count == 1
-    assert details == {"cvd": True}
+    assert details == {"taker_trade_flow": True}
 
 
 def test_flow_confirmations_are_direction_specific():
@@ -90,5 +90,28 @@ def test_flow_confirmations_are_direction_specific():
     }
     pump_count, _ = RiskClassificationEngine._directional_flow_confirmations(values, 1)
     dump_count, _ = RiskClassificationEngine._directional_flow_confirmations(values, -1)
-    assert pump_count == 3
+    assert pump_count == 1
     assert dump_count == 0
+
+
+
+def test_checksum_valid_ofi_is_a_separate_confirmation_family():
+    values = {
+        "aggressive_buy_qty": 800.0, "aggressive_sell_qty": 200.0,
+        "buy_notional": 80000.0, "sell_notional": 20000.0,
+        "notional_imbalance": 0.60, "ofi": 0.35,
+    }
+    count, details = RiskClassificationEngine._directional_flow_confirmations(values, 1)
+    assert count == 2
+    assert details == {"taker_trade_flow": True, "checksum_valid_ofi": True}
+
+
+def test_correlated_taker_metrics_cannot_outvote_a_bearish_trade_flow():
+    values = {
+        "aggressive_buy_qty": 400.0, "aggressive_sell_qty": 600.0,
+        "buy_notional": 40000.0, "sell_notional": 60000.0,
+        "notional_imbalance": -0.20,
+    }
+    count, details = RiskClassificationEngine._directional_flow_confirmations(values, 1)
+    assert count == 0
+    assert details == {"taker_trade_flow": False}
