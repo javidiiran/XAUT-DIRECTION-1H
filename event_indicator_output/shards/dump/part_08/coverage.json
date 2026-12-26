@@ -124,12 +124,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_PONSUSD|down|1796421600000": {
+    "2026-12-13|PF_PORTALUSD|down|1797152400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-13|PF_PORTALUSD|down|1797152400000": {
+    "2026-12-05|PF_PONSUSD|down|1796421600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

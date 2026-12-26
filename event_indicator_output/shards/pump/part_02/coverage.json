@@ -59,12 +59,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-20|PF_LUNA2USD|up|1797782400000": {
+    "2026-12-08|PF_LPTUSD|up|1796727600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-08|PF_LPTUSD|up|1796727600000": {
+    "2026-12-20|PF_LUNA2USD|up|1797782400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

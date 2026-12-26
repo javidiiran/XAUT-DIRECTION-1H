@@ -49,12 +49,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-11-27|PF_CFGUSD|up|1795770000000": {
+    "2026-12-16|PF_CATIUSD|up|1797404400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-16|PF_CATIUSD|up|1797404400000": {
+    "2026-11-27|PF_CFGUSD|up|1795770000000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -79,12 +79,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-06|PF_PONSUSD|up|1796551200000": {
+    "2026-11-28|PF_PORTALUSD|up|1795831200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-11-28|PF_PORTALUSD|up|1795831200000": {
+    "2026-12-06|PF_PONSUSD|up|1796551200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

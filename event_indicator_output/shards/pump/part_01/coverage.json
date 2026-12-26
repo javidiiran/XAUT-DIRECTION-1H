@@ -39,7 +39,7 @@
   "dump_analysis_rows": 10,
   "open_interest_available_events": 0,
   "coverage": {
-    "2026-11-29|PF_CFGUSD|up|1795914000000": {
+    "2026-12-06|PF_BRETTUSD|up|1796569200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -59,7 +59,7 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-06|PF_BRETTUSD|up|1796569200000": {
+    "2026-11-29|PF_CFGUSD|up|1795914000000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -119,12 +119,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-25|PF_SPKUSD|up|1798192800000": {
+    "2026-12-06|PF_SPXUSD|up|1796572800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-06|PF_SPXUSD|up|1796572800000": {
+    "2026-12-25|PF_SPKUSD|up|1798192800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
