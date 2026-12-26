@@ -202,3 +202,20 @@ def test_motor3_merge_reads_direction_specific_completed_event_counts():
     assert completed_event_count(report, "up") == 154
     assert completed_event_count(report, "down") == 195
     assert completed_event_count({"events_with_two_snapshots_completed": 7}, "up") == 7
+
+
+
+def test_motor3_merge_removes_stale_merged_csvs_but_preserves_other_files(tmp_path):
+    from research.run_motor3_shards import reset_merged_directory
+
+    output = tmp_path / "pump"
+    output.mkdir()
+    stale = output / "stale-event.csv"
+    manifest = output / "keep.json"
+    stale.write_text("old", encoding="utf-8")
+    manifest.write_text("checkpoint", encoding="utf-8")
+
+    reset_merged_directory(output)
+
+    assert not stale.exists()
+    assert manifest.read_text(encoding="utf-8") == "checkpoint"

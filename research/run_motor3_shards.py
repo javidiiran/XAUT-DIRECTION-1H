@@ -27,6 +27,13 @@ def completed_event_count(report,direction):
     return int(report.get(field, report.get("events_with_two_snapshots_completed", 0)) or 0)
 
 
+def reset_merged_directory(directory):
+    """Remove stale merged CSVs while preserving per-event shard checkpoints."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for old_file in directory.glob("*.csv"):
+        old_file.unlink()
+
+
 def valid_checkpoint_rows(rows,event_id,direction):
     if len(rows)!=2:
         return False
@@ -141,9 +148,10 @@ def main():
     eligible_totals={"up":0,"down":0}
     completed_totals={"up":0,"down":0}
     skipped_totals={"up":0,"down":0}
+    for label in ("pump","dump"):
+        reset_merged_directory(BASE/label)
     for direction,label in (("up","pump"),("down","dump")):
         target_dir=BASE/label
-        target_dir.mkdir(parents=True,exist_ok=True)
         for index in range(10):
             shard=BASE/"shards"/label/f"part_{index+1:02d}"
             report_path=shard/"coverage.json"
