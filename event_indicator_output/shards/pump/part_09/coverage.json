@@ -84,12 +84,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-17|PF_RIVERUSD|up|1797512400000": {
+    "2026-12-06|PF_RAYUSD|up|1796554800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-06|PF_RAYUSD|up|1796554800000": {
+    "2026-12-17|PF_RIVERUSD|up|1797512400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -104,12 +104,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-06|PF_XMRUSD|up|1796547600000": {
+    "2026-12-22|PF_ZECUSD|up|1797969600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-22|PF_ZECUSD|up|1797969600000": {
+    "2026-12-06|PF_XMRUSD|up|1796547600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

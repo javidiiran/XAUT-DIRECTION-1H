@@ -49,12 +49,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-04|PF_FARTCOINUSD|down|1796414400000": {
+    "2026-12-05|PF_FILUSD|down|1796421600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_FILUSD|down|1796421600000": {
+    "2026-12-04|PF_FARTCOINUSD|down|1796414400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -79,12 +79,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_SOONUSD|down|1796425200000": {
+    "2026-12-05|PF_SOLUSD|down|1796421600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_SOLUSD|down|1796421600000": {
+    "2026-12-05|PF_SOONUSD|down|1796425200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

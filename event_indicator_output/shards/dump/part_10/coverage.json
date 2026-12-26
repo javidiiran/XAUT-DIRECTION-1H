@@ -54,17 +54,17 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
+    "2026-12-05|PF_ETHFIUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
     "2026-12-05|PF_ETCUSD|down|1796425200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
     "2026-12-15|PF_EWYUSD|down|1797296400000": {
-      "status": "complete",
-      "source": "event_checkpoint",
-      "snapshots": 2
-    },
-    "2026-12-05|PF_ETHFIUSD|down|1796425200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

@@ -7,7 +7,7 @@
   "events_incomplete_at_discovery": 1,
   "pump_events_with_two_snapshots": 5,
   "dump_events_with_two_snapshots": 0,
-  "events_reused_from_checkpoint": 4,
+  "events_reused_from_checkpoint": 5,
   "snapshots_per_event": 2,
   "records_total": 12,
   "records_completed": 10,
@@ -46,6 +46,11 @@
       "direction": "up",
       "snapshots": 0
     },
+    "2026-12-25|PF_BATUSD|up|1798160400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
     "2026-12-15|PF_CHILLGUYUSD|up|1797336000000": {
       "status": "complete",
       "source": "event_checkpoint",
@@ -65,98 +70,6 @@
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
-    },
-    "2026-12-25|PF_BATUSD|up|1798160400000": {
-      "status": "complete",
-      "source": "new_collection",
-      "symbol": "PF_BATUSD",
-      "snapshots": 2,
-      "baseline_actual_timestamp_ms": 1798116900000,
-      "three_pct_actual_timestamp_ms": 1798158600000,
-      "timestamp_offsets_ms": [
-        0,
-        0
-      ],
-      "fetch_pages": [
-        {
-          "window_start_ms": 1798080600000,
-          "window_end_ms": 1798116900000,
-          "candle_status": "ok",
-          "candle_fetch_details": [
-            {
-              "window_start_ms": 1798080600000,
-              "window_end_ms": 1798116900000,
-              "status": "ok"
-            },
-            {
-              "window_start_ms": 1798122300000,
-              "window_end_ms": 1798158600000,
-              "status": "ok"
-            }
-          ],
-          "trade_pages": 1,
-          "order_pages": 100,
-          "trade_truncated": false,
-          "order_truncated": true,
-          "trade_status": "ok",
-          "order_status": "ok",
-          "trade_seconds": 0.34,
-          "order_seconds": 66.63,
-          "open_interest_status": "empty_response"
-        },
-        {
-          "window_start_ms": 1798122300000,
-          "window_end_ms": 1798158600000,
-          "candle_status": "ok",
-          "candle_fetch_details": [
-            {
-              "window_start_ms": 1798080600000,
-              "window_end_ms": 1798116900000,
-              "status": "ok"
-            },
-            {
-              "window_start_ms": 1798122300000,
-              "window_end_ms": 1798158600000,
-              "status": "ok"
-            }
-          ],
-          "trade_pages": 1,
-          "order_pages": 100,
-          "trade_truncated": false,
-          "order_truncated": true,
-          "trade_status": "ok",
-          "order_status": "ok",
-          "trade_seconds": 0.24,
-          "order_seconds": 64.13,
-          "open_interest_status": "empty_response"
-        }
-      ],
-      "indicator_names": [
-        "large_trade_volume",
-        "cvd",
-        "order_book_imbalance",
-        "liquidity_pulling",
-        "buy_sell_volume_ratio",
-        "trade_count_delta",
-        "rvol",
-        "open_interest_delta",
-        "vpin",
-        "atr_expansion"
-      ],
-      "indicators_with_missing_values": {
-        "large_trade_volume": 0,
-        "cvd": 0,
-        "order_book_imbalance": 2,
-        "liquidity_pulling": 2,
-        "buy_sell_volume_ratio": 0,
-        "trade_count_delta": 0,
-        "rvol": 0,
-        "open_interest_delta": 2,
-        "vpin": 1,
-        "atr_expansion": 0
-      },
-      "open_interest_delta": "missing_from_kraken_analytics_endpoint",
-      "attempts_used": 1
     }
   }
 }

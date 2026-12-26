@@ -99,17 +99,17 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
+    "2026-12-19|PF_WLDUSD|up|1797663600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
     "2026-12-01|PF_WLFIUSD|up|1796090400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
     "2026-12-23|PF_WLFIUSD|up|1798023600000": {
-      "status": "complete",
-      "source": "event_checkpoint",
-      "snapshots": 2
-    },
-    "2026-12-19|PF_WLDUSD|up|1797663600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

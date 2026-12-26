@@ -44,12 +44,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_ARBUSD|down|1796421600000": {
+    "2026-12-05|PF_BATUSD|down|1796425200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_BATUSD|down|1796425200000": {
+    "2026-12-05|PF_ARBUSD|down|1796421600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -89,17 +89,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-15|PF_MOGUSD|down|1797354000000": {
-      "status": "complete",
-      "source": "event_checkpoint",
-      "snapshots": 2
-    },
     "2026-12-05|PF_MOODENGUSD|down|1796425200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-22|PF_MOVRUSD|down|1797894000000": {
+    "2026-12-15|PF_MOGUSD|down|1797354000000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -109,12 +104,17 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_PORTALUSD|down|1796418000000": {
+    "2026-12-22|PF_MOVRUSD|down|1797894000000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-15|PF_RIVERUSD|down|1797346800000": {
+    "2026-12-05|PF_PENGUUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
+    "2026-12-05|PF_PORTALUSD|down|1796418000000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -124,7 +124,7 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_PENGUUSD|down|1796425200000": {
+    "2026-12-15|PF_RIVERUSD|down|1797346800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -164,12 +164,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-11-26|PF_XMRUSD|down|1795701600000": {
+    "2026-12-05|PF_XTZUSD|down|1796472000000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_XTZUSD|down|1796472000000": {
+    "2026-11-26|PF_XMRUSD|down|1795701600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

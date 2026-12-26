@@ -44,17 +44,17 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
+    "2026-12-08|PF_ENAUSD|up|1796752800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
     "2026-12-18|PF_EGLDUSD|up|1797577200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
     "2026-12-20|PF_EGLDUSD|up|1797746400000": {
-      "status": "complete",
-      "source": "event_checkpoint",
-      "snapshots": 2
-    },
-    "2026-12-08|PF_ENAUSD|up|1796752800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

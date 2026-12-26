@@ -1,0 +1,2343 @@
+{
+  "status": "partial",
+  "phase": "motor3_20_shards_merged",
+  "qualifying_events_total": 350,
+  "pump_events_over_15pct": 154,
+  "dump_events_over_15pct": 196,
+  "events_with_valid_two_snapshot_windows": 349,
+  "events_incomplete_at_discovery": 1,
+  "pump_events_with_two_snapshots": 153,
+  "dump_events_with_two_snapshots": 196,
+  "events_with_two_snapshots_completed": 349,
+  "snapshots_per_event": 2,
+  "indicator_count": 10,
+  "indicator_names": [
+    "large_trade_volume",
+    "cvd",
+    "order_book_imbalance",
+    "liquidity_pulling",
+    "buy_sell_volume_ratio",
+    "trade_count_delta",
+    "rvol",
+    "open_interest_delta",
+    "vpin",
+    "atr_expansion"
+  ],
+  "records_total": 700,
+  "records_completed": 698,
+  "records_remaining": 2,
+  "progress_percent": 99.71,
+  "events_skipped_after_5_attempts": 0,
+  "motor3_shards_total": 20,
+  "motor3_shards_completed": 20,
+  "motor3_shard_results": [
+    {
+      "direction": "pump",
+      "part": 1,
+      "status": "complete",
+      "events_total": 22,
+      "records_completed": 44,
+      "events_completed": 22,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/pump/part_01/coverage.json"
+    },
+    {
+      "direction": "pump",
+      "part": 2,
+      "status": "complete",
+      "events_total": 14,
+      "records_completed": 28,
+      "events_completed": 14,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/pump/part_02/coverage.json"
+    },
+    {
+      "direction": "pump",
+      "part": 3,
+      "status": "complete",
+      "events_total": 14,
+      "records_completed": 28,
+      "events_completed": 14,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/pump/part_03/coverage.json"
+    },
+    {
+      "direction": "pump",
+      "part": 4,
+      "status": "complete",
+      "events_total": 17,
+      "records_completed": 34,
+      "events_completed": 17,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/pump/part_04/coverage.json"
+    },
+    {
+      "direction": "pump",
+      "part": 5,
+      "status": "complete",
+      "events_total": 25,
+      "records_completed": 50,
+      "events_completed": 25,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/pump/part_05/coverage.json"
+    },
+    {
+      "direction": "pump",
+      "part": 6,
+      "status": "complete",
+      "events_total": 12,
+      "records_completed": 24,
+      "events_completed": 12,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/pump/part_06/coverage.json"
+    },
+    {
+      "direction": "pump",
+      "part": 7,
+      "status": "partial",
+      "events_total": 6,
+      "records_completed": 10,
+      "events_completed": 5,
+      "events_remaining": 1,
+      "coverage_file": "event_indicator_output/shards/pump/part_07/coverage.json"
+    },
+    {
+      "direction": "pump",
+      "part": 8,
+      "status": "complete",
+      "events_total": 16,
+      "records_completed": 32,
+      "events_completed": 16,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/pump/part_08/coverage.json"
+    },
+    {
+      "direction": "pump",
+      "part": 9,
+      "status": "complete",
+      "events_total": 16,
+      "records_completed": 32,
+      "events_completed": 16,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/pump/part_09/coverage.json"
+    },
+    {
+      "direction": "pump",
+      "part": 10,
+      "status": "complete",
+      "events_total": 12,
+      "records_completed": 24,
+      "events_completed": 12,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/pump/part_10/coverage.json"
+    },
+    {
+      "direction": "dump",
+      "part": 1,
+      "status": "complete",
+      "events_total": 21,
+      "records_completed": 42,
+      "events_completed": 21,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/dump/part_01/coverage.json"
+    },
+    {
+      "direction": "dump",
+      "part": 2,
+      "status": "complete",
+      "events_total": 12,
+      "records_completed": 24,
+      "events_completed": 12,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/dump/part_02/coverage.json"
+    },
+    {
+      "direction": "dump",
+      "part": 3,
+      "status": "complete",
+      "events_total": 28,
+      "records_completed": 56,
+      "events_completed": 28,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/dump/part_03/coverage.json"
+    },
+    {
+      "direction": "dump",
+      "part": 4,
+      "status": "complete",
+      "events_total": 15,
+      "records_completed": 30,
+      "events_completed": 15,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/dump/part_04/coverage.json"
+    },
+    {
+      "direction": "dump",
+      "part": 5,
+      "status": "complete",
+      "events_total": 21,
+      "records_completed": 42,
+      "events_completed": 21,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/dump/part_05/coverage.json"
+    },
+    {
+      "direction": "dump",
+      "part": 6,
+      "status": "complete",
+      "events_total": 19,
+      "records_completed": 38,
+      "events_completed": 19,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/dump/part_06/coverage.json"
+    },
+    {
+      "direction": "dump",
+      "part": 7,
+      "status": "complete",
+      "events_total": 20,
+      "records_completed": 40,
+      "events_completed": 20,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/dump/part_07/coverage.json"
+    },
+    {
+      "direction": "dump",
+      "part": 8,
+      "status": "complete",
+      "events_total": 27,
+      "records_completed": 54,
+      "events_completed": 27,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/dump/part_08/coverage.json"
+    },
+    {
+      "direction": "dump",
+      "part": 9,
+      "status": "complete",
+      "events_total": 20,
+      "records_completed": 40,
+      "events_completed": 20,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/dump/part_09/coverage.json"
+    },
+    {
+      "direction": "dump",
+      "part": 10,
+      "status": "complete",
+      "events_total": 13,
+      "records_completed": 26,
+      "events_completed": 13,
+      "events_remaining": 0,
+      "coverage_file": "event_indicator_output/shards/dump/part_10/coverage.json"
+    }
+  ],
+  "motor3_shard_failures": [],
+  "raw_trades_or_orders_persisted": false,
+  "pump_analysis_rows": 10,
+  "dump_analysis_rows": 10,
+  "coverage": {
+    "2026-12-06|PF_BRETTUSD|up|1796569200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-06|PF_CATIUSD|up|1796562000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-24|PF_CATIUSD|up|1798128000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-25|PF_CATIUSD|up|1798185600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-11-29|PF_CFGUSD|up|1795914000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-06|PF_FARTCOINUSD|up|1796572800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-13|PF_GOATUSD|up|1797141600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-06|PF_JUPUSD|up|1796569200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-17|PF_LDOUSD|up|1797516000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-17|PF_MONUSD|up|1797526800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-24|PF_MOVRUSD|up|1798070400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-19|PF_NIGHTUSD|up|1797663600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-07|PF_RIVERUSD|up|1796637600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-23|PF_RIVERUSD|up|1798027200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-04|PF_SOXSUSD|up|1796360400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-07|PF_SOXSUSD|up|1796644800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-06|PF_SPXUSD|up|1796572800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-25|PF_SPKUSD|up|1798192800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-24|PF_STRKUSD|up|1798120800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-23|PF_TLMUSD|up|1798045200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-14|PF_TRUMPUSD|up|1797242400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-15|PF_US100USD|up|1797321600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_01"
+    },
+    "2026-12-05|PF_ALGOUSD|up|1796479200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-08|PF_ENAUSD|up|1796752800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-18|PF_EGLDUSD|up|1797577200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-20|PF_EGLDUSD|up|1797746400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-08|PF_LPTUSD|up|1796727600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-20|PF_LUNA2USD|up|1797782400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-01|PF_MELANIAUSD|up|1796137200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-14|PF_MOGUSD|up|1797260400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-12|PF_PONSUSD|up|1797037200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-11-30|PF_RIVERUSD|up|1796054400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-17|PF_SOXLUSD|up|1797516000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-22|PF_SOXSUSD|up|1797940800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-15|PF_STRKUSD|up|1797336000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-06|PF_ZIGUSD|up|1796565600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_02"
+    },
+    "2026-12-06|PF_BCHUSD|up|1796569200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-15|PF_CFGUSD|up|1797292800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-17|PF_EIGENUSD|up|1797526800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-17|PF_EGLDUSD|up|1797498000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-09|PF_IOTXUSD|up|1796814000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-13|PF_KAIAUSD|up|1797134400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-07|PF_MUBARAKUSD|up|1796626800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-06|PF_PEPEUSD|up|1796558400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-08|PF_PORTALUSD|up|1796698800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-12|PF_RIVERUSD|up|1797051600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-10|PF_SYNUSD|up|1796911200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-17|PF_WLDUSD|up|1797516000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-22|PF_WLDUSD|up|1797933600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-06|PF_WUSD|up|1796587200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_03"
+    },
+    "2026-12-03|PF_ALGOUSD|up|1796284800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-17|PF_BIOUSD|up|1797530400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-16|PF_CATIUSD|up|1797404400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-11-27|PF_CFGUSD|up|1795770000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-11-29|PF_MELANIAUSD|up|1795957200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-17|PF_MOVRUSD|up|1797454800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-17|PF_NOTUSD|up|1797472800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-24|PF_NOTUSD|up|1798074000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-06|PF_PONSUSD|up|1796551200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-11-28|PF_PORTALUSD|up|1795831200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-03|PF_RIVERUSD|up|1796256000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-11-26|PF_SEIUSD|up|1795705200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-19|PF_WLDUSD|up|1797663600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-01|PF_WLFIUSD|up|1796090400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-23|PF_WLFIUSD|up|1798023600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-19|PF_XBTUSD|up|1797642000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-23|PF_ZECUSD|up|1797976800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_04"
+    },
+    "2026-12-13|PF_CFXUSD|up|1797159600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-06|PF_CHILLGUYUSD|up|1796569200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-23|PF_COOKIEUSD|up|1797976800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-17|PF_FETUSD|up|1797523200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-18|PF_FLOKIUSD|up|1797580800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-06|PF_GALAUSD|up|1796569200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-06|PF_HBARUSD|up|1796515200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-17|PF_JASMYUSD|up|1797508800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-25|PF_JTOUSD|up|1798192800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-13|PF_MOGUSD|up|1797127200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-17|PF_MOGUSD|up|1797526800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-16|PF_MOVRUSD|up|1797433200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-06|PF_NOTUSD|up|1796558400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-23|PF_PENGUUSD|up|1797976800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-11-27|PF_PONSUSD|up|1795759200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-11-29|PF_PONSUSD|up|1795982400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-07|PF_PONSUSD|up|1796666400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-04|PF_PORTALUSD|up|1796364000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-14|PF_RUNEUSD|up|1797199200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-01|PF_RIVERUSD|up|1796072400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-06|PF_STRKUSD|up|1796508000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-11-28|PF_TLMUSD|up|1795845600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-01|PF_TRUMPUSD|up|1796133600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-03|PF_ZECUSD|up|1796313600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-06|PF_ZKUSD|up|1796518800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_05"
+    },
+    "2026-12-10|PF_APEUSD|up|1796914800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-16|PF_CFXUSD|up|1797426000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-17|PF_COOKIEUSD|up|1797472800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-11-29|PF_CSPRUSD|up|1795953600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-17|PF_FILUSD|up|1797523200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-16|PF_IMXUSD|up|1797379200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-06|PF_JASMYUSD|up|1796587200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-06|PF_MUBARAKUSD|up|1796551200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-09|PF_PONSUSD|up|1796806800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-20|PF_RIVERUSD|up|1797746400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-16|PF_SOXLUSD|up|1797429600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-01|PF_SYRUPUSD|up|1796148000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_06"
+    },
+    "2026-12-10|PF_SOXSUSD|up|1796932800000": {
+      "status": "incomplete_discovery_window",
+      "reason": "missing_5m_history",
+      "symbol": "PF_SOXSUSD",
+      "direction": "up",
+      "snapshots": 0,
+      "motor3_shard": "pump/part_07"
+    },
+    "2026-12-25|PF_BATUSD|up|1798160400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_07"
+    },
+    "2026-12-15|PF_CHILLGUYUSD|up|1797336000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_07"
+    },
+    "2026-11-30|PF_GLDXUSD|up|1795996800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_07"
+    },
+    "2026-12-06|PF_INJUSD|up|1796558400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_07"
+    },
+    "2026-12-12|PF_MONUSD|up|1797102000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_07"
+    },
+    "2026-11-30|PF_ANTXUSD|up|1796068800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-06|PF_APEUSD|up|1796580000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-09|PF_APEUSD|up|1796824800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-06|PF_ARBUSD|up|1796554800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-14|PF_CROUSD|up|1797235200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-17|PF_ENAUSD|up|1797516000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-24|PF_GALAUSD|up|1798135200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-10|PF_JTOUSD|up|1796914800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-06|PF_KASUSD|up|1796558400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-16|PF_PORTALUSD|up|1797393600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-08|PF_RIVERUSD|up|1796713200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-11|PF_RIVERUSD|up|1796986800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-05|PF_STRKUSD|up|1796443200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-15|PF_SYNUSD|up|1797325200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-04|PF_TRXUSD|up|1796335200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-08|PF_ZKUSD|up|1796702400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_08"
+    },
+    "2026-12-06|PF_APTUSD|up|1796551200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-08|PF_APEUSD|up|1796706000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-06|PF_ARCUSD|up|1796562000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-11-28|PF_CFGUSD|up|1795834800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-06|PF_CSPRUSD|up|1796565600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-19|PF_MORPHOUSD|up|1797678000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-11-27|PF_PORTALUSD|up|1795770000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-11-30|PF_QTUMUSD|up|1796047200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-01|PF_QTUMUSD|up|1796130000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-06|PF_RAYUSD|up|1796554800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-17|PF_RIVERUSD|up|1797512400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-03|PF_STRKUSD|up|1796284800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-20|PF_STRKUSD|up|1797750000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-22|PF_ZECUSD|up|1797969600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-06|PF_XMRUSD|up|1796547600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-05|PF_ZKUSD|up|1796490000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_09"
+    },
+    "2026-12-07|PF_ARCUSD|up|1796655600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-21|PF_CFGUSD|up|1797858000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-11-27|PF_COOKIEUSD|up|1795795200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-11|PF_PONSUSD|up|1796994000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-07|PF_PORTALUSD|up|1796666400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-11|PF_PORTALUSD|up|1796958000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-06|PF_POPCATUSD|up|1796558400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-19|PF_RIVERUSD|up|1797645600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-08|PF_SAGAUSD|up|1796760000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-01|PF_SOXLUSD|up|1796151600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-08|PF_STRKUSD|up|1796695200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-25|PF_SUPERUSD|up|1798174800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "pump/part_10"
+    },
+    "2026-12-05|PF_AXSUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_BONKUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_DYDXUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_ENAUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_DOTUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_JASMYUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_JTOUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-11-28|PF_MELANIAUSD|down|1795845600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_MONUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-17|PF_MOVRUSD|down|1797458400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_ORDIUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_PUMPUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_RUNEUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_SAGAUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-07|PF_SOXLUSD|down|1796648400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_SPXUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_SUSHIUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_SYRUPUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_TURBOUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_YFIUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-05|PF_ZROUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_01"
+    },
+    "2026-12-02|PF_APEUSD|down|1796234400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-05|PF_ATOMUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-05|PF_CFXUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-05|PF_COOKIEUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-05|PF_GALAUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-05|PF_LTCUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-15|PF_MOVRUSD|down|1797307200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-19|PF_MOVRUSD|down|1797710400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-05|PF_NEARUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-05|PF_QNTUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-05|PF_TIAUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-05|PF_WIFUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_02"
+    },
+    "2026-12-05|PF_APTUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_BATUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_ARBUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_CHILLGUYUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_DOGEUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-03|PF_EIGENUSD|down|1796288400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-03|PF_GRASSUSD|down|1796288400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_HBARUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_ICPUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_INJUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_MOODENGUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-15|PF_MOGUSD|down|1797354000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_MORPHOUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-22|PF_MOVRUSD|down|1797894000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_PENGUUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_PORTALUSD|down|1796418000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_ROSEUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-15|PF_RIVERUSD|down|1797346800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_SEIUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_SNXUSD|down|1796468400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-04|PF_SOXLUSD|down|1796360400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-01|PF_SOXSUSD|down|1796151600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-17|PF_SOXSUSD|down|1797516000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_SUIUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_TRBUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_XTZUSD|down|1796472000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-11-26|PF_XMRUSD|down|1795701600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-04|PF_ZKUSD|down|1796400000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_03"
+    },
+    "2026-12-05|PF_AAVEUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-05|PF_BRETTUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-05|PF_FILUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-04|PF_FARTCOINUSD|down|1796414400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-12|PF_MOGUSD|down|1797037200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-10|PF_MOVRUSD|down|1796918400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-14|PF_MOVRUSD|down|1797206400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-07|PF_SNDKUSD|down|1796652000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-05|PF_SOLUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-05|PF_SOONUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-04|PF_STRKUSD|down|1796360400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-05|PF_STRKUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-07|PF_STRKUSD|down|1796601600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-05|PF_TLMUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-04|PF_WLFIUSD|down|1796396400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_04"
+    },
+    "2026-12-03|PF_APEUSD|down|1796288400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-07|PF_ALGOUSD|down|1796652000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_AVAXUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_DASHUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_EIGENUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_JUPUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_LINKUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_MEWUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_MSTRXUSD|down|1796486400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_ONDOUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_PEPEUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-10|PF_PONSUSD|down|1796914800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-11-28|PF_PORTALUSD|down|1795831200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_POPCATUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_STXUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_WLDUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-11-27|PF_WLFIUSD|down|1795806000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_ZECUSD|down|1796432400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_XRPUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_ZENUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-03|PF_ZROUSD|down|1796299200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_05"
+    },
+    "2026-12-05|PF_ASTERUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_C98USD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_CHZUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_CTSIUSD|down|1796472000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_KAITOUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_MNTUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-23|PF_MOVRUSD|down|1798027200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_MUBARAKUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_NEIROUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_NOTUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_OPENUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_RAYUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-09|PF_STRKUSD|down|1796817600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_SYNUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-11-28|PF_TRUMPUSD|down|1795874400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-11-30|PF_WLFIUSD|down|1796000400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_WLFIUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_XMRUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-05|PF_ZKUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_06"
+    },
+    "2026-12-04|PF_APEUSD|down|1796374800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_BCHUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-03|PF_DASHUSD|down|1796299200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_EGLDUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_GRTUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_IOTXUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_KASUSD|down|1796475600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_LPTUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-08|PF_MOVRUSD|down|1796698800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-21|PF_ONDOUSD|down|1797861600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_RENDERUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-14|PF_RIVERUSD|down|1797235200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_SANDUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_SHIBUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-22|PF_SOXLUSD|down|1797944400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_SPKUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-11-28|PF_WLFIUSD|down|1795838400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-03|PF_XBTUSD|down|1796299200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_XPLUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-11-30|PF_ZIGUSD|down|1796054400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_07"
+    },
+    "2026-12-05|PF_APEUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_ALICEUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_ADAUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-03|PF_ASTERUSD|down|1796281200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_BIOUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_BNBUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_CRVUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_FETUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_FLOWUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_GPSUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_GOATUSD|down|1796472000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-10|PF_IOTXUSD|down|1796860800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-11|PF_IOTXUSD|down|1797001200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_MOVRUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-21|PF_MOVRUSD|down|1797858000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_OPNUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_POLUSD|down|1796472000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_PONSUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-13|PF_PORTALUSD|down|1797152400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_PYTHUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-02|PF_RIVERUSD|down|1796205600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-04|PF_RIVERUSD|down|1796392800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_RIVERUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-03|PF_SOXSUSD|down|1796313600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_TAOUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_UNIUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_WUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_08"
+    },
+    "2026-12-05|PF_BICOUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_CATIUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_BOMEUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_CFGUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_DEXEUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_ENSUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_ETHUSD|down|1796472000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_FARTCOINUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-18|PF_GALAUSD|down|1797620400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_GRASSUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-16|PF_MOVRUSD|down|1797440400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-03|PF_MSTRXUSD|down|1796288400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_OPUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_PENDLEUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-03|PF_PONSUSD|down|1796277600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_RSRUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-10|PF_SOXLUSD|down|1796932800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_SUPERUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_VIRTUALUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-03|PF_XMRUSD|down|1796299200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_09"
+    },
+    "2026-12-05|PF_COMPUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-03|PF_COINXUSD|down|1796299200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-05|PF_CVXUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-05|PF_ETHFIUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-05|PF_ETCUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-15|PF_EWYUSD|down|1797296400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-22|PF_GALAUSD|down|1797955200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-05|PF_LDOUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-18|PF_MNTUSD|down|1797552000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-16|PF_SOXSUSD|down|1797429600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-11|PF_SYNUSD|down|1796950800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-05|PF_TRUMPUSD|down|1796425200000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    },
+    "2026-12-05|PF_XBTUSD|down|1796472000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2,
+      "motor3_shard": "dump/part_10"
+    }
+  }
+}
