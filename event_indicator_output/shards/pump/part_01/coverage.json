@@ -44,6 +44,11 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
+    "2026-11-29|PF_CFGUSD|up|1795914000000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
     "2026-12-06|PF_CATIUSD|up|1796562000000": {
       "status": "complete",
       "source": "event_checkpoint",
@@ -55,11 +60,6 @@
       "snapshots": 2
     },
     "2026-12-25|PF_CATIUSD|up|1798185600000": {
-      "status": "complete",
-      "source": "event_checkpoint",
-      "snapshots": 2
-    },
-    "2026-11-29|PF_CFGUSD|up|1795914000000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -84,12 +84,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-17|PF_MONUSD|up|1797526800000": {
+    "2026-12-24|PF_MOVRUSD|up|1798070400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-24|PF_MOVRUSD|up|1798070400000": {
+    "2026-12-17|PF_MONUSD|up|1797526800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -119,11 +119,6 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-06|PF_SPXUSD|up|1796572800000": {
-      "status": "complete",
-      "source": "event_checkpoint",
-      "snapshots": 2
-    },
     "2026-12-25|PF_SPKUSD|up|1798192800000": {
       "status": "complete",
       "source": "event_checkpoint",
@@ -134,12 +129,17 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-23|PF_TLMUSD|up|1798045200000": {
+    "2026-12-06|PF_SPXUSD|up|1796572800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
     "2026-12-14|PF_TRUMPUSD|up|1797242400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
+    "2026-12-23|PF_TLMUSD|up|1798045200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

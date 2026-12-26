@@ -39,17 +39,17 @@
   "dump_analysis_rows": 10,
   "open_interest_available_events": 0,
   "coverage": {
-    "2026-11-30|PF_ANTXUSD|up|1796068800000": {
-      "status": "complete",
-      "source": "event_checkpoint",
-      "snapshots": 2
-    },
     "2026-12-06|PF_APEUSD|up|1796580000000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
     "2026-12-09|PF_APEUSD|up|1796824800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
+    "2026-11-30|PF_ANTXUSD|up|1796068800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

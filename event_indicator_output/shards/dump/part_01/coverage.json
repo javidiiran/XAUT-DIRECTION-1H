@@ -49,17 +49,17 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
+    "2026-12-05|PF_DOTUSD|down|1796421600000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
     "2026-12-05|PF_DYDXUSD|down|1796421600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
     "2026-12-05|PF_ENAUSD|down|1796421600000": {
-      "status": "complete",
-      "source": "event_checkpoint",
-      "snapshots": 2
-    },
-    "2026-12-05|PF_DOTUSD|down|1796421600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -79,12 +79,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_MONUSD|down|1796421600000": {
+    "2026-12-17|PF_MOVRUSD|down|1797458400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-17|PF_MOVRUSD|down|1797458400000": {
+    "2026-12-05|PF_MONUSD|down|1796421600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -114,12 +114,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_SPXUSD|down|1796421600000": {
+    "2026-12-05|PF_SUSHIUSD|down|1796425200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-05|PF_SUSHIUSD|down|1796425200000": {
+    "2026-12-05|PF_SPXUSD|down|1796421600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

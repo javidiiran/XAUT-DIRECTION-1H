@@ -49,12 +49,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-17|PF_EIGENUSD|up|1797526800000": {
+    "2026-12-17|PF_EGLDUSD|up|1797498000000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-17|PF_EGLDUSD|up|1797498000000": {
+    "2026-12-17|PF_EIGENUSD|up|1797526800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

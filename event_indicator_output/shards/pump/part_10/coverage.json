@@ -59,17 +59,17 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
+    "2026-12-06|PF_POPCATUSD|up|1796558400000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
     "2026-12-07|PF_PORTALUSD|up|1796666400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
     "2026-12-11|PF_PORTALUSD|up|1796958000000": {
-      "status": "complete",
-      "source": "event_checkpoint",
-      "snapshots": 2
-    },
-    "2026-12-06|PF_POPCATUSD|up|1796558400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
