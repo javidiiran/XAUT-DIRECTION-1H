@@ -8,6 +8,7 @@ on:
       - ".github/workflows/two-snapshot-indicator-study.yml"
       - "research/run_compact_event_indicator_timeline.py"
       - "research/run_motor3_shards.py"
+      - "tests/test_two_snapshot_indicator_study.py"
   schedule:
     - cron: "45 2 * * *"
 
