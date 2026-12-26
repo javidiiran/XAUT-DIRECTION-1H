@@ -266,6 +266,49 @@ class RiskClassificationEngine:
             candidates.append((score, horizon, path))
         return max(candidates, key=lambda x: x[0]) if candidates else None
 
+    @staticmethod
+    def _market_regime_allows(context, direction):
+        """Only extreme BTC regimes veto the counter-direction; neutral/range permits both."""
+        if not isinstance(context, dict) or not context.get("available"):
+            return True, "market_regime_unavailable_no_veto"
+        score = context.get("btc_trend_score")
+        if isinstance(score, (int, float)):
+            if score >= 0.65 and direction < 0:
+                return False, "extremely_bullish_market_blocks_dump"
+            if score <= -0.65 and direction > 0:
+                return False, "extremely_bearish_market_blocks_pump"
+            return True, "neutral_or_non_extreme_market"
+        trend = context.get("btc_trend")
+        if trend == "bullish" and direction < 0:
+            return False, "bullish_market_blocks_dump"
+        if trend == "bearish" and direction > 0:
+            return False, "bearish_market_blocks_pump"
+        return True, "neutral_or_unknown_market"
+
+    @classmethod
+    def _correction_recovery_path(cls, metrics, direction):
+        """Find a strong prior directional leg, deep retracement, and directional recovery."""
+        matches = []
+        for horizon, path in (metrics or {}).items():
+            if not isinstance(path, dict):
+                continue
+            net = path.get("net_return")
+            retrace = path.get("retracement_fraction")
+            persistence = path.get("signed_persistence")
+            efficiency = path.get("path_efficiency")
+            if not all(isinstance(x, (int, float)) for x in (net, retrace, persistence, efficiency)):
+                continue
+            # Price must still retain a meaningful part of the prior impulse and
+            # the latest path must already be recovering in that same direction.
+            if (float(net) * direction >= 0.03 and float(retrace) >= 0.08
+                    and float(persistence) * direction > 0
+                    and float(efficiency) >= 0.20):
+                score = (0.40 * cls._clamp(float(net) * direction / 0.12)
+                         + 0.35 * cls._clamp(float(persistence) * direction)
+                         + 0.25 * cls._clamp(float(efficiency)))
+                matches.append((score, horizon, path))
+        return max(matches, key=lambda x: x[0]) if matches else None
+
     def _continuation_candidate(self, event):
         evidence = event.evidence
         mv = (evidence.get("gradual_move") or {}).get("values", {})
@@ -282,6 +325,12 @@ class RiskClassificationEngine:
         options = []
         rejection_diagnostics = []
         for direction, label in ((1, "up"), (-1, "down")):
+            market_allowed, market_reason = self._market_regime_allows(btc_context, direction)
+            if not market_allowed:
+                rejection_diagnostics.append({"direction": label, "reason": market_reason,
+                    "btc_trend": btc_context.get("btc_trend"),
+                    "btc_trend_score": btc_context.get("btc_trend_score")})
+                continue
             flow_score = self._flow_family(fv, direction)
             activity_score = self._activity_family(av, btc_context)
             oi_score = self._derivatives_family(dv, direction)
@@ -309,8 +358,15 @@ class RiskClassificationEngine:
                 continue
             initial_move = max(directional_returns)
             worst_counter_move = min(directional_returns) if directional_returns else 0.0
-            # A candidate may be detected before the main expansion or after a small initial move.
-            within_entry_window = initial_move >= 0.0 and worst_counter_move >= -0.02
+            recovery_result = self._correction_recovery_path(mv.get("path_metrics", {}), direction)
+            recovery_score, recovery_horizon, recovery_path = (
+                recovery_result if recovery_result is not None else (None, None, {}))
+            # The recovery route may follow a deep correction; it still has to pass
+            # the exact same abnormal-participation and directional-flow gates below.
+            within_entry_window = (
+                (initial_move >= 0.0 and worst_counter_move >= -0.02)
+                or recovery_result is not None
+            )
             extreme_participation, anomaly_details = self._extreme_participation(av)
             if not within_entry_window:
                 rejection_diagnostics.append({"direction": label, "reason": "price_path_outside_entry_window",
@@ -358,13 +414,22 @@ class RiskClassificationEngine:
             if opposing_flow:
                 exhaustion += 0.35
             final_score = raw_score * (1.0 - min(0.65, exhaustion))
+            # High-priority recovery continuation, but never a substitute for anomaly/flow gates.
+            if recovery_result is not None:
+                final_score = min(100.0, final_score + 8.0 * float(recovery_score))
             if final_score < max(self.min_candidate_score, 60.0):
                 rejection_diagnostics.append({"direction": label, "reason": "evidence_rank_below_60",
                     "ranking_score": round(final_score, 2)})
                 continue
             options.append({
                 "eligible": True, "direction": label, "ranking_score": round(final_score, 2),
-                "candidate_stage": ("pre_move_pressure" if initial_move <= 0.02 else "developing_move"),
+                "candidate_stage": ("correction_recovery_continuation" if recovery_result is not None
+                    else "pre_move_pressure" if initial_move <= 0.02 else "developing_move"),
+                "correction_recovery_priority": recovery_result is not None,
+                "correction_recovery_score": round(recovery_score, 4) if recovery_score is not None else None,
+                "correction_recovery_horizon": recovery_horizon,
+                "correction_recovery_path": recovery_path if recovery_result is not None else None,
+                "market_regime_gate": market_reason,
                 "initial_move_pct": round(initial_move * 100.0, 3),
                 "entry_window_max_initial_move_pct": None,
                 "worst_counter_move_pct": round(worst_counter_move * 100.0, 3),
