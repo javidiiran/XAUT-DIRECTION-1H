@@ -164,6 +164,28 @@ class RiskClassificationEngine:
         )
 
     @classmethod
+    def _directional_flow_confirmations(cls, values, direction):
+        """Count distinct directional trade-flow measurements; unavailable OI/L2 is not mandatory."""
+        confirmations = {}
+        buy_qty, sell_qty = values.get("aggressive_buy_qty"), values.get("aggressive_sell_qty")
+        if all(isinstance(x, (int, float)) and x >= 0 for x in (buy_qty, sell_qty)):
+            total = float(buy_qty) + float(sell_qty)
+            if total > 0:
+                aligned_cvd = direction * (float(buy_qty) - float(sell_qty)) / total
+                confirmations["cvd"] = aligned_cvd >= 0.20
+        buy_notional, sell_notional = values.get("buy_notional"), values.get("sell_notional")
+        if all(isinstance(x, (int, float)) and x >= 0 for x in (buy_notional, sell_notional)):
+            aligned_buy = float(buy_notional) if direction > 0 else float(sell_notional)
+            aligned_sell = float(sell_notional) if direction > 0 else float(buy_notional)
+            total = aligned_buy + aligned_sell
+            if total > 0:
+                confirmations["buy_sell_ratio"] = aligned_buy / total >= 0.60
+        imbalance = values.get("notional_imbalance")
+        if isinstance(imbalance, (int, float)):
+            confirmations["notional_imbalance"] = float(imbalance) * direction >= 0.20
+        return sum(confirmations.values()), confirmations
+
+    @classmethod
     def _toxicity_context(cls, values):
         # VPIN is direction-neutral jump/toxicity context, never a long/short vote.
         z = values.get("vpin_robust_z")
@@ -397,16 +419,18 @@ class RiskClassificationEngine:
             # coin-specific families. A third corroborator is accepted from OI
             # context or directionally aligned checksum-valid L2 OFI. VPIN is
             # direction-neutral toxicity context and cannot confirm a direction.
-            supporting = (
-                isinstance(oi_score, (int, float)) and oi_score >= 0.60
-            ) or (
-                isinstance(fv.get("ofi"), (int, float))
-                and float(fv["ofi"]) * direction > 0
+            flow_confirmation_count, flow_confirmation_details = (
+                self._directional_flow_confirmations(fv, direction)
             )
-            if confirmations < 2 or not supporting:
+            # Require abnormal participation plus at least two agreeing trade-flow
+            # measurements. OI and L2 OFI strengthen ranking when present, but their
+            # historically sparse coverage must not suppress otherwise complete signals.
+            if confirmations < 2 or flow_confirmation_count < 2:
                 rejection_diagnostics.append({"direction": label, "reason": "independent_support_missing",
-                    "confirmation_families": confirmations, "oi_score": oi_score,
-                    "directional_ofi": bool(isinstance(fv.get("ofi"), (int, float)) and float(fv["ofi"]) * direction > 0)})
+                    "confirmation_families": confirmations,
+                    "directional_flow_confirmations": flow_confirmation_count,
+                    "flow_confirmation_details": flow_confirmation_details,
+                    "oi_score": oi_score})
                 continue
             weights = {"price_path": 0.30, "activity": 0.23, "order_flow": 0.27,
                        "derivatives": 0.08, "toxicity_context": 0.04,
