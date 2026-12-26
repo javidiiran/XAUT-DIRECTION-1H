@@ -63,3 +63,32 @@ def test_flow_family_uses_cvd_and_directional_buy_sell_ratio():
     dump_score = RiskClassificationEngine._flow_family(values, -1)
     assert pump_score is not None and dump_score is not None
     assert pump_score > dump_score
+
+    
+def test_two_directional_flow_confirmations_do_not_require_oi_or_l2():
+    values = {
+        "aggressive_buy_qty": 800.0, "aggressive_sell_qty": 200.0,
+        "buy_notional": 80000.0, "sell_notional": 20000.0,
+    }
+    count, details = RiskClassificationEngine._directional_flow_confirmations(values, 1)
+    assert count == 2
+    assert details == {"cvd": True, "buy_sell_ratio": True}
+
+
+def test_single_directional_flow_measurement_is_not_enough():
+    values = {"aggressive_buy_qty": 900.0, "aggressive_sell_qty": 100.0}
+    count, details = RiskClassificationEngine._directional_flow_confirmations(values, 1)
+    assert count == 1
+    assert details == {"cvd": True}
+
+
+def test_flow_confirmations_are_direction_specific():
+    values = {
+        "aggressive_buy_qty": 800.0, "aggressive_sell_qty": 200.0,
+        "buy_notional": 80000.0, "sell_notional": 20000.0,
+        "notional_imbalance": 0.60,
+    }
+    pump_count, _ = RiskClassificationEngine._directional_flow_confirmations(values, 1)
+    dump_count, _ = RiskClassificationEngine._directional_flow_confirmations(values, -1)
+    assert pump_count == 3
+    assert dump_count == 0
