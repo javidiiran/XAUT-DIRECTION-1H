@@ -219,3 +219,27 @@ def test_motor3_merge_removes_stale_merged_csvs_but_preserves_other_files(tmp_pa
 
     assert not stale.exists()
     assert manifest.read_text(encoding="utf-8") == "checkpoint"
+
+
+
+def test_percent_change_is_not_calculated_for_signed_indicators():
+    from research.run_compact_event_indicator_timeline import event_delta_from_rows
+    from research.run_motor3_shards import indicator_percent_change
+
+    before = {"event_id": "e1", "symbol": "PF_XBTUSD", "direction": "up",
+              **{name: 2.0 for name in NAMES}}
+    after = {"event_id": "e1", "symbol": "PF_XBTUSD", "direction": "up",
+             **{name: 4.0 for name in NAMES}}
+    before.update({"cvd": -10.0, "trade_count_delta": -4.0,
+                   "order_book_imbalance": -0.5, "liquidity_pulling": -0.2})
+    after.update({"cvd": -5.0, "trade_count_delta": -2.0,
+                  "order_book_imbalance": 0.5, "liquidity_pulling": 0.2})
+    delta = event_delta_from_rows([before, after])
+
+    assert delta["cvd_percent_change_vs_10h"] is None
+    assert delta["trade_count_delta_percent_change_vs_10h"] is None
+    assert delta["order_book_imbalance_percent_change_vs_10h"] is None
+    assert delta["liquidity_pulling_percent_change_vs_10h"] is None
+    assert delta["buy_sell_volume_ratio_percent_change_vs_10h"] == 100.0
+    assert indicator_percent_change("cvd", -10.0, -5.0) is None
+    assert indicator_percent_change("rvol", 2.0, 3.0) == 50.0

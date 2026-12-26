@@ -11,6 +11,13 @@ NAMES=("large_trade_volume","cvd","order_book_imbalance","liquidity_pulling",
        "buy_sell_volume_ratio","trade_count_delta","rvol","open_interest_delta",
        "vpin","atr_expansion")
 STUDY_VERSION=4
+PERCENT_CHANGE_NAMES=frozenset(("large_trade_volume","buy_sell_volume_ratio","rvol","vpin","atr_expansion"))
+
+def indicator_percent_change(name,before,after):
+    if name not in PERCENT_CHANGE_NAMES or before is None or after is None or before<=1e-12:
+        return None
+    return (after/before-1.0)*100.0
+
 SNAPSHOT_LABELS=("10h_before_main_move","when_move_reaches_3pct")
 SCRIPT=ROOT/"research"/"run_compact_event_indicator_timeline.py"
 
@@ -188,8 +195,9 @@ def main():
                 before,after=number(rows[0].get(name)),number(rows[1].get(name))
                 if before is not None and after is not None:
                     absolute.append(after-before)
-                    if abs(before)>1e-12:
-                        relative.append((after/before-1.0)*100.0)
+                    pct=indicator_percent_change(name,before,after)
+                    if pct is not None:
+                        relative.append(pct)
             result.append({"direction":direction,"indicator":name,
                 "events_total":event_totals[direction],
                 "events_with_absolute_delta":len(absolute),

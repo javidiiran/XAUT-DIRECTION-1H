@@ -17,6 +17,13 @@ OUT=Path(os.getenv("INDICATOR_OUTPUT","event_indicator_output"))
 BAR=300_000
 PRE=10*60*60*1000
 STUDY_VERSION=4
+PERCENT_CHANGE_NAMES=frozenset(("large_trade_volume","buy_sell_volume_ratio","rvol","vpin","atr_expansion"))
+
+def indicator_percent_change(name,before,after):
+    if name not in PERCENT_CHANGE_NAMES or before is None or after is None or before<=1e-12:
+        return None
+    return (after/before-1.0)*100.0
+
 NAMES=("large_trade_volume","cvd","order_book_imbalance","liquidity_pulling",
        "buy_sell_volume_ratio","trade_count_delta","rvol","open_interest_delta",
        "vpin","atr_expansion")
@@ -255,7 +262,7 @@ def event_delta_from_rows(rows):
         except (TypeError,ValueError):
             before=after=None
         delta[name+"_absolute_change_vs_10h"]=(after-before) if before is not None and after is not None else None
-        delta[name+"_percent_change_vs_10h"]=pct_change(before,after)
+        delta[name+"_percent_change_vs_10h"]=indicator_percent_change(name,before,after)
     return delta
 
 def summarize_direction(events, direction):
