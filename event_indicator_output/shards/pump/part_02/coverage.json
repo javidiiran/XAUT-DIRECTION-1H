@@ -64,12 +64,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-01|PF_MELANIAUSD|up|1796137200000": {
+    "2026-12-08|PF_LPTUSD|up|1796727600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-08|PF_LPTUSD|up|1796727600000": {
+    "2026-12-01|PF_MELANIAUSD|up|1796137200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

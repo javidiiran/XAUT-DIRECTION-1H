@@ -39,12 +39,12 @@
   "dump_analysis_rows": 10,
   "open_interest_available_events": 0,
   "coverage": {
-    "2026-12-06|PF_APTUSD|up|1796551200000": {
+    "2026-12-08|PF_APEUSD|up|1796706000000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-08|PF_APEUSD|up|1796706000000": {
+    "2026-12-06|PF_APTUSD|up|1796551200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -74,11 +74,6 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-17|PF_RIVERUSD|up|1797512400000": {
-      "status": "complete",
-      "source": "event_checkpoint",
-      "snapshots": 2
-    },
     "2026-11-30|PF_QTUMUSD|up|1796047200000": {
       "status": "complete",
       "source": "event_checkpoint",
@@ -90,6 +85,11 @@
       "snapshots": 2
     },
     "2026-12-06|PF_RAYUSD|up|1796554800000": {
+      "status": "complete",
+      "source": "event_checkpoint",
+      "snapshots": 2
+    },
+    "2026-12-17|PF_RIVERUSD|up|1797512400000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2

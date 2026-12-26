@@ -59,12 +59,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-06|PF_GALAUSD|up|1796569200000": {
+    "2026-12-18|PF_FLOKIUSD|up|1797580800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-18|PF_FLOKIUSD|up|1797580800000": {
+    "2026-12-06|PF_GALAUSD|up|1796569200000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -74,12 +74,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-17|PF_JASMYUSD|up|1797508800000": {
+    "2026-12-25|PF_JTOUSD|up|1798192800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-25|PF_JTOUSD|up|1798192800000": {
+    "2026-12-17|PF_JASMYUSD|up|1797508800000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
@@ -144,12 +144,12 @@
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-12-01|PF_TRUMPUSD|up|1796133600000": {
+    "2026-11-28|PF_TLMUSD|up|1795845600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
     },
-    "2026-11-28|PF_TLMUSD|up|1795845600000": {
+    "2026-12-01|PF_TRUMPUSD|up|1796133600000": {
       "status": "complete",
       "source": "event_checkpoint",
       "snapshots": 2
